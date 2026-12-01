@@ -16,7 +16,7 @@ async function loadAnnonces() {
     const { data, error } = await q;
     annoncesTableAbsente = !!error;
     annonces = data || [];
-    if (document.getElementById('vinted')?.classList.contains('active')) displayVinted();
+    if (document.getElementById('vinted-lbc')?.classList.contains('active')) displayVinted();
 }
 
 // Prix Amazon de référence : prix de revente de la fiche, sinon dernière vente Amazon de ce produit
@@ -223,8 +223,8 @@ async function vendreAnnonce(id) {
 function lignesAFaireVinted(ligne) {
     try {
         const n = annonces.filter(a => a.statut === 'a_mettre').length;
-        if (n) ligne(n, 'warn', `Article${n > 1 ? 's' : ''} à mettre en ligne sur Vinted / Leboncoin`, 'Prenez les photos et publiez l\'annonce', 'Voir', "switchTab('vinted')");
+        if (n) ligne(n, 'warn', `Article${n > 1 ? 's' : ''} à mettre en ligne sur Vinted / Leboncoin`, 'Prenez les photos et publiez l\'annonce', 'Voir', "switchTab('vinted-lbc')");
         const vieux = annonces.filter(a => a.statut === 'en_ligne' && a.date_en_ligne && (Date.now() - new Date(a.date_en_ligne)) / 86400000 >= 21).length;
-        if (vieux) ligne(vieux, 'warn', `Annonce${vieux > 1 ? 's' : ''} en ligne depuis plus de 3 semaines`, 'Baissez le prix ou republiez', 'Voir', "switchTab('vinted')");
+        if (vieux) ligne(vieux, 'warn', `Annonce${vieux > 1 ? 's' : ''} en ligne depuis plus de 3 semaines`, 'Baissez le prix ou republiez', 'Voir', "switchTab('vinted-lbc')");
     } catch (e) { console.warn('À faire (Vinted):', e); }
 }
