@@ -291,10 +291,16 @@ function displayClassement() {
         const p = r.produit_id ? parId.get(r.produit_id) : null; if (!p) return;
         const x = g.get(cleProduit(p)); if (x) x.retours += Math.abs(r.quantite || 1);
     });
-    let liste = [...g.values()].map(x => ({ ...x, marge: x.ca > 0 ? x.benefice / x.ca : NaN, roi: x.cout > 0 ? x.benefice / x.cout : NaN, tauxRetour: x.unites > 0 ? x.retours / x.unites : 0 }));
+    // Stockage FBA des mois couverts par la période, réparti sur les unités vendues du produit
+    const avecStockage = typeof stockageFba !== 'undefined' && stockageFba.length > 0;
+    const stParAsin = avecStockage ? stockageParAsin(moisDePeriode(debut)) : new Map();
+    let liste = [...g.values()].map(x => {
+        const stockage = x.asin ? (stParAsin.get(x.asin)?.frais || 0) : 0;
+        return { ...x, stockage, apres: x.benefice - stockage, marge: x.ca > 0 ? x.benefice / x.ca : NaN, roi: x.cout > 0 ? x.benefice / x.cout : NaN, tauxRetour: x.unites > 0 ? x.retours / x.unites : 0 };
+    });
     const ratio = classementCritere === 'roi' || classementCritere === 'marge';
     if (ratio) liste = liste.filter(x => x.unites >= 2 && x.cout > 0 && isFinite(x[classementCritere]));
-    const val = (x) => ({ benefice: x.benefice, roi: x.roi, marge: x.marge, unites: x.unites, ca: x.ca })[classementCritere];
+    const val = (x) => ({ benefice: x.benefice, apres: x.apres, roi: x.roi, marge: x.marge, unites: x.unites, ca: x.ca })[classementCritere];
     liste.sort((a, b) => classementOrdre === 'meilleurs' ? val(b) - val(a) : val(a) - val(b));
     const q = (document.getElementById('classement-search')?.value || '').trim().toLowerCase();
     const rang = new Map(liste.map((x, i) => [x.cle, i + 1]));
@@ -304,16 +310,17 @@ function displayClassement() {
 
     const set = (id, html) => { const e = document.getElementById(id); if (e) e.innerHTML = html; };
     set('classement-periode', pastillesHtml([['mois', 'Ce mois-ci'], ['30', '30 jours'], ['90', '90 jours'], ['annee', 'Cette année'], ['tout', 'Depuis le début']], classementPeriode, 'setClassementPeriode'));
-    set('classement-critere', pastillesHtml([['benefice', 'Bénéfice'], ['roi', 'ROI'], ['marge', 'Marge'], ['unites', 'Unités'], ['ca', "Chiffre d'affaires"]], classementCritere, 'setClassementCritere')
+    set('classement-critere', pastillesHtml([['benefice', 'Bénéfice'], ...(avecStockage ? [['apres', 'Après stockage']] : []), ['roi', 'ROI'], ['marge', 'Marge'], ['unites', 'Unités'], ['ca', "Chiffre d'affaires"]], classementCritere, 'setClassementCritere')
         + '<span class="pastilles-sep">Ordre :</span>' + pastillesHtml([['meilleurs', 'Meilleurs'], ['pires', 'Pires']], classementOrdre, 'setClassementOrdre'));
     const totB = [...g.values()].reduce((s, x) => s + x.benefice, 0);
-    set('classement-resume', `${g.size} produits vendus sur la période · ${fmtEur(totB)} de bénéfice` + (ratio ? ' · ROI et marge : produits vendus au moins 2 fois, prix d\'achat connu' : ''));
+    const totS = liste.reduce((s, x) => s + x.stockage, 0);
+    set('classement-resume', `${g.size} produits vendus sur la période · ${fmtEur(totB)} de bénéfice` + (avecStockage ? ` · ${fmtEur(totS)} de stockage FBA (déjà compté dans le résultat de l'accueil)` : '') + (ratio ? ' · ROI et marge : produits vendus au moins 2 fois, prix d\'achat connu' : ''));
 
     if (!liste.length) { c.innerHTML = '<div class="empty-state"><h3>Aucune vente sur cette période</h3></div>'; return; }
     const { tranche, page, barre } = paginer(liste, classementPage, 25, 'classementGoPage');
     classementPage = page;
     const fort = (k) => classementCritere === k ? ' style="color:var(--text-1);"' : '';
-    let h = `<div class="products-table"><table class="achats-table"><thead><tr><th class="num">Rang</th><th>Produit</th><th class="num"${fort('unites')}>Unités</th><th class="num"${fort('ca')}>CA</th><th class="num"${fort('benefice')}>Bénéfice</th><th class="num"${fort('marge')}>Marge</th><th class="num"${fort('roi')}>ROI</th><th class="num">Retours</th><th>Liens</th></tr></thead><tbody>`;
+    let h = `<div class="products-table"><table class="achats-table"><thead><tr><th class="num">Rang</th><th>Produit</th><th class="num"${fort('unites')}>Unités</th><th class="num"${fort('ca')}>CA</th><th class="num"${fort('benefice')}>Bénéfice</th>${avecStockage ? `<th class="num">Stockage</th><th class="num"${fort('apres')}>Après stockage</th>` : ''}<th class="num"${fort('marge')}>Marge</th><th class="num"${fort('roi')}>ROI</th><th class="num">Retours</th><th>Liens</th></tr></thead><tbody>`;
     tranche.forEach(x => {
         const couleur = x.benefice >= 0 ? 'var(--success)' : 'var(--danger)';
         h += `<tr style="cursor:default;">
@@ -322,6 +329,7 @@ function displayClassement() {
             <td class="num" data-l="Unités">${x.unites}</td>
             <td class="num" data-l="CA">${fmtEur(x.ca)}</td>
             <td class="num" data-l="Bénéfice" style="color:${couleur};"><strong>${x.benefice >= 0 ? '+' : ''}${fmtEur(x.benefice)}</strong></td>
+            ${avecStockage ? `<td class="num" data-l="Stockage">${x.stockage ? fmtEur(x.stockage) + (x.unites ? `<div class="sous-prix">${fmtEur(x.stockage / x.unites)} / u.</div>` : '') : '–'}</td><td class="num" data-l="Après stockage" style="color:${x.apres >= 0 ? 'var(--success)' : 'var(--danger)'};">${x.apres >= 0 ? '+' : ''}${fmtEur(x.apres)}</td>` : ''}
             <td class="num" data-l="Marge">${pct(x.marge)}</td>
             <td class="num" data-l="ROI">${pct(x.roi)}</td>
             <td class="num" data-l="Retours">${x.retours ? x.retours + ' (' + Math.round(x.tauxRetour * 100) + ' %)' : '–'}</td>

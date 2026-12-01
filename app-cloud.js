@@ -79,6 +79,7 @@ async function loadAllData() {
             loadAnalyse().catch(e => console.warn('Analyse:', e)),
             loadEntrepot().catch(e => console.warn('Entrepôt:', e)),
             (typeof loadAnnonces === 'function' ? loadAnnonces() : Promise.resolve()).catch(e => console.warn('Annonces:', e)),
+            (typeof loadStockage === 'function' ? loadStockage() : Promise.resolve()).catch(e => console.warn('Stockage:', e)),
         ]);
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
@@ -365,7 +366,7 @@ function setupRealtimeSync() {
 // ═══════ NAVIGATION ═══════
 const GROUPES_MENU = {
     'achats': [['achats', 'Achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
-    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
+    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
     'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['tva', 'TVA'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
@@ -406,6 +407,7 @@ function switchTab(tabName) {
     if (tabName === 'remboursements-fba') displayRemboursementsFba();
     if (tabName === 'envois-fba') displayEnvoisFba();
     if (tabName === 'recalage' && typeof displayRecalage === 'function') displayRecalage();
+    if (tabName === 'stockage-fba' && typeof displayStockage === 'function') displayStockage();
     if (tabName === 'fournitures') displayChargesAmazon();
     if (tabName === 'outils-export') loadSauvegardes();
 }
@@ -1953,6 +1955,7 @@ function openProductModal(id) {
                 <div class="qte-card" style="border-top:3px solid #9c27b0;"><div class="qte-num">${p.qte_entrepot||0}</div><div class="qte-label">Entrepôt</div></div>
             </div>
             <div style="text-align:center;font-size:18px;font-weight:700;margin:10px 0 20px;">Total : ${total} unités</div>
+            ${typeof blocStockageFiche === 'function' ? `<div style="margin-bottom:15px;">${blocStockageFiche(p)}</div>` : ''}
             <div class="detail-item" style="margin-bottom:15px;"><div class="detail-label">Canaux de vente</div><div class="detail-value">${canaux.length ? canaux.join(', ') : 'Aucun'}</div></div>
             ${p.notes ? `<div class="detail-item" style="margin-bottom:15px;"><div class="detail-label">Notes</div><div class="detail-value">${escapeHtml(p.notes)}</div></div>` : ''}
         </div>
@@ -3589,6 +3592,7 @@ function updateDashboard() {
         if (typeof lignesAFaireAnalyse === 'function') lignesAFaireAnalyse(ligne);
         if (typeof lignesAFaireRetours === 'function') lignesAFaireRetours(ligne);
         if (typeof lignesAFaireVinted === 'function') lignesAFaireVinted(ligne);
+        if (typeof lignesAFaireStockage === 'function') lignesAFaireStockage(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
     }
 
