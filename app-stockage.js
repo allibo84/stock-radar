@@ -175,15 +175,18 @@ function stockFbaParAsin() {
     return m;
 }
 
-// Produits dont le stockage des 3 derniers mois importés dépasse le bénéfice des ventes sur 90 jours
+// Mois importés qui tombent dans les 90 derniers jours (stockage facturé le mois suivant)
+function moisRecents() { const d = ilYA(95).slice(0, 7); return moisStockage().filter(m => m >= d); }
+// Produits encore en stock FBA dont le stockage récent dépasse le bénéfice des ventes sur 90 jours
 function produitsStockageTropCher() {
-    const trois = derniersMois(3);
+    const trois = moisRecents();
     if (!trois.length) return [];
     const st = stockageParAsin(trois), vt = ventesParAsin(ilYA(90)), parAsin = stockFbaParAsin();
     const out = [];
     st.forEach((s, a) => {
         if (s.frais < 1) return;
         const v = vt.get(a) || { unites: 0, benefice: 0 };
+        if ((parAsin.get(a)?.fba || 0) <= 0) return;
         if (s.frais > v.benefice) out.push({ asin: a, nom: parAsin.get(a)?.nom || s.nom, id: parAsin.get(a)?.id, stockage: s.frais, benefice: v.benefice, unites: v.unites, fba: parAsin.get(a)?.fba || 0 });
     });
     return out.sort((x, y) => (y.stockage - y.benefice) - (x.stockage - x.benefice));
@@ -213,7 +216,7 @@ function lignesAFaireStockage(ligne) {
         if (!stockageFba.length) return;
         const l = produitsStockageTropCher();
         if (l.length) ligne(l.length, 'warn', `Produit${l.length > 1 ? 's' : ''} dont le stockage FBA coûte plus que ce qu'ils rapportent`,
-            `${fmtEur(l.reduce((s, x) => s + x.stockage, 0))} de stockage sur 3 mois, ${fmtEur(l.reduce((s, x) => s + Math.max(0, x.benefice), 0))} de bénéfice sur 90 jours`, 'Voir', "switchTab('stockage-fba')");
+            `${fmtEur(l.reduce((s, x) => s + x.stockage, 0))} de stockage récent, ${fmtEur(l.reduce((s, x) => s + Math.max(0, x.benefice), 0))} de bénéfice sur 90 jours`, 'Voir', "switchTab('stockage-fba')");
     } catch (e) { console.warn('À faire (stockage):', e); }
 }
 
@@ -258,15 +261,15 @@ function displayStockage() {
         <div class="retours-bilan">
             <div><span>Dernier mois importé</span><strong>${fmtEur(dernier.frais)}</strong><small>${libMois(dernier.m)} · ${Math.round(dernier.qte).toLocaleString('fr-FR')} unités en moyenne</small></div>
             <div><span>12 derniers mois importés</span><strong>${fmtEur(douze)}</strong><small>${parMois.slice(-12).length} mois</small></div>
-            <div><span>Stockage plus cher que les ventes</span><strong>${tropChers.length}</strong><small>produits (3 mois vs 90 jours)</small></div>
+            <div><span>Stockage plus cher que les ventes</span><strong>${tropChers.length}</strong><small>produits encore en stock (${moisRecents().map(libMois).join(', ') || 'aucun mois récent'})</small></div>
             <div><span>Surplus à faire revenir</span><strong>${surplus.reduce((s, x) => s + x.surplus, 0).toLocaleString('fr-FR')}</strong><small>unités sur ${surplus.length} produits</small></div>
         </div>
         ${manquants.length ? `<div class="retours-aide" style="display:block;">Mois non importés : ${manquants.map(libMois).join(', ')}.</div>` : ''}
         <h3 style="font-size:15px;margin:16px 0 8px;">Coût par mois</h3>
         <div class="stockage-barres">${parMois.map(x => `<div class="stockage-barre" title="${libMois(x.m)} : ${fmtEur(x.frais)}"><div class="stockage-val">${Math.round(x.frais)} €</div><div class="stockage-col" style="height:${Math.max(3, Math.round(x.frais / max * 120))}px;"></div><div class="stockage-mois">${libMois(x.m)}</div></div>`).join('')}</div>
         <h3 style="font-size:15px;margin:20px 0 6px;">Stockage plus cher que ce que rapportent les ventes (${tropChers.length})</h3>
-        <p class="sous-prix">Stockage des 3 derniers mois importés comparé au bénéfice des ventes des 90 derniers jours. Baissez le prix, faites une promo, ou faites revenir le stock.</p>
-        ${tableau(tropChers, [['Produit', nom], ['Stock FBA', x => x.fba, 1], ['Vendu 90 j', x => x.unites, 1], ['Bénéfice 90 j', x => fmtEur(x.benefice), 1], ['Stockage 3 mois', x => `<strong style="color:var(--danger);">${fmtEur(x.stockage)}</strong>`, 1]], true)}
+        <p class="sous-prix">Produits encore chez Amazon : stockage des mois récents importés (${moisRecents().map(libMois).join(', ') || 'aucun'}) comparé au bénéfice des ventes des 90 derniers jours. Baissez le prix, faites une promo, ou faites revenir le stock.</p>
+        ${tableau(tropChers, [['Produit', nom], ['Stock FBA', x => x.fba, 1], ['Vendu 90 j', x => x.unites, 1], ['Bénéfice 90 j', x => fmtEur(x.benefice), 1], ['Stockage récent', x => `<strong style="color:var(--danger);">${fmtEur(x.stockage)}</strong>`, 1]], true)}
         <h3 style="font-size:15px;margin:20px 0 6px;">Surplus : à faire revenir ou liquider (${surplus.length})</h3>
         <p class="sous-prix">Stock FBA au-delà de 6 mois de ventes, ou sans vente depuis 90 jours. « À sortir » garde 90 jours de ventes chez Amazon. Plus le stock vieillit, plus Amazon ajoute un supplément pour stock ancien.</p>
         ${tableau(surplus, [['Produit', nom], ['Stock FBA', x => x.fba, 1], ['Vendu 90 j', x => x.ventes90, 1], ['Jours de stock', x => x.jours === Infinity ? 'aucune vente' : x.jours, 1], ['À sortir', x => `<strong>${x.surplus}</strong>`, 1], ['Valeur achat', x => fmtEur(x.valeur), 1], ['Stockage / mois', x => x.coutMois ? fmtEur(x.coutMois) : '–', 1]], true)}
