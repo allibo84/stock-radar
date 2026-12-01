@@ -537,7 +537,8 @@ async function remettreEnStock(id) {
         // Revente Vinted / Leboncoin : l'article arrive dans « À mettre en ligne »
         if (canal === 'vinted' && typeof creerAnnonce === 'function') {
             const etat = r.disposition && r.disposition !== 'SELLABLE' ? 'abime' : 'neuf';
-            await creerAnnonce(p.id, { canal: 'Vinted', etat, quantite: q, retourId: r.id, silencieux: true });
+            const ann = await creerAnnonce(p.id, { canal: 'Vinted', etat, quantite: q, retourId: r.id, silencieux: true });
+            if (!ann) toastWarning('Pas ajouté à la liste Vinted', 'Le stock est bien mis à jour, mais l\'article n\'a pas pu être ajouté dans Vinted / Leboncoin : ajoutez-le depuis cette page.');
         }
         toastSuccess('Remis en stock', `${q} u. de ${p.nom} ajoutée(s) au stock${canal === 'vinted' ? ' — à mettre en ligne dans Vinted / Leboncoin' : ''}${etagere ? ', étagère ' + etagere.toUpperCase() : ''}.`);
         if (typeof displayStock === 'function') displayStock();

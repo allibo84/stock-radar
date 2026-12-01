@@ -20,15 +20,21 @@ async function loadAnnonces() {
 }
 
 // Prix Amazon de référence : prix de revente de la fiche, sinon dernière vente Amazon de ce produit
-function prixReference(p) {
+function prixReference(p, retourId) {
     if (!p) return 0;
     if (p.prix_revente > 0) return p.prix_revente;
-    const v = ventes.filter(x => x.produit_id === p.id && String(x.canal || '').startsWith('Amazon') && x.prix_unitaire > 0)
+    const asin = String(p.asin || '').toUpperCase();
+    // Dernière vente Amazon du produit (par fiche, ou par ASIN pour les ventes importées sans fiche)
+    const v = ventes.filter(x => x.prix_unitaire > 0 && String(x.canal || '').startsWith('Amazon') && (x.produit_id === p.id || (asin && String(x.notes || '').includes('ASIN:' + asin))))
         .sort((a, b) => String(b.date_vente || '').localeCompare(String(a.date_vente || '')))[0];
-    return v ? v.prix_unitaire : 0;
+    if (v) return v.prix_unitaire;
+    // À défaut, le prix payé par le client qui a retourné le produit
+    const r = retourId && typeof retours !== 'undefined' ? retours.find(x => x.id === retourId) : null;
+    if (r && Math.abs(r.montant_produit || 0) > 0) return Math.abs(r.montant_produit) / Math.max(1, Math.abs(r.quantite || 1));
+    return 0;
 }
-function prixConseille(p, etat) {
-    const ref = prixReference(p);
+function prixConseille(p, etat, retourId) {
+    const ref = prixReference(p, retourId);
     return ref > 0 ? Math.round(ref * (POURCENT_CONSEIL[etat] || 0.6)) : 0;
 }
 
@@ -36,7 +42,7 @@ function prixConseille(p, etat) {
 async function creerAnnonce(produitId, { canal = 'Vinted', etat = 'neuf', quantite = 1, retourId = null, silencieux = false } = {}) {
     if (annoncesTableAbsente) { if (!silencieux) toastWarning('Migration à exécuter', 'Exécutez migration-annonces.sql dans Supabase.'); return null; }
     const p = products.find(x => x.id === produitId);
-    const a = { user_id: getEffectiveUserId(), produit_id: produitId, retour_id: retourId, canal, etat, quantite, statut: 'a_mettre', prix_conseille: prixConseille(p, etat) };
+    const a = { user_id: getEffectiveUserId(), produit_id: produitId, retour_id: retourId, canal, etat, quantite, statut: 'a_mettre', prix_conseille: prixConseille(p, etat, retourId) };
     const { data, error } = await sb.from('annonces').insert([a]).select('*').single();
     if (error) { if (!silencieux) toastError('Annonce non créée', error.message); return null; }
     annonces.unshift(data);
@@ -148,7 +154,7 @@ async function mettreEnLigne(id) {
     if (!(prix > 0)) return toastError('Prix manquant', 'Indiquez le prix affiché sur l\'annonce.');
     const etat = document.getElementById('ann-etat')?.value || a.etat;
     const p = products.find(x => x.id === a.produit_id);
-    const maj = { canal: document.getElementById('ann-canal')?.value || a.canal, etat, prix_annonce: prix, lien: (document.getElementById('ann-lien')?.value || '').trim(), statut: 'en_ligne', date_en_ligne: a.date_en_ligne || dateLocaleISO(new Date()), prix_conseille: prixConseille(p, etat) || a.prix_conseille };
+    const maj = { canal: document.getElementById('ann-canal')?.value || a.canal, etat, prix_annonce: prix, lien: (document.getElementById('ann-lien')?.value || '').trim(), statut: 'en_ligne', date_en_ligne: a.date_en_ligne || dateLocaleISO(new Date()), prix_conseille: prixConseille(p, etat, a.retour_id) || a.prix_conseille };
     if (!await majAnnonce(a, maj)) return;
     document.getElementById('sr-annonce')?.remove();
     toastSuccess('Annonce en ligne', `${p?.nom || ''} · ${fmtEur(prix)} sur ${maj.canal}`);
