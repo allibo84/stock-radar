@@ -2233,9 +2233,10 @@ window.onclick = e => {
 async function deleteProduct(id) {
     const p = products.find(x => x.id === id);
     if (!await srConfirm(`Supprimer "${p?.nom || 'ce produit'}" du stock ?\n\nCette action est irréversible.`, 'Supprimer le produit', true)) return;
-    await sb.from('produits').delete().eq('id', id);
+    const { error } = await sb.from('produits').delete().eq('id', id);
+    if (error) return toastError('Produit non supprimé', error.message);
     await loadProducts();
-    toastSuccess('Produit supprimé');
+    toastSuccess('Produit supprimé', 'Ses ventes passées restent dans « Mes ventes ».');
 }
 
 // ═══════ IMPORT GROSSISTE ═══════
