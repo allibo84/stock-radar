@@ -657,7 +657,7 @@ function toggleFactureForm() {
     const section = document.getElementById('facture-form-section');
     if (section.style.display === 'none' || !section.style.display) {
         document.getElementById('facture-form').reset();
-        document.getElementById('fac-date').value = new Date().toISOString().split('T')[0];
+        document.getElementById('fac-date').value = dateLocaleISO(new Date());
         section.style.display = 'block';
     } else {
         section.style.display = 'none';
@@ -691,7 +691,7 @@ document.getElementById('facture-form')?.addEventListener('submit', async functi
 
 async function marquerPayee(id) {
     if (!await srConfirm('Marquer cette facture comme payée ?', 'Confirmer le paiement')) return;
-    await sb.from('factures').update({ payee: true, date_paiement: new Date().toISOString().split('T')[0] }).eq('id', id);
+    await sb.from('factures').update({ payee: true, date_paiement: dateLocaleISO(new Date()) }).eq('id', id);
     await loadFactures();
     toastSuccess('Facture marquée comme payée');
 }
@@ -755,7 +755,7 @@ document.getElementById('achat-form')?.addEventListener('submit', async function
         prix_ttc: parseFloat(document.getElementById('a-prix-ttc').value) || 0,
         quantite: parseInt(document.getElementById('a-quantite').value) || 1,
         notes: document.getElementById('a-notes').value.trim(),
-        date_achat: document.getElementById('a-date').value || new Date().toISOString().split('T')[0],
+        date_achat: document.getElementById('a-date').value || dateLocaleISO(new Date()),
     };
     if (!a.ean || !a.nom) return toastError('Champs requis', `L'EAN et le nom du produit sont obligatoires.`);
     a.user_id = getEffectiveUserId();
@@ -1197,7 +1197,7 @@ function duplicateAchat(id) {
     document.getElementById('a-prix-ht').value = '';
     document.getElementById('a-prix-ttc').value = '';
     document.getElementById('a-quantite').value = a.quantite || 1;
-    document.getElementById('a-date').value = new Date().toISOString().split('T')[0];
+    document.getElementById('a-date').value = dateLocaleISO(new Date());
     document.getElementById('a-notes').value = a.notes || '';
     
     const btn = document.querySelector('#achat-form .submit-button');
@@ -1237,7 +1237,7 @@ function resetAchatForm() {
     editingAchatId = null;
     document.getElementById('achat-form').reset();
     // Remettre la date du jour
-    document.getElementById('a-date').value = new Date().toISOString().split('T')[0];
+    document.getElementById('a-date').value = dateLocaleISO(new Date());
     const btn = document.querySelector('#achat-form .submit-button');
     if (btn) btn.innerHTML = '💾 Enregistrer';
 }
@@ -2071,9 +2071,16 @@ async function saveEditProduct(id) {
         notes: document.getElementById('edit-notes-' + id)?.value?.trim() || '',
     };
 
-    console.log('Saving product', id, 'update:', update);
+    const avant = products.find(x => x.id === id);
     const { error } = await sb.from('produits').update(update).eq('id', id);
     if (error) { console.error('Save error:', error); return toastError('Erreur', error.message); }
+    // Journal : toute correction manuelle des quantités est tracée, emplacement par emplacement
+    if (avant) {
+        for (const [champ, lieu] of [['qte_fba', 'fba'], ['qte_fbm', 'fbm'], ['qte_entrepot', 'entrepot']]) {
+            const d = (update[champ] || 0) - (avant[champ] || 0);
+            if (d) await logMouvement(id, 'ajustement', Math.abs(d), d < 0 ? lieu : '', d > 0 ? lieu : '', `Correction manuelle sur la fiche : ${d > 0 ? '+' : '−'}${Math.abs(d)} ${lieu === 'entrepot' ? 'entrepôt' : lieu.toUpperCase()}`, '');
+        }
+    }
     
     closeProductModal();
     await loadProducts();
@@ -2096,7 +2103,7 @@ function openVenteModal(id) {
     }
     
     document.getElementById('vente-prix').value = (p.prix_revente || 0).toFixed(2);
-    document.getElementById('vente-date').value = new Date().toISOString().split('T')[0];
+    document.getElementById('vente-date').value = dateLocaleISO(new Date());
     document.getElementById('vente-qte').value = 1;
     document.getElementById('vente-qte').max = p.quantite || 1;
     document.getElementById('vente-plateforme').value = '';
@@ -2314,7 +2321,7 @@ function previewGrossisteImport(input) {
             if (!grossisteData.length) return toastError('Aucune ligne exploitable', 'Aucune ligne ne contient de nom ni de code produit.');
 
             const dateEl = document.getElementById('grossiste-date');
-            if (dateEl && !dateEl.value) dateEl.value = new Date().toISOString().split('T')[0];
+            if (dateEl && !dateEl.value) dateEl.value = dateLocaleISO(new Date());
 
             displayGrossistePreview();
             document.getElementById('grossiste-preview').style.display = 'block';
@@ -2394,7 +2401,7 @@ async function confirmGrossisteImport() {
     const emplacement = document.getElementById('grossiste-emplacement').value;
     const fId = document.getElementById('grossiste-fournisseur')?.value || '';
     const fObj = fournisseurs.find(f => String(f.id) === String(fId));
-    const dateAchat = document.getElementById('grossiste-date')?.value || new Date().toISOString().split('T')[0];
+    const dateAchat = document.getElementById('grossiste-date')?.value || dateLocaleISO(new Date());
     const estHT = grossistePrixEstHT();
     const coef = grossisteCoefTva();
     const tauxTva = ((coef - 1) * 100).toFixed(coef * 100 % 1 === 0 ? 0 : 1);
@@ -3485,7 +3492,7 @@ async function exportStockExcel() {
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, `Stock ${viewLabel}`);
-    XLSX.writeFile(wb, `stock-radar-${viewLabel.toLowerCase()}-${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `stock-radar-${viewLabel.toLowerCase()}-${dateLocaleISO(new Date())}.xlsx`);
 }
 
 // ═══════ DASHBOARD ═══════
@@ -3803,12 +3810,12 @@ async function exportVentes() {
         const ws = XLSX.utils.json_to_sheet(rows);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Ventes');
-        XLSX.writeFile(wb, `stock-radar-ventes-${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(wb, `stock-radar-ventes-${dateLocaleISO(new Date())}.xlsx`);
     } else {
         const csv = [Object.keys(rows[0]).join(';'), ...rows.map(r => Object.values(r).join(';'))].join('\n');
         const a = document.createElement('a');
         a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv);
-        a.download = `stock-radar-ventes-${new Date().toISOString().split('T')[0]}.csv`;
+        a.download = `stock-radar-ventes-${dateLocaleISO(new Date())}.csv`;
         a.click();
     }
 }
@@ -4187,7 +4194,7 @@ function toggleFournitureForm() {
     const section = document.getElementById('fourniture-form-section');
     if (section.style.display === 'none' || !section.style.display) {
         document.getElementById('fourniture-form').reset();
-        document.getElementById('four-date').value = new Date().toISOString().split('T')[0];
+        document.getElementById('four-date').value = dateLocaleISO(new Date());
         editingFournitureId = null;
         const btn = document.querySelector('#fourniture-form .submit-button');
         if (btn) btn.innerHTML = '💾 Enregistrer';
@@ -4230,7 +4237,7 @@ document.getElementById('fourniture-form')?.addEventListener('submit', async fun
         quantite: parseInt(document.getElementById('four-qte').value) || 1,
         prix_ht: parseFloat(document.getElementById('four-prix-ht').value) || 0,
         prix_ttc: parseFloat(document.getElementById('four-prix-ttc').value) || 0,
-        date_achat: document.getElementById('four-date').value || new Date().toISOString().split('T')[0],
+        date_achat: document.getElementById('four-date').value || dateLocaleISO(new Date()),
         recurrent: document.getElementById('four-recurrent').value,
         notes: document.getElementById('four-notes').value.trim(),
     };
@@ -4676,7 +4683,7 @@ function exportInventaire() {
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Inventaire');
-    XLSX.writeFile(wb, `inventaire-${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `inventaire-${dateLocaleISO(new Date())}.xlsx`);
 }
 
 // ═══════ ADVANCED EXPORT ═══════
@@ -4755,7 +4762,7 @@ function exportAdvanced() {
 
     if (!data.length) return toastError('Aucune donnée', 'Aucune donnée à exporter.');
 
-    const dateStr = new Date().toISOString().split('T')[0];
+    const dateStr = dateLocaleISO(new Date());
     if (format === 'xlsx') {
         const ws = XLSX.utils.json_to_sheet(data);
         const wb = XLSX.utils.book_new();
@@ -4916,7 +4923,7 @@ async function backupData() {
         toastInfo('Sauvegarde en cours', 'Lecture complète des données depuis la base…');
         const snap = await construireSnapshot(uid, email);
         const safeName = (email || 'compte').replace(/[^a-z0-9]/gi, '_').toLowerCase();
-        telechargerJSON(snap, `stock-radar-backup-${safeName}-${new Date().toISOString().split('T')[0]}.json`);
+        telechargerJSON(snap, `stock-radar-backup-${safeName}-${dateLocaleISO(new Date())}.json`);
         const detail = BACKUP_TABLES.map(t => `${snap[t].length} ${t}`).join(' · ');
         toastSuccess('Sauvegarde téléchargée', detail);
     } catch (e) {
@@ -5338,7 +5345,7 @@ document.addEventListener('keydown', (e) => {
 if (localStorage.getItem('darkMode') === 'true') { document.body.classList.add('dark-theme'); }
 updateDarkModeIcon();
 const dateEl = document.getElementById('a-date');
-if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
+if (dateEl) dateEl.value = dateLocaleISO(new Date());
 
 // Show mobile search on small screens
 if (window.innerWidth <= 768) {
