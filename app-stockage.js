@@ -205,7 +205,7 @@ function surplusFba() {
         if (surplus <= 0 || (v > 0 && p.fba < v * 2)) return; // on garde jusqu'à 180 jours de stock
         const s = st.get(a);
         const parUnite = s && s.qte > 0 ? s.frais / s.qte : 0;
-        out.push({ asin: a, id: p.id, nom: p.nom, fba: p.fba, ventes90: v, surplus, jours: v > 0 ? Math.round(p.fba / (v / 90)) : Infinity, coutMois: parUnite * surplus, valeur: (p.prixAchat || 0) * surplus });
+        out.push({ asin: a, douteux: !/^B0[A-Z0-9]{8}$/.test(a) && !/^\d{9}[\dX]$/.test(a), id: p.id, nom: p.nom, fba: p.fba, ventes90: v, surplus, jours: v > 0 ? Math.round(p.fba / (v / 90)) : Infinity, coutMois: parUnite * surplus, valeur: (p.prixAchat || 0) * surplus });
     });
     return out.sort((x, y) => (y.coutMois - x.coutMois) || (y.valeur - x.valeur));
 }
@@ -213,6 +213,8 @@ function surplusFba() {
 // ───────── « À faire » ─────────
 function lignesAFaireStockage(ligne) {
     try {
+        const douteux = products.filter(p => !p.vendu && (p.quantite || 0) > 0 && p.asin && !/^B0[A-Z0-9]{8}$/i.test(p.asin) && !/^\d{9}[\dX]$/.test(p.asin));
+        if (douteux.length) ligne(douteux.length, 'warn', `Fiche${douteux.length > 1 ? 's' : ''} en stock avec un ASIN invalide`, 'Souvent l\'EAN mis à la place de l\'ASIN : les ventes Amazon ne s\'y rattachent pas', 'Voir', "switchTab('stock')");
         if (!stockageFba.length) return;
         const l = produitsStockageTropCher();
         if (l.length) ligne(l.length, 'warn', `Produit${l.length > 1 ? 's' : ''} dont le stockage FBA coûte plus que ce qu'ils rapportent`,
@@ -272,7 +274,8 @@ function displayStockage() {
         ${tableau(tropChers, [['Produit', nom], ['Stock FBA', x => x.fba, 1], ['Vendu 90 j', x => x.unites, 1], ['Bénéfice 90 j', x => fmtEur(x.benefice), 1], ['Stockage récent', x => `<strong style="color:var(--danger);">${fmtEur(x.stockage)}</strong>`, 1]], true)}
         <h3 style="font-size:15px;margin:20px 0 6px;">Surplus : à faire revenir ou liquider (${surplus.length})</h3>
         <p class="sous-prix">Stock FBA au-delà de 6 mois de ventes, ou sans vente depuis 90 jours. « À sortir » garde 90 jours de ventes chez Amazon. Plus le stock vieillit, plus Amazon ajoute un supplément pour stock ancien.</p>
-        ${tableau(surplus, [['Produit', nom], ['Stock FBA', x => x.fba, 1], ['Vendu 90 j', x => x.ventes90, 1], ['Jours de stock', x => x.jours === Infinity ? 'aucune vente' : x.jours, 1], ['À sortir', x => `<strong>${x.surplus}</strong>`, 1], ['Valeur achat', x => fmtEur(x.valeur), 1], ['Stockage / mois', x => x.coutMois ? fmtEur(x.coutMois) : '–', 1]], true)}
+        ${surplus.some(x => x.douteux) ? `<div class="retours-aide" style="display:block;"><strong>${surplus.filter(x => x.douteux).length} fiche(s) avec un ASIN qui n'en est pas un</strong> (souvent l'EAN mis à la place) : leurs ventes Amazon ne s'y rattachent pas, donc leur stock paraît dormant. Corrigez l'ASIN sur la fiche.</div>` : ''}
+        ${tableau(surplus, [['Produit', x => nom(x) + (x.douteux ? '<div style="margin-top:4px;"><span class="pill pill-danger">ASIN à corriger</span></div>' : '')], ['Stock FBA', x => x.fba, 1], ['Vendu 90 j', x => x.ventes90, 1], ['Jours de stock', x => x.jours === Infinity ? 'aucune vente' : x.jours, 1], ['À sortir', x => `<strong>${x.surplus}</strong>`, 1], ['Valeur achat', x => fmtEur(x.valeur), 1], ['Stockage / mois', x => x.coutMois ? fmtEur(x.coutMois) : '–', 1]], true)}
         <h3 style="font-size:15px;margin:20px 0 6px;">Les plus chers à stocker en ${libMois(dernier.m)}</h3>
         ${tableau(chers, [['Produit', nom], ['Unités moy.', x => Math.round(x.qte * 10) / 10, 1], ['Par unité', x => x.qte ? fmtEur(x.frais / x.qte) : '–', 1], ['Ce mois', x => `<strong>${fmtEur(x.frais)}</strong>`, 1], ['3 mois', x => fmtEur(x.trois), 1], ['Bénéfice 90 j', x => fmtEur(x.benef), 1]], true)}`;
 }

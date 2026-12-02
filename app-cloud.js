@@ -758,6 +758,7 @@ document.getElementById('achat-form')?.addEventListener('submit', async function
         date_achat: document.getElementById('a-date').value || dateLocaleISO(new Date()),
     };
     if (!a.ean || !a.nom) return toastError('Champs requis', `L'EAN et le nom du produit sont obligatoires.`);
+    { const c = codesProduit(a.ean, a.asin); if (c.inverses) toastInfo('EAN et ASIN remis à leur place', `EAN ${c.ean} · ASIN ${c.asin}`); a.ean = c.ean; a.asin = c.asin; }
     a.user_id = getEffectiveUserId();
 
     if (editingAchatId) {
@@ -774,6 +775,15 @@ document.getElementById('achat-form')?.addEventListener('submit', async function
     document.getElementById('achat-form-section').style.display = 'none';
     await loadAchats();
 });
+
+// EAN et ASIN inversés (colonnes d'un fichier fournisseur, saisie dans le mauvais champ) :
+// un ASIN commence par B0 et fait 10 caractères, un EAN n'a que des chiffres. On remet chacun à sa place.
+const RE_ASIN = /^B0[A-Z0-9]{8}$/i, RE_EAN = /^\d{8,14}$/;
+function codesProduit(ean, asin) {
+    ean = String(ean || '').trim(); asin = String(asin || '').trim().toUpperCase();
+    if (RE_ASIN.test(ean) && (RE_EAN.test(asin) || !asin)) return { ean: asin || ean, asin: ean.toUpperCase(), inverses: !!asin };
+    return { ean, asin, inverses: false };
+}
 
 // Petit bouton « deux carrés » qui copie un code (EAN, ASIN) en un clic.
 // Le code voyage dans data-code (échappé), jamais dans le onclick : pas de souci d'apostrophe.
@@ -1533,9 +1543,10 @@ document.getElementById('product-form')?.addEventListener('submit', async functi
     if (!etat) return champManquant('etat', 'Champ requis', "Veuillez sélectionner l'état du produit.");
     if (totalQte <= 0) return champManquant('qte-entrepot', 'Quantité invalide', 'La quantité totale doit être supérieure à 0.');
 
+    const codes = codesProduit(ean, document.getElementById('asin')?.value);
     const pr = {
-        ean,
-        asin: (document.getElementById('asin')?.value || '').trim().toUpperCase(),
+        ean: codes.ean,
+        asin: codes.asin,
         nom,
         categorie,
         etat,
@@ -2306,8 +2317,7 @@ function previewGrossisteImport(input) {
             if (!colNom && !colEan && !colAsin) return toastError('Colonnes non détectées', 'Impossible de détecter les colonnes. Vérifiez que le fichier contient EAN, ASIN ou Nom.');
 
             grossisteData = rows.map(r => {
-                const ean = String(colEan ? (r[colEan] ?? '') : '').trim();
-                const asin = String(colAsin ? (r[colAsin] ?? '') : '').trim().toUpperCase();
+                const { ean, asin } = codesProduit(colEan ? (r[colEan] ?? '') : '', colAsin ? (r[colAsin] ?? '') : '');
                 return {
                     ean: ean || asin,          // repli : sans colonne EAN, on utilise l'ASIN comme code
                     eanManquant: !ean && !!asin,
