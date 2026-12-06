@@ -134,34 +134,39 @@ function displayRecalage() {
         ${lignes(d.sansAsin, [['Produit', x => `<a href="#" onclick="event.preventDefault();openProductModal(${x.id})">${escapeHtml(x.nom || '-')}</a> <span class="sous-prix">${escapeHtml(x.ean || '')}</span>`], ['Stock FBA', x => x.sr, 1]])}`;
 }
 
+// Applique une liste de corrections (une entrée du plan par ASIN). Renvoie { ok, erreurs }.
+async function appliquerPlanRecalage(plan, avancement) {
+    const uid = getEffectiveUserId();
+    let ok = 0, erreurs = 0;
+    for (let k = 0; k < plan.length; k += 8) {
+        await Promise.all(plan.slice(k, k + 8).map(async (x) => {
+            for (const [id, m] of x.maj) {
+                const p = products.find(q => q.id === id);
+                const v = { ...m, quantite: m.qte_fba + m.qte_fbm + m.qte_entrepot };
+                const { error } = await sb.from('produits').update(v).eq('id', id);
+                if (error) { erreurs++; console.warn('Recalage:', error.message); return; }
+                if (p) Object.assign(p, v);
+            }
+            const lignes = x.mvts.map(([id, type, q, de, vers, raison]) => {
+                const p = products.find(y => y.id === id);
+                return { user_id: uid, produit_id: id, produit_ean: p?.ean || '', produit_nom: p?.nom || '', type, quantite: q, de_emplacement: de, vers_emplacement: vers, raison, notes: '' };
+            });
+            if (lignes.length) await sb.from('mouvements').insert(lignes);
+            ok++;
+        }));
+        if (avancement) avancement(Math.min(k + 8, plan.length), plan.length);
+    }
+    return { ok, erreurs };
+}
+
 async function appliquerRecalage() {
     if (recalageEnCours || !recalageData?.plan.length) return;
     if (!await srConfirm(`Recaler le stock FBA de ${recalageData.plan.length} produit(s) sur l'inventaire Amazon ?\n\nLes achats ne changent pas. Chaque correction est notée dans le journal des mouvements.`, 'Recalage FBA')) return;
     recalageEnCours = true;
     const btn = document.getElementById('recalage-btn');
     if (btn) btn.disabled = true;
-    let ok = 0, erreurs = 0;
     try {
-        const uid = getEffectiveUserId();
-        const plan = recalageData.plan;
-        for (let k = 0; k < plan.length; k += 8) {
-            await Promise.all(plan.slice(k, k + 8).map(async (x) => {
-                for (const [id, m] of x.maj) {
-                    const p = products.find(q => q.id === id);
-                    const v = { ...m, quantite: m.qte_fba + m.qte_fbm + m.qte_entrepot };
-                    const { error } = await sb.from('produits').update(v).eq('id', id);
-                    if (error) { erreurs++; console.warn('Recalage:', error.message); return; }
-                    if (p) Object.assign(p, v);
-                }
-                const lignes = x.mvts.map(([id, type, q, de, vers, raison]) => {
-                    const p = products.find(y => y.id === id);
-                    return { user_id: uid, produit_id: id, produit_ean: p?.ean || '', produit_nom: p?.nom || '', type, quantite: q, de_emplacement: de, vers_emplacement: vers, raison, notes: '' };
-                });
-                if (lignes.length) await sb.from('mouvements').insert(lignes);
-                ok++;
-            }));
-            if (btn) btn.textContent = `Recalage… ${Math.min(k + 8, plan.length)} / ${plan.length}`;
-        }
+        const { ok, erreurs } = await appliquerPlanRecalage(recalageData.plan, (n, t) => { if (btn) btn.textContent = `Recalage… ${n} / ${t}`; });
         if (erreurs) toastError('Recalage incomplet', `${ok} produit(s) recalé(s), ${erreurs} erreur(s).`);
         else toastSuccess('Stock FBA recalé', `${ok} produit(s) alignés sur l'inventaire Amazon.`);
         const reste = recalageData;

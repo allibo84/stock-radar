@@ -80,6 +80,7 @@ async function loadAllData() {
             loadEntrepot().catch(e => console.warn('Entrepôt:', e)),
             (typeof loadAnnonces === 'function' ? loadAnnonces() : Promise.resolve()).catch(e => console.warn('Annonces:', e)),
             (typeof loadStockage === 'function' ? loadStockage() : Promise.resolve()).catch(e => console.warn('Stockage:', e)),
+            (typeof loadSynchro === 'function' ? loadSynchro() : Promise.resolve()).catch(e => console.warn('Synchro:', e)),
         ]);
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
@@ -408,6 +409,7 @@ function switchTab(tabName) {
     if (tabName === 'envois-fba') displayEnvoisFba();
     if (tabName === 'recalage' && typeof displayRecalage === 'function') displayRecalage();
     if (tabName === 'stockage-fba' && typeof displayStockage === 'function') displayStockage();
+    if (tabName === 'import-amazon' && typeof displaySynchroEtat === 'function') displaySynchroEtat();
     if (tabName === 'fournitures') displayChargesAmazon();
     if (tabName === 'outils-export') loadSauvegardes();
 }
@@ -3611,6 +3613,7 @@ function updateDashboard() {
         if (typeof lignesAFaireRetours === 'function') lignesAFaireRetours(ligne);
         if (typeof lignesAFaireVinted === 'function') lignesAFaireVinted(ligne);
         if (typeof lignesAFaireStockage === 'function') lignesAFaireStockage(ligne);
+        if (typeof lignesAFaireSynchro === 'function') lignesAFaireSynchro(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
     }
 
