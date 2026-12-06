@@ -33,7 +33,8 @@ function analyserInventaireAmazon(texte) {
 }
 
 function preparerRecalage(A) {
-    const fichesAsin = (a) => products.filter(p => String(p.asin || '').toUpperCase() === a && !p.vendu)
+    const fichesAsin = (a) => { const l = products.filter(p => String(p.asin || '').toUpperCase() === a && !p.vendu); const e = !l.length && typeof aliasVersEan === 'function' ? aliasVersEan(a) : ''; return e ? products.filter(p => p.ean === e && !p.vendu) : l; };
+    const fichesAsinTriees = (a) => fichesAsin(a)
         .sort((x, y) => String(x.date_ajout || '').localeCompare(String(y.date_ajout || '')));
     const ventesAsin = (a, ids) => ventes.filter(v => ids.includes(v.produit_id) || String(v.notes || '').includes('ASIN:' + a)).reduce((s, v) => s + (v.quantite || 1), 0);
     const plan = [], aVerifier = [], sansFiche = [];
@@ -41,7 +42,8 @@ function preparerRecalage(A) {
     const vus = new Set();
     const traiter = (a, cible, nom) => {
         vus.add(a);
-        const ps = fichesAsin(a);
+        const ps = fichesAsinTriees(a);
+        ps.forEach(p => vus.add(String(p.asin || '').toUpperCase()));   // fiche reliée par alias : son propre code est traité ici
         const sr = ps.reduce((s, p) => s + (p.qte_fba || 0), 0);
         if (!ps.length) { if (cible > 0) sansFiche.push({ asin: a, nom, amazon: cible }); return; }
         if (sr === cible) { identiques++; return; }

@@ -61,7 +61,7 @@ async function syncCommandes(texte) {
         lignes: L.length,
         importees: L.filter(l => l.etat === 'ok' && l.produit).length,
         deja: L.filter(l => l.etat === 'deja').length,
-        introuvables: L.filter(l => l.etat === 'introuvable').map(l => l.asin || l.sku).filter(Boolean),
+        introuvables: L.filter(l => l.etat === 'introuvable').map(l => ({ asin: l.asin, sku: l.sku, nom: String(l.nom || '').slice(0, 120), qte: l.qte, date: l.date })),
     };
     if (res.importees) await confirmAmazonImport();
     else cancelAmazonImport();
@@ -103,6 +103,7 @@ async function syncInventaire(texte) {
         aValider: enAttente.filter(x => vus.has(cleEcart(x))).length, // stables mais trop gros pour être automatiques
         nouveaux: enAttente.filter(x => !vus.has(cleEcart(x))).length,
         aVerifier: R.aVerifier.length, sansFiche: R.sansFiche.length,
+        aVerifierListe: R.aVerifier.map(x => ({ asin: x.asin, nom: String(x.nom || '').slice(0, 120), sr: x.sr })),
     };
 }
 

@@ -1215,6 +1215,9 @@
         .stockage-col { width:28px; background:var(--accent, #ff9900); border-radius:4px 4px 0 0; }
         .stockage-val { font-size:11px; color:var(--text-2, var(--text-secondary)); margin-bottom:3px; white-space:nowrap; }
         .stockage-mois { font-size:11px; margin-top:4px; white-space:nowrap; color:var(--text-2, var(--text-secondary)); }
+    
+        .sante-bloc { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
+        .sante-bloc summary { cursor: pointer; font-size: 15px; display: flex; gap: 10px; align-items: center; }
     </style>
 </head>
 <body>
@@ -1907,6 +1910,26 @@
                 </div>
 
                 <!-- ══════ RÉASSORT ══════ -->
+                <!-- ══════ DÉCISIONS ══════ -->
+                <div id="decisions" class="tab-content">
+                    <div class="section-header"><div><h2>Décisions</h2><div class="resume-ligne" id="decisions-aide"></div></div></div>
+                    <div id="decisions-pastilles" class="pastilles" role="group" aria-label="Filtrer les décisions"></div>
+                    <div class="search-filters"><div class="search-row"><input type="text" class="search-input" id="decisions-search" placeholder="Rechercher un produit, EAN, ASIN…" oninput="decisionsPage=1;displayDecisions()"></div></div>
+                    <div id="decisions-container"></div>
+                </div>
+
+                <!-- ══════ SANTÉ DES DONNÉES ══════ -->
+                <div id="sante" class="tab-content">
+                    <div class="section-header"><div><h2>Santé des données</h2><div class="resume-ligne">Tout ce qui fausse vos chiffres, avec de quoi le corriger.</div></div></div>
+                    <div id="sante-container"></div>
+                </div>
+
+                <!-- ══════ TRÉSORERIE ══════ -->
+                <div id="tresorerie" class="tab-content">
+                    <div class="section-header"><div><h2>Trésorerie</h2><div class="resume-ligne">Ce que vous avez en stock, ce que vous devez, ce qu'Amazon va vous verser.</div></div></div>
+                    <div id="tresorerie-container"></div>
+                </div>
+
                 <div id="reassort" class="tab-content">
                     <div class="section-header">
                         <div><h2>Réassort</h2><div class="resume-ligne" id="reassort-resume"></div></div>
@@ -2558,18 +2581,19 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
-    <script src="config.js?v=20261206-1"></script>
-    <script src="app-cloud.js?v=20261206-1"></script>
-    <script src="app-devises.js?v=20261206-1"></script>
-    <script src="app-analyse.js?v=20261206-1"></script>
-    <script src="app-entrepot.js?v=20261206-1"></script>
-    <script src="app-retours.js?v=20261206-1"></script>
-    <script src="app-tva.js?v=20261206-1"></script>
-    <script src="app-recalage.js?v=20261206-1"></script>
-    <script src="app-vinted.js?v=20261206-1"></script>
-    <script src="app-stockage.js?v=20261206-1"></script>
-    <script src="app-synchro.js?v=20261206-1"></script>
-    <script src="auth.js?v=20261206-1"></script>
+    <script src="config.js?v=20261206-2"></script>
+    <script src="app-cloud.js?v=20261206-2"></script>
+    <script src="app-devises.js?v=20261206-2"></script>
+    <script src="app-analyse.js?v=20261206-2"></script>
+    <script src="app-entrepot.js?v=20261206-2"></script>
+    <script src="app-retours.js?v=20261206-2"></script>
+    <script src="app-tva.js?v=20261206-2"></script>
+    <script src="app-recalage.js?v=20261206-2"></script>
+    <script src="app-vinted.js?v=20261206-2"></script>
+    <script src="app-stockage.js?v=20261206-2"></script>
+    <script src="app-synchro.js?v=20261206-2"></script>
+    <script src="app-pilotage.js?v=20261206-2"></script>
+    <script src="auth.js?v=20261206-2"></script>
     <script>
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("sw.js").then(reg => {

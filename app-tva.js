@@ -132,13 +132,25 @@ function displayTva() {
         lignes.forEach(x => { h += `<tr style="cursor:default;"><td>${escapeHtml(nomPays(x.code))}</td>${mois.map(m => `<td class="num">${x.parMoisTva[m] ? fmtEur(x.parMoisTva[m]) : '–'}</td>`).join('')}</tr>`; });
         h += `<tr class="tva-total"><td><strong>Total</strong></td>${mois.map(m => `<td class="num"><strong>${fmtEur(lignes.reduce((s, x) => s + (x.parMoisTva[m] || 0), 0))}</strong></td>`).join('')}</tr></tbody></table></div>`;
     }
+    // TVA payée sur les achats de la période (récupérable en France) : achats TTC moins HT.
+    // Un achat saisi au même prix HT et TTC (fournisseur étranger, autoliquidation, sans TVA) ne compte pas.
+    const achatsP = achats.filter(a => { const d = String(a.date_achat || '').slice(0, 10); return d >= debut && d <= fin; });
+    const deductible = achatsP.reduce((s, a) => s + Math.max(0, (Number(a.prix_ttc) || 0) - (Number(a.prix_ht) || 0)) * (a.quantite || 1), 0);
+    const sansTva = achatsP.filter(a => !((Number(a.prix_ttc) || 0) > (Number(a.prix_ht) || 0))).length;
+    const tvaFr = lignes.filter(x => x.codeTaux === 'FR').reduce((s, x) => s + x.tva, 0);
+    h += `<h3 style="margin:22px 0 8px;font-size:15px;">France : TVA à payer après déduction des achats</h3>
+        <div class="retours-bilan">
+            <div><span>TVA collectée en France</span><strong>${fmtEur(tvaFr)}</strong><small>ventes françaises de la période</small></div>
+            <div><span>TVA déductible sur achats</span><strong>−${fmtEur(deductible)}</strong><small>${achatsP.length - sansTva} achat(s) avec TVA${sansTva ? ` · ${sansTva} sans TVA (HT = TTC)` : ''}</small></div>
+            <div><span>TVA nette France</span><strong style="color:${tvaFr - deductible >= 0 ? 'inherit' : 'var(--success)'};">${fmtEur(tvaFr - deductible)}</strong><small>${tvaFr - deductible < 0 ? 'crédit de TVA' : 'à reverser'}</small></div>
+        </div>`;
     h += `<div class="retours-aide" style="display:block;margin-top:18px;">
         <strong>À vérifier avec votre comptable</strong> — c'est une estimation à partir des prix TTC enregistrés dans Stock Radar :
         <ul style="margin:6px 0 0 18px;padding:0;">
             <li>Le pays retenu est celui du site Amazon, pas toujours celui du client (un client autrichien peut commander sur amazon.de).</li>
             <li>Les taux sont les taux normaux. Modifiez-les si une partie de vos produits relève d'un taux réduit (livres, alimentaire…).</li>
             <li>Les ventes à des professionnels avec n° de TVA (Amazon Business) et la TVA déjà collectée par Amazon ne sont pas reconnues.</li>
-            <li>La TVA récupérable sur vos achats n'est pas déduite ici.</li>
+            <li>La TVA déductible est calculée à partir des prix HT et TTC de vos achats de marchandise, à la date d'achat. Les frais (Amazon, transport, fournitures) ne sont pas inclus.</li>
         </ul></div>`;
     c.innerHTML = h;
 }

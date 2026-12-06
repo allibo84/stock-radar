@@ -81,6 +81,7 @@ async function loadAllData() {
             (typeof loadAnnonces === 'function' ? loadAnnonces() : Promise.resolve()).catch(e => console.warn('Annonces:', e)),
             (typeof loadStockage === 'function' ? loadStockage() : Promise.resolve()).catch(e => console.warn('Stockage:', e)),
             (typeof loadSynchro === 'function' ? loadSynchro() : Promise.resolve()).catch(e => console.warn('Synchro:', e)),
+            (typeof loadAlias === 'function' ? loadAlias() : Promise.resolve()).catch(e => console.warn('Alias:', e)),
         ]);
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
@@ -367,8 +368,8 @@ function setupRealtimeSync() {
 // ═══════ NAVIGATION ═══════
 const GROUPES_MENU = {
     'achats': [['achats', 'Achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
-    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
-    'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['tva', 'TVA'], ['import-amazon', 'Import Amazon']],
+    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
+    'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
 
@@ -410,6 +411,9 @@ function switchTab(tabName) {
     if (tabName === 'recalage' && typeof displayRecalage === 'function') displayRecalage();
     if (tabName === 'stockage-fba' && typeof displayStockage === 'function') displayStockage();
     if (tabName === 'import-amazon' && typeof displaySynchroEtat === 'function') displaySynchroEtat();
+    if (tabName === 'sante' && typeof displaySante === 'function') displaySante();
+    if (tabName === 'decisions' && typeof displayDecisions === 'function') displayDecisions();
+    if (tabName === 'tresorerie' && typeof displayTresorerie === 'function') displayTresorerie();
     if (tabName === 'fournitures') displayChargesAmazon();
     if (tabName === 'outils-export') loadSauvegardes();
 }
@@ -2779,6 +2783,11 @@ function previewAmazonImport(input) {
                     const eanPont = asinVersEan[asin];
                     candidats = products.filter(x => x.ean === eanPont);
                 }
+                // Code relié à une fiche dans « Santé des données » (ASIN ou SKU)
+                if (!candidats.length && typeof aliasVersEan === 'function') {
+                    const eanAlias = aliasVersEan(asin) || aliasVersEan(sku);
+                    if (eanAlias) candidats = products.filter(x => x.ean === eanAlias);
+                }
 
                 const dateLigne = normalizeDateAmz(cDate ? r[cDate] : '');
                 const devise = (cCurrency ? (r[cCurrency] || '') : '').toUpperCase();
@@ -3614,6 +3623,7 @@ function updateDashboard() {
         if (typeof lignesAFaireVinted === 'function') lignesAFaireVinted(ligne);
         if (typeof lignesAFaireStockage === 'function') lignesAFaireStockage(ligne);
         if (typeof lignesAFaireSynchro === 'function') lignesAFaireSynchro(ligne);
+        if (typeof lignesAFairePilotage === 'function') lignesAFairePilotage(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
     }
 
