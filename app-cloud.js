@@ -82,6 +82,7 @@ async function loadAllData() {
             (typeof loadStockage === 'function' ? loadStockage() : Promise.resolve()).catch(e => console.warn('Stockage:', e)),
             (typeof loadSynchro === 'function' ? loadSynchro() : Promise.resolve()).catch(e => console.warn('Synchro:', e)),
             (typeof loadAlias === 'function' ? loadAlias() : Promise.resolve()).catch(e => console.warn('Alias:', e)),
+            (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve()).catch(e => console.warn('Réclamations:', e)),
         ]);
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
@@ -369,7 +370,7 @@ function setupRealtimeSync() {
 const GROUPES_MENU = {
     'achats': [['achats', 'Achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
     'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
-    'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
+    'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
 
@@ -414,6 +415,7 @@ function switchTab(tabName) {
     if (tabName === 'sante' && typeof displaySante === 'function') displaySante();
     if (tabName === 'decisions' && typeof displayDecisions === 'function') displayDecisions();
     if (tabName === 'tresorerie' && typeof displayTresorerie === 'function') displayTresorerie();
+    if (tabName === 'recuperer' && typeof displayRecuperer === 'function') displayRecuperer();
     if (tabName === 'fournitures') displayChargesAmazon();
     if (tabName === 'outils-export') loadSauvegardes();
 }
@@ -3254,9 +3256,11 @@ function previewFraisImport(input) {
                     + (cFraisFba > -1 ? Math.abs(parseMontantFR(r[cFraisFba])) : 0)
                     + (cFraisAutres > -1 ? Math.abs(parseMontantFR(r[cFraisAutres])) : 0), r);
                 const key = oid + '|' + (cSku > -1 ? (r[cSku] || '') : '');
-                if (!transactions[key]) transactions[key] = { oid, sku: cSku > -1 ? (r[cSku] || '') : '', qte: 0, frais: 0, marketplace: cMarket > -1 ? String(r[cMarket] || '').trim().toLowerCase() : '' };
+                if (!transactions[key]) transactions[key] = { oid, sku: cSku > -1 ? (r[cSku] || '') : '', qte: 0, frais: 0, fba: 0, marketplace: cMarket > -1 ? String(r[cMarket] || '').trim().toLowerCase() : '' };
                 transactions[key].qte += cQty > -1 ? (parseInt(r[cQty]) || 1) : 1;
                 transactions[key].frais += frais;
+                // Part « frais d'expédition par Amazon » seule : sert à repérer une hausse des frais FBA d'un produit
+                if (cFraisFba > -1) transactions[key].fba += eur(Math.abs(parseMontantFR(r[cFraisFba])), r);
             }
 
             // Ventes Amazon groupées par n° de commande
@@ -3296,7 +3300,7 @@ function previewFraisImport(input) {
             // 3. en dernier recours, la première ligne libre de la commande
             rapprocher((t, c) => c[0]);
 
-            fraisImportData = transacTriees.map(t => ({ ...t, frais: parseFloat(t.frais.toFixed(2)), vente: resolu.get(t) || null }));
+            fraisImportData = transacTriees.map(t => ({ ...t, frais: parseFloat(t.frais.toFixed(2)), fba: parseFloat((t.fba || 0).toFixed(2)), vente: resolu.get(t) || null }));
 
             // Remboursements : rattachés à la vente (donc au produit) par commande + SKU, puis dédoublonnés
             const dejaEnBase = new Set(retours.map(x => x.cle));
@@ -3426,7 +3430,8 @@ async function confirmFraisImport() {
             const notes = (v.notes || '').includes('frais réels') ? v.notes : ((v.notes || '') + ' · frais réels').trim();
             const maj = { frais: l.frais, benefice, notes };
             if (ventesMarketplaceOk && l.marketplace) maj.marketplace = l.marketplace;
-            const identique = Math.abs((v.frais || 0) - l.frais) < 0.005 && Math.abs((v.benefice || 0) - benefice) < 0.005 && v.notes === notes && (!maj.marketplace || v.marketplace === maj.marketplace);
+            if (ventesFraisFbaOk && l.fba > 0) maj.frais_fba = l.fba;
+            const identique = Math.abs((v.frais || 0) - l.frais) < 0.005 && Math.abs((v.benefice || 0) - benefice) < 0.005 && v.notes === notes && (!maj.marketplace || v.marketplace === maj.marketplace) && (maj.frais_fba === undefined || Math.abs((v.frais_fba || 0) - maj.frais_fba) < 0.005);
             if (!identique) aEcrire.push([v.id, maj]);
         }
         let ok = 0, erreurs = 0, fait = 0;
@@ -3624,6 +3629,7 @@ function updateDashboard() {
         if (typeof lignesAFaireStockage === 'function') lignesAFaireStockage(ligne);
         if (typeof lignesAFaireSynchro === 'function') lignesAFaireSynchro(ligne);
         if (typeof lignesAFairePilotage === 'function') lignesAFairePilotage(ligne);
+        if (typeof lignesAFaireRecuperer === 'function') lignesAFaireRecuperer(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
     }
 

@@ -6,7 +6,7 @@
 // ═════════════════════════════════════════════
 
 let amazonOps = [], envoisFba = [];
-let opsTableAbsente = false, envoisTableAbsente = false, ventesMarketplaceOk = false;
+let opsTableAbsente = false, envoisTableAbsente = false, ventesMarketplaceOk = false, ventesFraisFbaOk = false;
 let opsImportData = null, opsImportEnCours = false;
 
 // ───────── Chargement ─────────
@@ -36,6 +36,8 @@ async function loadEnvoisFba() {
 async function detecterMarketplaceVentes() {
     const { error } = await sb.from('ventes').select('marketplace').limit(1);
     ventesMarketplaceOk = !error;
+    const r2 = await sb.from('ventes').select('frais_fba').limit(1);
+    ventesFraisFbaOk = !r2.error;
 }
 async function loadAnalyse() {
     await Promise.all([loadAmazonOps(), loadEnvoisFba(), detecterMarketplaceVentes()]);
