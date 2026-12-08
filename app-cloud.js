@@ -3175,6 +3175,72 @@ function parseMontantFR(s) {
     return negatif ? -Math.abs(v) : v;
 }
 
+// Ventes Amazon groupées par n° de commande
+function ventesParCommande() {
+    const parOrder = {};
+    ventes.forEach(v => {
+        if (!v.amazon_order_id) return;
+        const oid = String(v.amazon_order_id).split('|')[0];
+        (parOrder[oid] = parOrder[oid] || []).push(v);
+    });
+    return parOrder;
+}
+
+// Rapproche chaque transaction { oid, sku, qte } d'une vente, en 3 passes. Avant, le SKU était calculé
+// puis jamais utilisé : sur une commande à 2 articles de quantité 1, les frais de l'un partaient sur l'autre.
+// Sert au rapport de transactions déposé à la main et à la synchro par l'API Amazon.
+function rapprocherFraisVentes(transacTriees, parOrder) {
+    const norm = x => String(x || '').trim().toUpperCase();
+    const prises = new Set();
+    const resolu = new Map();
+    const rapprocher = (choisir) => {
+        transacTriees.forEach(t => {
+            if (resolu.has(t)) return;
+            const candidates = (parOrder[t.oid] || []).filter(v => !prises.has(v.id));
+            if (!candidates.length) return;
+            const v = choisir(t, candidates);
+            if (v) { prises.add(v.id); resolu.set(t, v); }
+        });
+    };
+    // 1. SKU du rapport = EAN ou ASIN de la vente (identification certaine)
+    rapprocher((t, c) => {
+        const sku = norm(t.sku);
+        if (!sku) return null;
+        return c.find(v => norm(v.produit_ean) === sku)
+            || c.find(v => norm(String(v.amazon_order_id).split('|')[1]) === sku)
+            || null;
+    });
+    // 2. à défaut, la quantité
+    rapprocher((t, c) => c.find(v => (v.quantite || 1) === t.qte) || null);
+    // 3. en dernier recours, la première ligne libre de la commande
+    rapprocher((t, c) => c[0]);
+    return resolu;
+}
+
+// Écrit les frais réels { vente, frais, fba, marketplace } sur les ventes, sans réécrire celles déjà à jour.
+// Réappliquer les mêmes frais est sans risque : ils sont remplacés, pas additionnés.
+async function ecrireFraisReels(lignes, progres) {
+    const aEcrire = [];
+    for (const l of lignes) {
+        const v = l.vente;
+        const benefice = (v.prix_achat_unitaire || 0) > 0 ? parseFloat(((v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - l.frais).toFixed(2)) : 0;
+        const notes = (v.notes || '').includes('frais réels') ? v.notes : ((v.notes || '') + ' · frais réels').trim();
+        const maj = { frais: l.frais, benefice, notes };
+        if (ventesMarketplaceOk && l.marketplace) maj.marketplace = l.marketplace;
+        if (ventesFraisFbaOk && l.fba > 0) maj.frais_fba = l.fba;
+        const identique = Math.abs((v.frais || 0) - l.frais) < 0.005 && Math.abs((v.benefice || 0) - benefice) < 0.005 && v.notes === notes && (!maj.marketplace || v.marketplace === maj.marketplace) && (maj.frais_fba === undefined || Math.abs((v.frais_fba || 0) - maj.frais_fba) < 0.005);
+        if (!identique) aEcrire.push([v.id, maj]);
+    }
+    let ok = 0, erreurs = 0;
+    const PARALLELE = 8;
+    for (let k = 0; k < aEcrire.length; k += PARALLELE) {
+        const res = await Promise.all(aEcrire.slice(k, k + PARALLELE).map(([id, maj]) => sb.from('ventes').update(maj).eq('id', id)));
+        res.forEach(r => { if (r.error) { erreurs++; console.warn('Frais réels:', r.error.message); } else ok++; });
+        if (progres) progres(Math.min(k + PARALLELE, aEcrire.length), aEcrire.length);
+    }
+    return { ok, erreurs, deja: lignes.length - aEcrire.length };
+}
+
 function previewFraisImport(input) {
     const file = input.files[0];
     if (!file) return;
@@ -3264,42 +3330,11 @@ function previewFraisImport(input) {
                 if (cFraisFba > -1) transactions[key].fba += eur(Math.abs(parseMontantFR(r[cFraisFba])), r);
             }
 
-            // Ventes Amazon groupées par n° de commande
-            const parOrder = {};
-            ventes.forEach(v => {
-                if (!v.amazon_order_id) return;
-                const oid = String(v.amazon_order_id).split('|')[0];
-                (parOrder[oid] = parOrder[oid] || []).push(v);
-            });
-
-            // Rapprochement en 3 passes. Avant, le SKU était calculé puis jamais utilisé :
-            // sur une commande à 2 articles de quantité 1, les frais de l'un partaient sur l'autre.
+            // Ventes Amazon groupées par n° de commande, puis rapprochement transaction → vente
+            const parOrder = ventesParCommande();
             const norm = x => String(x || '').trim().toUpperCase();
-            const prises = new Set();
             const transacTriees = Object.values(transactions);
-            const resolu = new Map();
-
-            const rapprocher = (choisir) => {
-                transacTriees.forEach(t => {
-                    if (resolu.has(t)) return;
-                    const candidates = (parOrder[t.oid] || []).filter(v => !prises.has(v.id));
-                    if (!candidates.length) return;
-                    const v = choisir(t, candidates);
-                    if (v) { prises.add(v.id); resolu.set(t, v); }
-                });
-            };
-            // 1. SKU du rapport = EAN ou ASIN de la vente (identification certaine)
-            rapprocher((t, c) => {
-                const sku = norm(t.sku);
-                if (!sku) return null;
-                return c.find(v => norm(v.produit_ean) === sku)
-                    || c.find(v => norm(String(v.amazon_order_id).split('|')[1]) === sku)
-                    || null;
-            });
-            // 2. à défaut, la quantité
-            rapprocher((t, c) => c.find(v => (v.quantite || 1) === t.qte) || null);
-            // 3. en dernier recours, la première ligne libre de la commande
-            rapprocher((t, c) => c[0]);
+            const resolu = rapprocherFraisVentes(transacTriees, parOrder);
 
             fraisImportData = transacTriees.map(t => ({ ...t, frais: parseFloat(t.frais.toFixed(2)), fba: parseFloat((t.fba || 0).toFixed(2)), vente: resolu.get(t) || null }));
 
@@ -3424,26 +3459,8 @@ async function confirmFraisImport() {
 
     try {
         // On ne réécrit que les ventes qui changent, plusieurs à la fois (12 000 ventes : quelques minutes au lieu de 40)
-        const aEcrire = [];
-        for (const l of lignes) {
-            const v = l.vente;
-            const benefice = (v.prix_achat_unitaire || 0) > 0 ? parseFloat(((v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - l.frais).toFixed(2)) : 0;
-            const notes = (v.notes || '').includes('frais réels') ? v.notes : ((v.notes || '') + ' · frais réels').trim();
-            const maj = { frais: l.frais, benefice, notes };
-            if (ventesMarketplaceOk && l.marketplace) maj.marketplace = l.marketplace;
-            if (ventesFraisFbaOk && l.fba > 0) maj.frais_fba = l.fba;
-            const identique = Math.abs((v.frais || 0) - l.frais) < 0.005 && Math.abs((v.benefice || 0) - benefice) < 0.005 && v.notes === notes && (!maj.marketplace || v.marketplace === maj.marketplace) && (maj.frais_fba === undefined || Math.abs((v.frais_fba || 0) - maj.frais_fba) < 0.005);
-            if (!identique) aEcrire.push([v.id, maj]);
-        }
-        let ok = 0, erreurs = 0, fait = 0;
-        const PARALLELE = 8;
-        for (let k = 0; k < aEcrire.length; k += PARALLELE) {
-            const res = await Promise.all(aEcrire.slice(k, k + PARALLELE).map(([id, maj]) => sb.from('ventes').update(maj).eq('id', id)));
-            res.forEach(r => { if (r.error) { erreurs++; console.warn('Frais réels:', r.error.message); } else ok++; });
-            fait = Math.min(k + PARALLELE, aEcrire.length);
-            if (btn) btn.innerHTML = `⏳ Application… ${fait} / ${aEcrire.length}`;
-        }
-        if (aEcrire.length < lignes.length) toastInfo('Déjà à jour', `${lignes.length - aEcrire.length} vente(s) avaient déjà ces frais réels.`);
+        const { ok, erreurs, deja } = await ecrireFraisReels(lignes, (fait, total) => { if (btn) btn.innerHTML = `⏳ Application… ${fait} / ${total}`; });
+        if (deja) toastInfo('Déjà à jour', `${deja} vente(s) avaient déjà ces frais réels.`);
         toastSuccess('Frais appliqués', `${ok} vente(s) mise(s) à jour avec les frais réels` + (erreurs ? ` · ${erreurs} erreur(s)` : ''));
         // On ne referme que l'aperçu des frais : les remboursements et opérations du même rapport
         // restent proposés s'ils n'ont pas encore été enregistrés.

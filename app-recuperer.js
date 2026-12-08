@@ -174,6 +174,68 @@ async function marquerReclamation(i, statut) {
     displayRecuperer();
 }
 
+// ───────── Remboursements versés par Amazon (rapport « Remboursements FBA », synchro par le serveur) ─────────
+// Quand Amazon paie un retour jamais revenu, le retour passe à « Remboursé par Amazon » et la réclamation
+// correspondante (même commande, ou même n° de dossier) est soldée. Un choix fait à la main n'est jamais écrasé.
+async function appliquerRemboursementsAmazon(texte) {
+    const L = String(texte || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+    if (L.length < 2) return { lignes: 0, retours: 0, reclamations: 0, montant: 0 };
+    const h = L[0].split('\t').map(x => x.trim().toLowerCase());
+    const ix = (n) => h.indexOf(n);
+    if (ix('reimbursement-id') < 0) return { erreur: 'rapport des remboursements non reconnu' };
+    if (typeof chargerTauxBce === 'function') await chargerTauxBce();
+    const val = (x, k) => (ix(k) < 0 ? '' : String(x[ix(k)] || '').trim());
+    // Total par commande et par n° de dossier (un remboursement peut tenir sur plusieurs lignes)
+    const parCommande = new Map(), parDossier = new Map();
+    const vus = new Set();
+    for (const l of L.slice(1)) {
+        const x = l.split('\t');
+        const id = val(x, 'reimbursement-id') + '|' + val(x, 'sku');
+        if (vus.has(id)) continue;
+        vus.add(id);
+        const date = val(x, 'approval-date').slice(0, 10);
+        let montant = parseFloat(val(x, 'amount-total').replace(',', '.')) || 0;
+        const devise = val(x, 'currency-unit') || 'EUR';
+        if (devise !== 'EUR' && montant) { const v = versEur(montant, devise, date); montant = v === null ? 0 : v; }
+        const ajouter = (m, k) => { if (!k) return; const o = m.get(k) || { montant: 0, date: '', sku: new Set() }; o.montant += montant; o.date = o.date > date ? o.date : date; o.sku.add(val(x, 'sku').toUpperCase()); m.set(k, o); };
+        ajouter(parCommande, val(x, 'amazon-order-id'));
+        ajouter(parDossier, val(x, 'case-id'));
+    }
+    const uid = getEffectiveUserId();
+    let nRetours = 0, nRecla = 0, total = 0;
+    // 1. Retours sans devenir dont la commande a été remboursée par Amazon
+    for (const r of (typeof retours !== 'undefined' ? retours : [])) {
+        if (r.devenir || !r.amazon_order_id) continue;
+        const p = parCommande.get(r.amazon_order_id);
+        if (!p || p.montant <= 0) continue;
+        if (r.sku && p.sku.size && !p.sku.has(String(r.sku).toUpperCase())) continue;
+        const maj = { devenir: 'rembourse_amazon', devenir_source: 'amazon_api', valeur_recuperee: +p.montant.toFixed(2), date_devenir: p.date || dateLocaleISO(new Date()) };
+        const { error } = await sb.from('retours').update(maj).eq('id', r.id);
+        if (!error) { nRetours++; total += p.montant; }
+    }
+    // 2. Réclamations en cours : même commande (retour non reçu) ou même n° de dossier
+    for (const c of reclamations) {
+        if (c.statut === 'rembourse') continue;
+        const ref = String(c.reference || '');
+        const p = (c.numero_dossier && parDossier.get(String(c.numero_dossier).trim())) || (c.type === 'retour_non_recu' && parCommande.get(ref));
+        if (!p || p.montant <= 0) continue;
+        const { error } = await sb.from('reclamations').update({ statut: 'rembourse', montant_obtenu: +p.montant.toFixed(2), note: ((c.note || '') + ' · remboursé par Amazon le ' + p.date).trim() }).eq('id', c.id);
+        if (!error) nRecla++;
+    }
+    // 3. Retours remboursés automatiquement, sans réclamation : on les note comme soldés pour le suivi
+    for (const r of (typeof retours !== 'undefined' ? retours : [])) {
+        const p = r.amazon_order_id && parCommande.get(r.amazon_order_id);
+        if (!p || p.montant <= 0) continue;
+        const cle = 'retour_non_recu|' + r.amazon_order_id + '|' + (r.sku || '');
+        if (reclaPour(cle)) continue;
+        if (r.sku && p.sku.size && !p.sku.has(String(r.sku).toUpperCase())) continue;
+        const { error } = await sb.from('reclamations').upsert([{ user_id: uid, cle, type: 'retour_non_recu', statut: 'rembourse', reference: r.amazon_order_id, montant_estime: Math.abs(Number(r.montant_produit) || 0), montant_obtenu: +p.montant.toFixed(2), note: 'remboursé par Amazon sans réclamation le ' + p.date }], { onConflict: 'user_id,cle', ignoreDuplicates: true });
+        if (!error) nRecla++;
+    }
+    await loadReclamations();
+    return { lignes: vus.size, commandes: parCommande.size, retours: nRetours, reclamations: nRecla, montant: +total.toFixed(2) };
+}
+
 // ───────── 2. Frais FBA en hausse ─────────
 function fraisFbaEnHausse() {
     const d30 = ilYA(30), d150 = ilYA(150);

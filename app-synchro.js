@@ -76,6 +76,24 @@ async function syncEnvois(liste) {
     return { envois: liste.length };
 }
 
+// ───────── Frais réels Amazon (API Finances, synchro par le serveur) ─────────
+// Chaque ligne : { oid, sku, qte, frais, fba, devise, date, marketplace } — montants dans la devise de la vente.
+async function syncFrais(liste) {
+    if (typeof chargerTauxBce === 'function') await chargerTauxBce();
+    let sansTaux = 0;
+    const eur = (m, l) => { if (!m || !l.devise || l.devise === 'EUR') return m; const v = versEur(m, l.devise, l.date); if (v === null) { sansTaux++; return null; } return v; };
+    const transac = [];
+    liste.forEach(l => {
+        const frais = eur(l.frais, l), fba = eur(l.fba, l);
+        if (frais === null) return;                  // pas de taux de change : on réessaiera à la prochaine synchro
+        transac.push({ oid: l.oid, sku: l.sku || '', qte: l.qte || 1, frais: parseFloat(frais.toFixed(2)), fba: parseFloat((fba || 0).toFixed(2)), marketplace: String(l.marketplace || '').toLowerCase() });
+    });
+    const resolu = rapprocherFraisVentes(transac, ventesParCommande());
+    const lignes = transac.filter(t => resolu.has(t)).map(t => ({ ...t, vente: resolu.get(t) }));
+    const r = lignes.length ? await ecrireFraisReels(lignes) : { ok: 0, erreurs: 0, deja: 0 };
+    return { lignes: liste.length, rapprochees: lignes.length, appliques: r.ok, deja: r.deja, erreurs: r.erreurs, sansVente: transac.length - lignes.length, sansTaux };
+}
+
 // ───────── Étape 3 : inventaire FBA ─────────
 const cleEcart = (x) => `${x.asin}:${x.sr}>${x.amazon}`;
 function ecartsPrecedents() {
@@ -121,6 +139,8 @@ async function lancerSynchroAuto(d) {
             if (d.commandes) await etape('commandes', () => syncCommandes(d.commandes));
             if (Array.isArray(d.envois) && d.envois.length) await etape('envois', () => syncEnvois(d.envois));
             if (d.inventaire) await etape('inventaire', () => syncInventaire(d.inventaire));
+            if (Array.isArray(d.frais) && d.frais.length) await etape('frais', () => syncFrais(d.frais));
+            if (d.remboursements && typeof appliquerRemboursementsAmazon === 'function') await etape('remboursements', () => appliquerRemboursementsAmazon(d.remboursements));
             if (d.stockage && typeof traiterRapportStockage === 'function') await etape('stockage', async () => ({ ok: await traiterRapportStockage(d.stockage, true), mois: d.stockageMois || '' }));
         });
         if (d.erreurs && d.erreurs.length) details.amazon = d.erreurs;
@@ -130,7 +150,7 @@ async function lancerSynchroAuto(d) {
             const { error } = await sb.from('synchro_amazon').insert([{ user_id: getEffectiveUserId(), resume, details }]);
             if (error) console.warn('Journal synchro:', error.message);
         }
-        await Promise.all([loadSynchro(), loadProducts(), loadVentes()]);
+        await Promise.all([loadSynchro(), loadProducts(), loadVentes(), (typeof loadRetours === 'function' ? loadRetours() : Promise.resolve()), (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve())]);
         updateDashboard();
         if (document.getElementById('recalage')?.classList.contains('active')) displayRecalage();
         window.postMessage({ type: 'SR_SYNC_FINI', ok: true, resume }, location.origin);
@@ -147,6 +167,8 @@ function resumeSynchro(d) {
     if (d.commandes) p.push(d.commandes.erreur ? 'commandes : ' + d.commandes.erreur : `${d.commandes.importees} vente(s) importée(s)`);
     if (d.envois) p.push(d.envois.erreur ? 'envois : ' + d.envois.erreur : `${d.envois.envois} envois lus`);
     if (d.inventaire) p.push(d.inventaire.erreur ? 'inventaire : ' + d.inventaire.erreur : `stock FBA : ${d.inventaire.corriges} produit(s) recalé(s)` + (d.inventaire.aValider ? `, ${d.inventaire.aValider} écart(s) à valider` : ''));
+    if (d.frais) p.push(d.frais.erreur ? 'frais : ' + d.frais.erreur : `frais réels : ${d.frais.appliques} vente(s) mise(s) à jour`);
+    if (d.remboursements) p.push(d.remboursements.erreur ? 'remboursements : ' + d.remboursements.erreur : `remboursements Amazon : ${d.remboursements.retours} retour(s) et ${d.remboursements.reclamations} réclamation(s) soldé(s)` + (d.remboursements.montant ? ` (${fmtEur(d.remboursements.montant)})` : ''));
     if (d.stockage) p.push(d.stockage.ok ? `stockage ${d.stockage.mois} enregistré` : 'stockage non enregistré');
     if (d.amazon && d.amazon.length) p.push('Amazon : ' + d.amazon.join(' ; '));
     return p.join(' · ') || 'rien à faire';

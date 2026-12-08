@@ -241,6 +241,42 @@ async function resumerFinances(token: string) {
   };
 }
 
+// ───────── Frais réels de chaque vente (API Finances), pour Stock Radar ─────────
+async function evenementsFinanciers(token: string, jours: number) {
+  const apres = new Date(Date.now() - jours * 864e5).toISOString(), avant = new Date(Date.now() - 3 * 60e3).toISOString();
+  const ev: Record<string, any[]> = {};
+  let next = '';
+  for (let pages = 0; pages < 40; pages++) {
+    const q = next ? `NextToken=${encodeURIComponent(next)}` : `PostedAfter=${apres}&PostedBefore=${avant}&MaxResultsPerPage=100`;
+    const j = await sp(token, `/finances/v0/financialEvents?${q}`);
+    for (const [k, v] of Object.entries(j.payload?.FinancialEvents || {})) if (Array.isArray(v)) (ev[k] = ev[k] || []).push(...v);
+    next = j.payload?.NextToken || '';
+    if (!next) break;
+    await pause(2100);
+  }
+  return ev;
+}
+// Une ligne par commande + SKU : total des frais Amazon et part « expédition par Amazon », dans la devise de la vente
+async function fraisReels(token: string, jours = 4) {
+  const ev = await evenementsFinanciers(token, jours);
+  const parCle = new Map<string, any>();
+  for (const s of ev.ShipmentEventList || []) {
+    for (const it of s.ShipmentItemList || []) {
+      const cle = s.AmazonOrderId + '|' + (it.SellerSKU || '');
+      const l = parCle.get(cle) || { oid: s.AmazonOrderId, sku: it.SellerSKU || '', qte: 0, frais: 0, fba: 0, devise: '', date: String(s.PostedDate || '').slice(0, 10), marketplace: String(s.MarketplaceName || '').toLowerCase() };
+      l.qte += it.QuantityShipped || 0;
+      for (const f of it.ItemFeeList || []) {
+        const m = f.FeeAmount?.CurrencyAmount || 0;
+        l.devise = l.devise || f.FeeAmount?.CurrencyCode || '';
+        l.frais -= m;
+        if (/^FBA/i.test(f.FeeType || '')) l.fba -= m;
+      }
+      parCle.set(cle, l);
+    }
+  }
+  return [...parCle.values()].filter(l => l.frais > 0).map(l => ({ ...l, frais: Math.round(l.frais * 100) / 100, fba: Math.round(l.fba * 100) / 100 }));
+}
+
 // ───────── Écriture dans la file d'attente (table synchro_attente) ─────────
 async function sbEcrire(methode: string, chemin: string, corps?: unknown) {
   const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: methode, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: corps === undefined ? undefined : JSON.stringify(corps) });
@@ -262,6 +298,7 @@ async function demanderAuto(token: string) {
   const rapports: Record<string, string> = {}, erreurs: string[] = [];
   try { rapports.inv = await demanderRapport(token, 'GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA', [FR]); } catch (e) { erreurs.push('inventaire : ' + (e as Error).message); }
   try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
+  try { rapports.remb = await demanderRapport(token, 'GET_FBA_REIMBURSEMENTS_DATA', [FR], new Date(Date.now() - 60 * 864e5).toISOString()); } catch (e) { erreurs.push('remboursements : ' + (e as Error).message); }
   const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
   return { id: ligne.id, rapports, erreurs };
 }
@@ -275,20 +312,22 @@ async function collecter(token: string) {
     if (l.created_at < depuis) { await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'abandonne', erreur: (l.erreur ? l.erreur + ' ; ' : '') + 'rapports jamais prêts' }); continue; }
     const donnees: any = {}, erreurs: string[] = l.erreur ? [l.erreur] : [];
     let enCours = false;
-    for (const [k, cle] of [['cmd', 'commandes'], ['inv', 'inventaire']] as const) {
+    for (const [k, cle] of [['cmd', 'commandes'], ['inv', 'inventaire'], ['remb', 'remboursements']] as const) {
       const id = l.rapports?.[k]; if (!id) continue;
       const r = await lireRapport(token, id);
       if (r.etat === 'DONE') donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : r.texte;
-      else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') enCours = true;
+      // Le rapport des remboursements est parfois long : passé 20 minutes, on n'attend plus que lui
+      else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') { if (k !== 'remb' || Date.now() - new Date(l.created_at).getTime() < 20 * 60e3) enCours = true; else erreurs.push('remboursements : rapport pas encore prêt, repris à la prochaine synchro'); }
       else erreurs.push(`${cle} : rapport ${r.etat === 'FATAL' ? 'refusé par Amazon (trop rapproché du précédent ?)' : r.etat}`);
     }
     if (enCours) { res.push({ id: l.id, etat: 'pas encore prêt' }); continue; }
     // Un envoi déjà clôturé des deux côtés ne bouge plus : inutile de relire son contenu
     const clos = new Set((await sbTout(`envois_fba?select=shipment_id&user_id=eq.${USER_AB84}&statut=eq.CLOSED`)).map((x: any) => x.shipment_id));
     try { donnees.envois = (await lireEnvois(token, (e) => !(e.ShipmentStatus === 'CLOSED' && clos.has(e.ShipmentId)))).map(versStockRadar); } catch (e) { erreurs.push('envois : ' + (e as Error).message); }
+    try { donnees.frais = await fraisReels(token); } catch (e) { erreurs.push('frais : ' + (e as Error).message); }
     if (erreurs.length) donnees.erreurs = erreurs;
     await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; ') });
-    res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, inventaire: !!donnees.inventaire, envois: donnees.envois?.length || 0, erreurs });
+    res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, inventaire: !!donnees.inventaire, remboursements: !!donnees.remboursements, envois: donnees.envois?.length || 0, frais: donnees.frais?.length || 0, erreurs });
   }
   return res;
 }
@@ -352,6 +391,11 @@ Deno.serve(async (req) => {
       return json({ demande: d, collecte: 'pas encore prêt : la prochaine collecte le récupérera' });
     }
     if (action === 'finances') return json(await resumerFinances(token));
+    if (action === 'frais_rattrapage') {   // frais réels des 30 derniers jours, mis en attente pour Stock Radar
+      const frais = await fraisReels(token, Math.min(30, parseInt(u.searchParams.get('jours') || '30') || 30));
+      const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'pret', rapports: {}, donnees: { frais }, erreur: '' }]);
+      return json({ id: ligne.id, frais: frais.length });
+    }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) {
     return json({ erreur: (e as Error).message }, 500);
