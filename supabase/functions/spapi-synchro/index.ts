@@ -298,8 +298,8 @@ async function estimerFrais(token: string, articles: any[]) {
 }
 
 // ───────── Écriture dans la file d'attente (table synchro_attente) ─────────
-async function sbEcrire(methode: string, chemin: string, corps?: unknown) {
-  const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: methode, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: corps === undefined ? undefined : JSON.stringify(corps) });
+async function sbEcrire(methode: string, chemin: string, corps?: unknown, prefer = 'return=representation') {
+  const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: methode, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: prefer }, body: corps === undefined ? undefined : JSON.stringify(corps) });
   const t = await r.text();
   if (!r.ok) throw new Error(`Écriture ${chemin.split('?')[0]} : ${r.status} ${t.slice(0, 200)}`);
   return t ? JSON.parse(t) : null;
@@ -311,6 +311,13 @@ function sansAdresses(texte: string) {
   const h = L[0].split('\t');
   const garder = h.map(c => !/^(ship-(city|state|postal-code|address|phone)|buyer-|recipient)/i.test(c.trim()));
   return L.map(l => l.split('\t').filter((_, i) => garder[i] !== false).join('\t')).join('\n');
+}
+
+// Rapport de planification FBA (ancienneté du stock) : seules les colonnes utiles sont gardées
+function planningCompact(texte: string) {
+  const { entetes, lignes } = tableau(texte);
+  const garder = entetes.filter(h => /^(sku|asin|product-name|available|inv-age-|estimated-storage-cost-next-month|recommended-action|estimated-excess-quantity|days-of-supply|sell-through|units-shipped-t30|units-shipped-t90|marketplace)/.test(h));
+  return [garder.join('\t'), ...lignes.map(o => garder.map(h => o[h] || '').join('\t'))].join('\n');
 }
 
 // complet = false : commandes seules (synchro rapide toutes les 30 minutes, entre deux synchros complètes)
@@ -326,6 +333,7 @@ async function demanderAuto(token: string, complet = true) {
   try { rapports.inv = await demanderRapport(token, 'GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA', [FR]); } catch (e) { erreurs.push('inventaire : ' + (e as Error).message); }
   try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
   try { rapports.remb = await demanderRapport(token, 'GET_FBA_REIMBURSEMENTS_DATA', [FR], new Date(Date.now() - 60 * 864e5).toISOString()); } catch (e) { erreurs.push('remboursements : ' + (e as Error).message); }
+  if (new Date().getUTCHours() === 6) { try { rapports.plan = await demanderRapport(token, 'GET_FBA_INVENTORY_PLANNING_DATA', [FR]); } catch (e) { erreurs.push('ancienneté du stock : ' + (e as Error).message); } }
   const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
   return { id: ligne.id, rapports, erreurs };
 }
@@ -339,12 +347,12 @@ async function collecter(token: string) {
     if (l.created_at < depuis) { await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'abandonne', erreur: (l.erreur ? l.erreur + ' ; ' : '') + 'rapports jamais prêts' }); continue; }
     const donnees: any = {}, erreurs: string[] = l.erreur ? [l.erreur] : [];
     let enCours = false;
-    for (const [k, cle] of [['cmd', 'commandes'], ['inv', 'inventaire'], ['remb', 'remboursements']] as const) {
+    for (const [k, cle] of [['cmd', 'commandes'], ['inv', 'inventaire'], ['remb', 'remboursements'], ['plan', 'planning']] as const) {
       const id = l.rapports?.[k]; if (!id) continue;
       const r = await lireRapport(token, id);
-      if (r.etat === 'DONE') donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : r.texte;
-      // Le rapport des remboursements est parfois long : passé 20 minutes, on n'attend plus que lui
-      else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') { if (k !== 'remb' || Date.now() - new Date(l.created_at).getTime() < 20 * 60e3) enCours = true; else erreurs.push('remboursements : rapport pas encore prêt, repris à la prochaine synchro'); }
+      if (r.etat === 'DONE') donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : k === 'plan' ? planningCompact(r.texte!) : r.texte;
+      // Les rapports remboursements et planification sont parfois longs : passé 20 minutes, on ne les attend plus
+      else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') { if ((k !== 'remb' && k !== 'plan') || Date.now() - new Date(l.created_at).getTime() < 20 * 60e3) enCours = true; else erreurs.push(`${cle} : rapport pas encore prêt, repris à la prochaine synchro`); }
       else erreurs.push(`${cle} : rapport ${r.etat === 'FATAL' ? 'refusé par Amazon (trop rapproché du précédent ?)' : r.etat}`);
     }
     if (enCours) { res.push({ id: l.id, etat: 'pas encore prêt' }); continue; }
@@ -363,6 +371,93 @@ async function collecter(token: string) {
     res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, inventaire: !!donnees.inventaire, remboursements: !!donnees.remboursements, envois: donnees.envois?.length || 0, frais: donnees.frais?.length || 0, erreurs });
   }
   return res;
+}
+
+// ───────── Suivi des offres (Buy Box) et des fiches (titre, image), par lots de 60 ASIN ─────────
+// Les ASIN encore en stock sont relevés à tour de rôle (les plus anciens relevés d'abord).
+// L'historique n'enregistre qu'un changement (Buy Box, prix) et garde 90 jours.
+async function suiviOffres(token: string, taille = 60) {
+  const prods = await sbTout(`produits?select=asin,qte_fba,qte_fbm,vendu&user_id=eq.${USER_AB84}&vendu=eq.false`);
+  const asins = [...new Set(prods.filter((p: any) => /^B0[A-Z0-9]{8}$/.test(String(p.asin || '').toUpperCase()) && ((p.qte_fba || 0) + (p.qte_fbm || 0)) > 0).map((p: any) => String(p.asin).toUpperCase()))];
+  const connus = await sbTout(`offres_amazon?select=asin,maj,buybox_prix,buybox_moi,mon_prix,nb_offres&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
+  const parAsin = new Map(connus.map((x: any) => [x.asin, x]));
+  const lot = asins.sort((a, b) => String(parAsin.get(a)?.maj || '').localeCompare(String(parAsin.get(b)?.maj || ''))).slice(0, taille);
+  const offres: any[] = [], histo: any[] = [], erreurs: string[] = [];
+  // 1. Offres : 20 ASIN par appel, un appel toutes les 10 secondes au plus
+  const brut: any[] = [];
+  const monPrix = new Map<string, number>();
+  for (let i = 0; i < lot.length; i += 20) {
+    const tranche = lot.slice(i, i + 20);
+    // Mon prix (getPricing : les offres du vendeur lui-même)
+    try {
+      const mp = await sp(token, `/products/pricing/v0/price?MarketplaceId=${FR}&ItemType=Asin&Asins=${tranche.join(',')}`);
+      for (const x of mp.payload || []) {
+        const o = (x.Product?.Offers || [])[0];
+        const v = o?.BuyingPrice?.LandedPrice?.Amount ?? o?.BuyingPrice?.ListingPrice?.Amount;
+        if (x.ASIN && v != null) monPrix.set(x.ASIN, v);
+      }
+    } catch (e) { erreurs.push('mon prix : ' + (e as Error).message); }
+    const requetes = tranche.map(a => ({ uri: `/products/pricing/v0/items/${a}/offers`, method: 'GET', MarketplaceId: FR, ItemCondition: 'New', CustomerType: 'Consumer' }));
+    try {
+      const j = await sp(token, '/batches/products/pricing/v0/itemOffers', { method: 'POST', body: JSON.stringify({ requests: requetes }) });
+      for (const rep of j.responses || []) { const p = rep?.body?.payload; if (p?.ASIN) brut.push(p); }
+    } catch (e) { erreurs.push('offres : ' + (e as Error).message); }
+    if (i + 20 < lot.length) await pause(10500);
+  }
+  // Mon identifiant vendeur : l'offre au même prix que le mien qui revient le plus souvent (ou le drapeau MyOffer)
+  const prix = (o: any) => (o?.ListingPrice?.Amount || 0) + (o?.Shipping?.Amount || 0);
+  const votes = new Map<string, number>();
+  for (const p of brut) for (const o of p.Offers || []) {
+    if (o.MyOffer) votes.set(o.SellerId, (votes.get(o.SellerId) || 0) + 100);
+    const m = monPrix.get(p.ASIN);
+    if (m != null && o.SellerId && Math.abs(prix(o) - m) < 0.011) votes.set(o.SellerId, (votes.get(o.SellerId) || 0) + 1);
+  }
+  const monId = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  {
+      for (const p of brut) {
+        const of = p.Offers || [];
+        const bb = of.find((o: any) => o.IsBuyBoxWinner);
+        const moiOffre = of.find((o: any) => o.MyOffer || (monId && o.SellerId === monId));
+        const moi = moiOffre || (monPrix.has(p.ASIN) ? { ListingPrice: { Amount: monPrix.get(p.ASIN) } } : null);
+        const fba = of.filter((o: any) => o.IsFulfilledByAmazon);
+        const nb = (p.Summary?.NumberOfOffers || []).reduce((s: number, x: any) => s + (x.OfferCount || 0), 0) || of.length;
+        const bbPrix = bb ? prix(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null);
+        const ligne = { user_id: USER_AB84, asin: p.ASIN, marketplace: FR, maj: new Date().toISOString(), buybox_prix: bbPrix, buybox_moi: bb ? !!(bb.MyOffer || (monId && bb.SellerId === monId)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null, mon_prix: moi ? prix(moi) : null, nb_offres: nb, nb_fba: fba.length, prix_min_fba: fba.length ? Math.min(...fba.map(prix)) : null, prix_min: of.length ? Math.min(...of.map(prix)) : null };
+        offres.push(ligne);
+        const av: any = parAsin.get(p.ASIN);
+        if (!av || av.buybox_moi !== ligne.buybox_moi || Number(av.buybox_prix) !== Number(ligne.buybox_prix) || Number(av.mon_prix) !== Number(ligne.mon_prix))
+          histo.push({ user_id: USER_AB84, asin: p.ASIN, marketplace: FR, buybox_prix: ligne.buybox_prix, buybox_moi: ligne.buybox_moi, mon_prix: ligne.mon_prix, nb_offres: nb });
+      }
+  }
+  if (offres.length) await sbEcrire('POST', 'offres_amazon?on_conflict=user_id,asin,marketplace', offres, 'resolution=merge-duplicates,return=minimal');
+  if (histo.length) await sbEcrire('POST', 'offres_historique', histo, 'return=minimal');
+  // 2. Fiches : titre et image principale (2 appels par seconde au plus)
+  const fiches = await sbTout(`fiches_amazon?select=asin,titre,image&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
+  const ficheDe = new Map(fiches.map((x: any) => [x.asin, x]));
+  const majFiches: any[] = [];
+  let changements = 0;
+  for (const a of lot) {
+    try {
+      const j = await sp(token, `/catalog/2022-04-01/items/${a}?marketplaceIds=${FR}&includedData=summaries,images`);
+      const titre = (j.summaries || [])[0]?.itemName || '';
+      const imgs = ((j.images || [])[0]?.images || []);
+      const image = (imgs.find((x: any) => x.variant === 'MAIN') || imgs[0] || {}).link || '';
+      const av: any = ficheDe.get(a);
+      const ligne: any = { user_id: USER_AB84, asin: a, marketplace: FR, titre, image, maj: new Date().toISOString() };
+      if (av && ((av.titre && titre && av.titre !== titre) || (av.image && image && av.image !== image))) {
+        ligne.titre_precedent = av.titre; ligne.image_precedente = av.image; ligne.change_at = new Date().toISOString(); ligne.vu = false; changements++;
+      }
+      majFiches.push(ligne);
+    } catch (e) { if (erreurs.length < 5) erreurs.push('fiche ' + a + ' : ' + (e as Error).message); }
+    await pause(550);
+  }
+  // Les lignes sans changement ne touchent pas aux colonnes « précédent »
+  const avec = majFiches.filter(x => x.change_at), sans = majFiches.filter(x => !x.change_at);
+  if (avec.length) await sbEcrire('POST', 'fiches_amazon?on_conflict=user_id,asin,marketplace', avec, 'resolution=merge-duplicates,return=minimal');
+  if (sans.length) await sbEcrire('POST', 'fiches_amazon?on_conflict=user_id,asin,marketplace', sans, 'resolution=merge-duplicates,return=minimal');
+  // 3. Ménage : historique de plus de 90 jours
+  await sbEcrire('DELETE', `offres_historique?user_id=eq.${USER_AB84}&releve_at=lt.${new Date(Date.now() - 90 * 864e5).toISOString()}`, undefined, 'return=minimal').catch(() => null);
+  return { asins_suivis: asins.length, vendeur_identifie: !!monId, mes_prix: monPrix.size, releves: offres.length, changements_historique: histo.length, fiches: majFiches.length, fiches_modifiees: changements, erreurs };
 }
 
 // ───────── Qui a le droit d'appeler : Stock Radar connecté en admin / AB84, ou le serveur ─────────
@@ -414,6 +509,12 @@ Deno.serve(async (req) => {
     if (action === 'envois') return json(await comparerEnvois(token));
     if (action === 'demander_auto') return json(await demanderAuto(token));
     if (action === 'demander_commandes') return json(await demanderAuto(token, false));
+    if (action === 'suivi_offres') return json(await suiviOffres(token, Math.min(60, parseInt(u.searchParams.get('n') || '60') || 60)));
+    if (action === 'demander_planning') {
+      const rapports: Record<string, string> = { plan: await demanderRapport(token, 'GET_FBA_INVENTORY_PLANNING_DATA', [FR]), leger: '1' };
+      const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: '' }]);
+      return json({ id: l.id, rapports });
+    }
     if (action === 'collecter') return json(await collecter(token));
     if (action === 'synchro') {          // test à la main : demande, puis attend que les rapports soient prêts (1 min au plus)
       const d = await demanderAuto(token);

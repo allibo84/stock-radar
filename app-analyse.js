@@ -785,6 +785,7 @@ function majTendancesEtResultat() {
     el('dash-benef-sous', `${actu.retours} unité(s) remboursée(s) aux clients`);
     majBlocsAccueil();
     if (typeof afficherBilan30 === 'function') afficherBilan30();
+    if (typeof afficherBlocBuyBox === 'function') afficherBlocBuyBox();
 
     // Résultat après retours et charges
     const zone = document.getElementById('dash-resultat');

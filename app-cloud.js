@@ -101,6 +101,7 @@ async function loadAllData() {
             (typeof loadSynchro === 'function' ? loadSynchro() : Promise.resolve()).catch(e => console.warn('Synchro:', e)),
             (typeof loadAlias === 'function' ? loadAlias() : Promise.resolve()).catch(e => console.warn('Alias:', e)),
             (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve()).catch(e => console.warn('Réclamations:', e)),
+            (typeof loadOffres === 'function' ? loadOffres() : Promise.resolve()).catch(e => console.warn('Offres:', e)),
         ]);
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
@@ -388,7 +389,7 @@ function setupRealtimeSync() {
 // ═══════ NAVIGATION ═══════
 const GROUPES_MENU = {
     'achats': [['achats', 'Achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
-    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
+    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['offres', 'Offres & Buy Box'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
     'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
@@ -431,6 +432,8 @@ function switchTab(tabName) {
     if (tabName === 'envois-fba') displayEnvoisFba();
     if (tabName === 'recalage' && typeof displayRecalage === 'function') displayRecalage();
     if (tabName === 'stockage-fba' && typeof displayStockage === 'function') displayStockage();
+    if (tabName === 'stockage-fba' && typeof displayAnciennete === 'function') displayAnciennete();
+    if (tabName === 'offres' && typeof displayOffres === 'function') displayOffres();
     if (tabName === 'import-amazon' && typeof displaySynchroEtat === 'function') displaySynchroEtat();
     if (tabName === 'sante' && typeof displaySante === 'function') displaySante();
     if (tabName === 'decisions' && typeof displayDecisions === 'function') displayDecisions();
@@ -3751,6 +3754,7 @@ function updateDashboard() {
         if (typeof lignesAFaireSynchro === 'function') lignesAFaireSynchro(ligne);
         if (typeof lignesAFairePilotage === 'function') lignesAFairePilotage(ligne);
         if (typeof lignesAFaireRecuperer === 'function') lignesAFaireRecuperer(ligne);
+        if (typeof lignesAFaireOffres === 'function') lignesAFaireOffres(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
         const nbAT = document.getElementById('atraiter-nb');
         if (nbAT) nbAT.textContent = lignes.length || '';

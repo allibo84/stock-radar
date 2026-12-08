@@ -2067,6 +2067,22 @@
                         </div>
                     </div>
                     <div id="stockage-container"></div>
+                    <h2 style="margin:22px 0 10px;">Ancienneté et péremption</h2>
+                    <div id="anciennete-container"></div>
+                </div>
+
+                <!-- ══════ OFFRES & BUY BOX ══════ -->
+                <div id="offres" class="tab-content">
+                    <div class="section-header">
+                        <div><h2>Offres &amp; Buy Box</h2><div class="resume-ligne">Qui a la Buy Box sur vos produits, à quel prix, et le prix conseillé pour la reprendre sans passer sous votre prix plancher. Rien n'est changé sur Amazon : appliquez les prix dans Seller Central.</div></div>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                            <input type="search" class="search-input" id="offres-search" placeholder="Produit ou ASIN" oninput="displayOffres()" style="max-width:220px;">
+                            <button type="button" class="scan-button export" onclick="exportPrixConseilles()">Exporter les prix conseillés</button>
+                        </div>
+                    </div>
+                    <div class="kpis-mini" id="offres-kpis"></div>
+                    <div id="offres-pastilles" class="pastilles"></div>
+                    <div id="offres-container"></div>
                 </div>
 
                 <!-- ══════ REMBOURSEMENTS FBA ══════ -->
@@ -2639,21 +2655,22 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
-    <script src="config.js?v=20261208-9"></script>
-    <script src="app-cloud.js?v=20261208-9"></script>
-    <script src="app-devises.js?v=20261208-9"></script>
-    <script src="app-analyse.js?v=20261208-9"></script>
-    <script src="app-entrepot.js?v=20261208-9"></script>
-    <script src="app-retours.js?v=20261208-9"></script>
-    <script src="app-tva.js?v=20261208-9"></script>
-    <script src="app-recalage.js?v=20261208-9"></script>
-    <script src="app-vinted.js?v=20261208-9"></script>
-    <script src="app-stockage.js?v=20261208-9"></script>
-    <script src="app-synchro.js?v=20261208-9"></script>
-    <script src="app-pilotage.js?v=20261208-9"></script>
-    <script src="app-recuperer.js?v=20261208-9"></script>
-    <script src="app-rentabilite.js?v=20261208-9"></script>
-    <script src="auth.js?v=20261208-9"></script>
+    <script src="config.js?v=20261208-10"></script>
+    <script src="app-cloud.js?v=20261208-10"></script>
+    <script src="app-devises.js?v=20261208-10"></script>
+    <script src="app-analyse.js?v=20261208-10"></script>
+    <script src="app-entrepot.js?v=20261208-10"></script>
+    <script src="app-retours.js?v=20261208-10"></script>
+    <script src="app-tva.js?v=20261208-10"></script>
+    <script src="app-recalage.js?v=20261208-10"></script>
+    <script src="app-vinted.js?v=20261208-10"></script>
+    <script src="app-stockage.js?v=20261208-10"></script>
+    <script src="app-synchro.js?v=20261208-10"></script>
+    <script src="app-pilotage.js?v=20261208-10"></script>
+    <script src="app-recuperer.js?v=20261208-10"></script>
+    <script src="app-rentabilite.js?v=20261208-10"></script>
+    <script src="app-offres.js?v=20261208-10"></script>
+    <script src="auth.js?v=20261208-10"></script>
     <script>
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("sw.js").then(reg => {

@@ -127,6 +127,7 @@ function displayReglagesRenta() {
     const z = document.getElementById('reglages-renta');
     if (!z) return;
     z.innerHTML = `<label style="display:flex;gap:10px;align-items:flex-start;"><input type="checkbox" ${tvaDansBenefice() ? 'checked' : ''} onchange="setReglageRenta('tva', this.checked ? '1' : '0'); displayReglagesRenta();"> <span><strong>Déduire la TVA à reverser du bénéfice</strong><br><span class="sous-prix">TVA collectée au taux du pays de livraison (modifiable dans Ventes › TVA) moins la TVA récupérable sur le prix d'achat. Comme SellerToolKit.</span></span></label>
+        <label style="display:flex;gap:10px;align-items:center;margin-top:10px;">Marge minimale pour le prix plancher <input type="number" class="search-input" style="width:80px;" min="0" max="200" step="1" value="${reglageRenta('marge-mini', '10')}" onchange="setReglageRenta('marge-mini', this.value)"> % du prix d'achat <span class="sous-prix">(Offres &amp; Buy Box : jamais de prix conseillé en dessous)</span></label>
         <label style="display:flex;gap:10px;align-items:center;margin-top:10px;">TVA comprise dans vos prix d'achat <input type="number" class="search-input" style="width:80px;" min="0" max="30" step="0.1" value="${tauxTvaAchat()}" onchange="setReglageRenta('tva-achat', this.value)"> % <span class="sous-prix">(0 si vos prix d'achat sont saisis hors taxes)</span></label>`;
 }
 
@@ -142,7 +143,8 @@ function blocRentaFiche(p) {
         const stock = soeurs.filter(x => !x.vendu).reduce((s, x) => s + (x.qte_fba || 0) + (x.qte_fbm || 0) + (x.qte_entrepot || 0), 0);
         const e = ecoulementProduit(ids, stock);
         const decomp = blocDecomposition(ids);
-        return `<div style="margin-bottom:15px;">${decomp}
+        const per = p.date_peremption ? new Date(p.date_peremption + 'T12:00:00').toLocaleDateString('fr-FR') : '';
+        return `<div style="margin-bottom:15px;"><div style="margin-bottom:10px;"><button type="button" class="scan-button export" onclick="saisirPeremption(${p.id})">Péremption${per ? ' : ' + per : ''}</button></div>${decomp}
             <div class="decomp"><div class="decomp-titre">Écoulement <span class="sous-prix">· part du stock vendue (ventes ÷ (ventes + stock actuel de ${stock}))</span></div>
             <div class="decomp-kpis" style="margin-top:0;"><span>30 jours <b>${fmtStr(e.str30)}</b> (${e.v30} u.)</span><span>90 jours <b>${fmtStr(e.str90)}</b> (${e.v90} u.)</span><span>180 jours <b>${fmtStr(e.str180)}</b> (${e.v180} u.)</span></div></div></div>`;
     } catch (err) { console.warn('Rentabilité fiche:', err); return ''; }
