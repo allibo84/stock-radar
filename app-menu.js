@@ -214,7 +214,13 @@ function executerRecherche(i) {
     const it = rechercheItems[i];
     if (!it) return;
     fermerRecherche();
-    try { new Function(it.action)(); } catch (e) { console.warn('Recherche :', e); }
+    // Action de la forme nomDeFonction(arguments simples) : appelée directement, sans exécuter de texte comme du code
+    try {
+        const m = /^([A-Za-z_]\w*)\((.*)\)$/.exec(String(it.action || '').trim());
+        if (!m || typeof window[m[1]] !== 'function') throw new Error('action inconnue : ' + it.action);
+        const args = m[2].trim() ? JSON.parse('[' + m[2].replace(/'/g, '"') + ']') : [];
+        window[m[1]](...args);
+    } catch (e) { console.warn('Recherche :', e); }
 }
 // La barre de recherche du haut ouvre la recherche globale
 document.addEventListener('focusin', e => {

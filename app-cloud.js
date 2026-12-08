@@ -574,7 +574,7 @@ function openFournisseurModal(id) {
             <div class="detail-item"><div class="detail-label">Email</div><div class="detail-value">${f.email ? `<a href="mailto:${f.email}">${escapeHtml(f.email)}</a>` : '-'}</div></div>
             <div class="detail-item"><div class="detail-label">Téléphone</div><div class="detail-value">${f.tel ? `<a href="tel:${f.tel}">${escapeHtml(f.tel)}</a>` : '-'}</div></div>
             <div class="detail-item"><div class="detail-label">Adresse</div><div class="detail-value">${escapeHtml(f.adresse||'-')}</div></div>
-            <div class="detail-item"><div class="detail-label">Site web</div><div class="detail-value">${f.site_web ? `<a href="${f.site_web}" target="_blank">${escapeHtml(f.site_web)}</a>` : '-'}</div></div>
+            <div class="detail-item"><div class="detail-label">Site web</div><div class="detail-value">${f.site_web ? (/^https?:\/\//i.test(String(f.site_web).trim()) ? `<a href="${escapeHtml(String(f.site_web).trim())}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.site_web)}</a>` : escapeHtml(f.site_web)) : '-'}</div></div>
             <div class="detail-item"><div class="detail-label">SIRET</div><div class="detail-value">${escapeHtml(f.siret||'-')}</div></div>
             <div class="detail-item"><div class="detail-label">TVA Intra.</div><div class="detail-value">${escapeHtml(f.tva_intra||'-')}</div></div>
             <div class="detail-item"><div class="detail-label">Conditions paiement</div><div class="detail-value">${escapeHtml(f.conditions_paiement||'-')}</div></div>
