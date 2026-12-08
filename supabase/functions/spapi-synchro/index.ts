@@ -3,6 +3,8 @@
 // Phase « à blanc » : lit Amazon et Stock Radar, compare, N'ÉCRIT RIEN.
 //   ?action=demander  → demande à Amazon les rapports inventaire FBA + commandes 3 jours
 //   ?action=lire&inv=ID&cmd=ID → si prêts, les télécharge et renvoie la comparaison
+//   ?action=envois / ?action=finances → comparaison des envois FBA, résumé des frais et indemnisations
+// Accès : Stock Radar connecté (compte AB84 ou admin) ou le serveur lui-même.
 // Ne renvoie jamais de jeton, de clé ni de données d'acheteur.
 // ═══════════════════════════════════════════════════════════════════
 const API = 'https://sellingpartnerapi-eu.amazon.com';
@@ -45,8 +47,9 @@ async function lireRapport(token: string, id: string): Promise<{ etat: string; t
   const f = await fetch(d.url);
   let buf = new Uint8Array(await f.arrayBuffer());
   if (d.compressionAlgorithm === 'GZIP') buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  // Rapports Amazon en UTF-8 : un caractère illisible isolé ne justifie pas de changer d'encodage
   let texte = new TextDecoder('utf-8').decode(buf);
-  if (texte.includes('�')) texte = new TextDecoder('windows-1252').decode(buf);
+  if ((texte.match(/\uFFFD/g) || []).length > texte.length / 200) texte = new TextDecoder('windows-1252').decode(buf);
   return { etat: 'DONE', texte };
 }
 
@@ -102,6 +105,7 @@ async function comparerInventaire(texte: string) {
   }
   const horsAmazon = actifs.filter((p: any) => p.asin && (p.qte_fba || 0) > 0 && !vus.has(String(p.asin).toUpperCase()));
   ecarts.sort((a, b) => Math.abs(b.ecart) - Math.abs(a.ecart));
+  sansFiche.sort((a, b) => b.amazon - a.amazon);
   const tot = (k: string) => Object.values(A).reduce((s: number, x: any) => s + x[k], 0);
   return {
     colonnes_presentes: { transfert: entetes.includes('afn-fc-transfer-quantity'), recherche: entetes.includes('afn-researching-quantity'), entrant: entetes.includes('afn-inbound-shipped-quantity') },
@@ -112,6 +116,7 @@ async function comparerInventaire(texte: string) {
     petits_ecarts: ecarts.filter(e => Math.abs(e.ecart) <= 10).length,
     ecarts_principaux: ecarts.slice(0, 15),
     sans_fiche: sansFiche.length, sans_fiche_unites: sansFiche.reduce((s, x) => s + x.amazon, 0),
+    sans_fiche_principaux: sansFiche.slice(0, 25),
     fba_chez_sr_absent_amazon: horsAmazon.length,
   };
 }
@@ -141,7 +146,107 @@ async function comparerCommandes(texte: string) {
   };
 }
 
+// ───────── Envois FBA (mis à jour ces 45 derniers jours) ─────────
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function comparerEnvois(token: string) {
+  const apres = new Date(Date.now() - 45 * 864e5).toISOString(), avant = new Date(Date.now() - 2 * 60e3).toISOString();
+  const envois: any[] = [];
+  let next = '';
+  for (let i = 0; i < 20; i++) {
+    const q = next ? `QueryType=NEXT_TOKEN&NextToken=${encodeURIComponent(next)}` : `QueryType=DATE_RANGE&LastUpdatedAfter=${apres}&LastUpdatedBefore=${avant}`;
+    const j = await sp(token, `/fba/inbound/v0/shipments?MarketplaceId=${FR}&ShipmentStatusList=WORKING,READY_TO_SHIP,SHIPPED,IN_TRANSIT,DELIVERED,CHECKED_IN,RECEIVING,CLOSED,CANCELLED,DELETED,ERROR&${q}`);
+    envois.push(...(j.payload?.ShipmentData || []));
+    next = j.payload?.NextToken || '';
+    if (!next) break;
+    await pause(600);
+  }
+  // Quantités envoyées / reçues, envoi par envoi (2 appels par seconde au maximum)
+  for (const e of envois) {
+    const j = await sp(token, `/fba/inbound/v0/shipments/${encodeURIComponent(e.ShipmentId)}/items?MarketplaceId=${FR}`);
+    const items: any[] = j.payload?.ItemData || [];
+    await pause(550);
+    e.nb_sku = new Set(items.map(x => x.SellerSKU)).size;
+    e.envoye = items.reduce((s, x) => s + (x.QuantityShipped || 0), 0);
+    e.recu = items.reduce((s, x) => s + (x.QuantityReceived || 0), 0);
+  }
+  const sr = await sbTout(`envois_fba?select=shipment_id,statut,qte_envoyee,qte_recue&user_id=eq.${USER_AB84}`);
+  const srMap = new Map(sr.map((x: any) => [x.shipment_id, x]));
+  const diff: any[] = [];
+  let identiques = 0, absents = 0;
+  for (const e of envois) {
+    const x: any = srMap.get(e.ShipmentId);
+    if (!x) { absents++; diff.push({ envoi: e.ShipmentId, nom: e.ShipmentName, statut: e.ShipmentStatus, envoye: e.envoye, recu: e.recu, stock_radar: 'absent' }); continue; }
+    if (x.statut === e.ShipmentStatus && x.qte_envoyee === e.envoye && x.qte_recue === e.recu) identiques++;
+    else diff.push({ envoi: e.ShipmentId, nom: e.ShipmentName, amazon: `${e.ShipmentStatus} ${e.envoye}/${e.recu}`, stock_radar: `${x.statut} ${x.qte_envoyee}/${x.qte_recue}` });
+  }
+  return { envois_amazon: envois.length, par_statut: envois.reduce((m: any, e) => (m[e.ShipmentStatus] = (m[e.ShipmentStatus] || 0) + 1, m), {}), identiques, differents: diff.length - absents, absents_de_stock_radar: absents, exemples: diff.slice(0, 12) };
+}
+
+// ───────── Finances : frais, remboursements, indemnisations (7 derniers jours) ─────────
+async function resumerFinances(token: string) {
+  const apres = new Date(Date.now() - 7 * 864e5).toISOString(), avant = new Date(Date.now() - 3 * 60e3).toISOString();
+  const ev: Record<string, any[]> = {};
+  let next = '', pages = 0;
+  for (; pages < 40; pages++) {
+    const q = next ? `NextToken=${encodeURIComponent(next)}` : `PostedAfter=${apres}&PostedBefore=${avant}&MaxResultsPerPage=100`;
+    const j = await sp(token, `/finances/v0/financialEvents?${q}`);
+    for (const [k, v] of Object.entries(j.payload?.FinancialEvents || {})) if (Array.isArray(v)) (ev[k] = ev[k] || []).push(...v);
+    next = j.payload?.NextToken || '';
+    if (!next) break;
+    await pause(2100);
+  }
+  // Montants additionnés en euros seulement ; les autres devises sont comptées à part
+  const devises: Record<string, number> = {};
+  const eur = (m: any) => { const d = m?.CurrencyCode || '?'; devises[d] = (devises[d] || 0) + 1; return d === 'EUR' ? (m?.CurrencyAmount || 0) : 0; };
+  const frais: Record<string, number> = {};
+  let ventesBrutes = 0, lignes = 0;
+  const commandes = new Set<string>();
+  for (const s of ev.ShipmentEventList || []) {
+    commandes.add(s.AmazonOrderId);
+    for (const it of s.ShipmentItemList || []) {
+      lignes++;
+      for (const c of it.ItemChargeList || []) if (c.ChargeType === 'Principal') ventesBrutes += eur(c.ChargeAmount);
+      for (const f of it.ItemFeeList || []) frais[f.FeeType] = (frais[f.FeeType] || 0) + eur(f.FeeAmount);
+    }
+  }
+  let rembClients = 0;
+  for (const r of ev.RefundEventList || []) for (const it of r.ShipmentItemAdjustmentList || []) for (const c of it.ItemChargeAdjustmentList || []) if (c.ChargeType === 'Principal') rembClients += eur(c.ChargeAmount);
+  const indem: Record<string, { nb: number; montant: number }> = {};
+  for (const a of ev.AdjustmentEventList || []) { const t = a.AdjustmentType || '?'; indem[t] = indem[t] || { nb: 0, montant: 0 }; indem[t].nb++; indem[t].montant += eur(a.AdjustmentAmount); }
+  const arr = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]).sort((a: any, b: any) => a[1] - b[1]));
+  const depuis = apres.slice(0, 10);
+  const ventes = await sbTout(`ventes?select=amazon_order_id&user_id=eq.${USER_AB84}&date_vente=gte.${new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)}&amazon_order_id=neq.`);
+  const connues = new Set(ventes.map((v: any) => String(v.amazon_order_id).split('|')[0]));
+  return {
+    periode: `depuis le ${depuis}`, pages_lues: pages + 1, types_evenements: Object.fromEntries(Object.entries(ev).filter(([, v]) => v.length).map(([k, v]) => [k, v.length])),
+    montants_en: 'EUR uniquement', lignes_par_devise: devises,
+    commandes_payees: commandes.size, commandes_connues_de_stock_radar: [...commandes].filter(c => connues.has(c)).length, lignes,
+    ventes_brutes: Math.round(ventesBrutes * 100) / 100, frais_par_type: arr(frais),
+    remboursements_clients: Math.round(rembClients * 100) / 100,
+    ajustements_indemnisations: Object.fromEntries(Object.entries(indem).map(([k, v]) => [k, { nb: v.nb, montant: Math.round(v.montant * 100) / 100 }])),
+  };
+}
+
+// ───────── Qui a le droit d'appeler : Stock Radar connecté en admin / AB84, ou le serveur ─────────
+async function autorise(req: Request) {
+  const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!jwt) return false;
+  if (jwt === SB_KEY) return true;
+  const r = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${jwt}` } });
+  if (!r.ok) return false;
+  const u = await r.json();
+  if (!u?.id) return false;
+  if (u.id === USER_AB84) return true;
+  const a = await sbTout(`app_admins?select=user_id&user_id=eq.${u.id}`).catch(() => []);
+  return a.length > 0;
+}
+
+const CORS = { 'Access-Control-Allow-Origin': 'https://allibo84.github.io', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const json = (o: unknown, status = 200) => new Response(JSON.stringify(o, null, 2), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (!(await autorise(req))) return json({ erreur: 'non autorisé' }, 401);
   const u = new URL(req.url);
   const action = u.searchParams.get('action') || 'demander';
   try {
@@ -161,10 +266,11 @@ Deno.serve(async (req) => {
       }
       return json(res);
     }
+    if (action === 'envois') return json(await comparerEnvois(token));
+    if (action === 'finances') return json(await resumerFinances(token));
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) {
     return json({ erreur: (e as Error).message }, 500);
   }
 });
 
-const json = (o: unknown, status = 200) => new Response(JSON.stringify(o, null, 2), { status, headers: { 'Content-Type': 'application/json' } });
