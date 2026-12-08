@@ -234,7 +234,10 @@ async function lancerScanAchat() {
     if (!code || !z) return;
     z.innerHTML = '<p class="kpi-sous">Recherche chez Amazon…</p>';
     const { data, error } = await sb.functions.invoke('spapi-plus?action=scan', { body: { code } });
-    if (error || data?.erreur) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">${escapeHtml(data?.erreur || error?.message || 'Erreur')}</p>`; return; }
+    let msg = data?.erreur || '';
+    if (error && !msg) { try { msg = (await error.context?.json())?.erreur || error.message; } catch (e) { msg = error.message; } }
+    if (/NOT_FOUND|not found/i.test(msg)) { scanResultat = { code, trouves: 0, produits: [] }; afficherScanAchat(); return; }
+    if (error || data?.erreur) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">${escapeHtml(msg || 'Erreur')}</p>`; return; }
     scanResultat = data;
     afficherScanAchat();
     inp.select();
