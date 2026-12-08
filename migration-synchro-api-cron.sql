@@ -24,3 +24,11 @@ REVOKE ALL ON FUNCTION public.spapi_appel_cron(TEXT) FROM PUBLIC, anon, authenti
 SELECT cron.unschedule(jobname) FROM cron.job WHERE jobname IN ('spapi-demander', 'spapi-collecter');
 SELECT cron.schedule('spapi-demander', '5 */2 * * *', $$SELECT public.spapi_appel_cron('demander_auto')$$);
 SELECT cron.schedule('spapi-collecter', '15 */2 * * *', $$SELECT public.spapi_appel_cron('collecter')$$);
+
+-- Ventes toutes les 30 minutes : entre deux synchros complètes (hh:05, heures paires UTC),
+-- une synchro rapide des commandes seules à hh:35 et à hh:05 les heures impaires.
+-- La collecte passe à hh:15 et hh:45.
+SELECT cron.unschedule(jobname) FROM cron.job WHERE jobname IN ('spapi-collecter', 'spapi-commandes-35', 'spapi-commandes-05');
+SELECT cron.schedule('spapi-commandes-35', '35 * * * *', $$SELECT public.spapi_appel_cron('demander_commandes')$$);
+SELECT cron.schedule('spapi-commandes-05', '5 1-23/2 * * *', $$SELECT public.spapi_appel_cron('demander_commandes')$$);
+SELECT cron.schedule('spapi-collecter', '15,45 * * * *', $$SELECT public.spapi_appel_cron('collecter')$$);

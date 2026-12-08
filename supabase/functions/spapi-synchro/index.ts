@@ -313,9 +313,16 @@ function sansAdresses(texte: string) {
   return L.map(l => l.split('\t').filter((_, i) => garder[i] !== false).join('\t')).join('\n');
 }
 
-async function demanderAuto(token: string) {
-  const debut = new Date(Date.now() - 3 * 864e5).toISOString();
+// complet = false : commandes seules (synchro rapide toutes les 30 minutes, entre deux synchros complètes)
+async function demanderAuto(token: string, complet = true) {
+  const debut = new Date(Date.now() - (complet ? 3 : 1) * 864e5).toISOString();
   const rapports: Record<string, string> = {}, erreurs: string[] = [];
+  if (!complet) {
+    try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
+    rapports.leger = '1';
+    const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
+    return { id: l.id, rapports, erreurs };
+  }
   try { rapports.inv = await demanderRapport(token, 'GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA', [FR]); } catch (e) { erreurs.push('inventaire : ' + (e as Error).message); }
   try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
   try { rapports.remb = await demanderRapport(token, 'GET_FBA_REIMBURSEMENTS_DATA', [FR], new Date(Date.now() - 60 * 864e5).toISOString()); } catch (e) { erreurs.push('remboursements : ' + (e as Error).message); }
@@ -341,6 +348,12 @@ async function collecter(token: string) {
       else erreurs.push(`${cle} : rapport ${r.etat === 'FATAL' ? 'refusé par Amazon (trop rapproché du précédent ?)' : r.etat}`);
     }
     if (enCours) { res.push({ id: l.id, etat: 'pas encore prêt' }); continue; }
+    if (l.rapports?.leger) {            // synchro rapide : les commandes seulement
+      if (erreurs.length) donnees.erreurs = erreurs;
+      await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; ') });
+      res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, rapide: true, erreurs });
+      continue;
+    }
     // Un envoi déjà clôturé des deux côtés ne bouge plus : inutile de relire son contenu
     const clos = new Set((await sbTout(`envois_fba?select=shipment_id&user_id=eq.${USER_AB84}&statut=eq.CLOSED`)).map((x: any) => x.shipment_id));
     try { donnees.envois = (await lireEnvois(token, (e) => !(e.ShipmentStatus === 'CLOSED' && clos.has(e.ShipmentId)))).map(versStockRadar); } catch (e) { erreurs.push('envois : ' + (e as Error).message); }
@@ -400,6 +413,7 @@ Deno.serve(async (req) => {
     }
     if (action === 'envois') return json(await comparerEnvois(token));
     if (action === 'demander_auto') return json(await demanderAuto(token));
+    if (action === 'demander_commandes') return json(await demanderAuto(token, false));
     if (action === 'collecter') return json(await collecter(token));
     if (action === 'synchro') {          // test à la main : demande, puis attend que les rapports soient prêts (1 min au plus)
       const d = await demanderAuto(token);
