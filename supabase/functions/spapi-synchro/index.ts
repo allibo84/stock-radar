@@ -471,7 +471,7 @@ async function imagesManquantes(token: string, n = 30) {
   const fiches = await sbTout(`fiches_amazon?select=asin,titre,image,maj&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
   const ficheDe = new Map(fiches.map((x: any) => [x.asin, x]));
   const ilYa7j = new Date(Date.now() - 7 * 864e5).toISOString();
-  const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && (!f.titre || String(f.maj || '') < ilYa7j)); });
+  const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && String(f.maj || '') < ilYa7j); });
   const lot = manquants.slice(0, n);
   const lignes: any[] = [], erreurs: string[] = [];
   const marches = [FR, 'A1PA6795UKMFR9', 'APJ6JRA9NG5V4', 'A1RKKUPIHCS9HS'];
@@ -487,7 +487,11 @@ async function imagesManquantes(token: string, n = 30) {
       image = (principales[0] || imgs[0] || {}).link || '';
       const res = (j.summaries || []).sort((x: any, y: any) => (y.marketplaceId === FR ? 1 : 0) - (x.marketplaceId === FR ? 1 : 0));
       titre = res[0]?.itemName || '';
-    } catch (e) { if (erreurs.length < 5) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 120)); await pause(550); continue; }   // en erreur : rien d'enregistré, retenté plus tard
+    } catch (e) {
+      if (erreurs.length < 5) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 120));
+      // Quota dépassé : rien d'enregistré, retenté au prochain passage ; ASIN introuvable : retenté dans 7 jours
+      if (/ 429 /.test((e as Error).message)) { await pause(1500); continue; }
+    }
     lignes.push({ user_id: USER_AB84, asin: a, marketplace: FR, titre: titre || '', image, maj: new Date().toISOString() });
     await pause(550);
   }
