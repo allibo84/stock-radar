@@ -1426,9 +1426,9 @@
             .accueil-actions.ouvert { display: flex !important; }
             .accueil-actions select, .accueil-actions button { flex: 1 1 140px; min-height: 44px; }
             /* Pastilles des pays : une ligne qui défile, sans barre */
-            .pastilles-pays { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
-            .pastilles-pays::-webkit-scrollbar, .tuiles-periodes::-webkit-scrollbar { display: none; }
-            .pastilles-pays > * { flex: none; min-height: 38px; }
+            .pastilles-pays, .pastilles { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+            .pastilles-pays::-webkit-scrollbar, .pastilles::-webkit-scrollbar, .tuiles-periodes::-webkit-scrollbar { display: none; }
+            .pastilles-pays > *, .pastilles > * { flex: none; min-height: 38px; }
             /* 2. Points sous les tuiles */
             .tuiles-periodes { scrollbar-width: none; margin-bottom: 6px !important; }
             .tuiles-points { display: flex; justify-content: center; gap: 7px; margin: 0 0 14px; }
