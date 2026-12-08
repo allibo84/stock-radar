@@ -51,6 +51,8 @@ function prixPlancher(produit, asin) {
     let comm = 0.15, fbaU = 3.5;
     if (h && h.qteF > 0) ({ comm, fbaU } = modeleFrais(h));
     else { const a = estimFraisApi.get(String(asin).toUpperCase() + '|amazon.fr'); if (a && a.prix > 0) { comm = Math.max(0, a.total - a.fba) / a.prix; fbaU = a.fba; } else if (estimFraisGlobal) ({ comm, fbaU } = modeleFrais(estimFraisGlobal)); }
+    // Frais enregistrés TTC : la part de TVA récupérable n'est pas un coût
+    if (tvaDansBenefice() && tvaFraisRecuperable()) { comm /= 1.2; fbaU /= 1.2; }
     const t = tvaDansBenefice() ? (typeof tauxTva === 'function' ? tauxTva('FR') : 20) / 100 : 0, ta = tvaDansBenefice() ? tauxTvaAchat() / 100 : 0;
     const mini = Math.max(0.5, cout * margeMiniPct() / 100);
     const div = 1 - comm - t / (1 + t);

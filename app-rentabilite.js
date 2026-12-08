@@ -27,7 +27,15 @@ function tvaVente(v) {
     const cout = (v.prix_achat_unitaire || 0) * (v.quantite || 1);
     const ta = tauxTvaAchat() / 100;
     const deductible = cout > 0 ? cout * ta / (1 + ta) : 0;
-    return Math.round((collectee - deductible) * 100) / 100;
+    return Math.round((collectee - deductible - tvaFraisAmazon(v)) * 100) / 100;
+}
+// TVA récupérable sur les frais Amazon : Amazon facture ses frais TVA française comprise (20 %),
+// la SARL la récupère. Les frais enregistrés sur les ventes sont TTC (frais réels comme estimations).
+const tvaFraisRecuperable = () => reglageRenta('tva-frais', '1') === '1';
+function tvaFraisAmazon(v) {
+    if (!tvaDansBenefice() || !tvaFraisRecuperable() || !String(v.canal || '').startsWith('Amazon') || !(v.frais > 0)) return 0;
+    if (PAYS_SANS_TVA_VENDEUR.has(paysTvaVente(v))) return 0;
+    return v.frais * 20 / 120;
 }
 // Bénéfice après TVA (inchangé quand le coût d'achat est inconnu : le bénéfice vaut alors 0)
 function beneficeNet(v) {
@@ -127,6 +135,7 @@ function displayReglagesRenta() {
     const z = document.getElementById('reglages-renta');
     if (!z) return;
     z.innerHTML = `<label style="display:flex;gap:10px;align-items:flex-start;"><input type="checkbox" ${tvaDansBenefice() ? 'checked' : ''} onchange="setReglageRenta('tva', this.checked ? '1' : '0'); displayReglagesRenta();"> <span><strong>Déduire la TVA à reverser du bénéfice</strong><br><span class="sous-prix">TVA collectée au taux du pays de livraison (modifiable dans Ventes › TVA) moins la TVA récupérable sur le prix d'achat. Comme SellerToolKit.</span></span></label>
+        <label style="display:flex;gap:10px;align-items:flex-start;margin-top:10px;"><input type="checkbox" ${tvaFraisRecuperable() ? 'checked' : ''} onchange="setReglageRenta('tva-frais', this.checked ? '1' : '0'); displayReglagesRenta();"> <span><strong>Récupérer la TVA sur les frais Amazon</strong><br><span class="sous-prix">Amazon facture ses frais TVA comprise (20 %) ; une société à la TVA la récupère. Les frais comptent alors hors TVA dans le bénéfice (hors Royaume-Uni, Arabie saoudite et Émirats).</span></span></label>
         <label style="display:flex;gap:10px;align-items:center;margin-top:10px;">Marge minimale pour le prix plancher <input type="number" class="search-input" style="width:80px;" min="0" max="200" step="1" value="${reglageRenta('marge-mini', '10')}" onchange="setReglageRenta('marge-mini', this.value)"> % du prix d'achat <span class="sous-prix">(Offres &amp; Buy Box : jamais de prix conseillé en dessous)</span></label>
         <label style="display:flex;gap:10px;align-items:center;margin-top:10px;">TVA comprise dans vos prix d'achat <input type="number" class="search-input" style="width:80px;" min="0" max="30" step="0.1" value="${tauxTvaAchat()}" onchange="setReglageRenta('tva-achat', this.value)"> % <span class="sous-prix">(0 si vos prix d'achat sont saisis hors taxes)</span></label>`;
 }

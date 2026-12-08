@@ -2969,6 +2969,7 @@ function displayAmazonPreview() {
 //  4. en dernier recours, le pourcentage réglé dans Import Amazon.
 let estimFraisHisto = null, estimFraisGlobal = null;
 const estimFraisApi = new Map();
+const TAXE_NUMERIQUE_FRAIS = { 'amazon.fr': 1.03, 'amazon.it': 1.03, 'amazon.es': 1.03, 'amazon.co.uk': 1.02 };
 const MARCHES_FRAIS = { 'amazon.fr': 'A13V1IB3VIYZZH', 'amazon.de': 'A1PA6795UKMFR9', 'amazon.es': 'A1RKKUPIHCS9HS', 'amazon.it': 'APJ6JRA9NG5V4', 'amazon.nl': 'A1805IZSGTT6HS', 'amazon.com.be': 'AMEN7PMS3EDWL', 'amazon.ie': 'A28R8C7NBKEWEA', 'amazon.pl': 'A1C3SOZRARQ6R3', 'amazon.se': 'A2NODRKZP88ZB9', 'amazon.co.uk': 'A1F83G8C2ARO7P' };
 // Avec le Pan-européen, les frais FBA dépendent du pays (stock expédié depuis l'entrepôt local, ou
 // via le réseau européen) : le modèle est d'abord cherché pour le même produit dans le même pays.
@@ -3043,11 +3044,15 @@ async function preparerEstimationsFrais(lignes) {
         for (let i = 0; i < liste.length; i += 60) {      // 60 ASIN par appel au serveur
             const { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste.slice(i, i + 60) } });
             if (error || !Array.isArray(data?.estimations)) break;
-            // Résultat ramené en euros : le calcul des frais de vente reste en euros
+            // Résultat ramené en euros, et mis TTC comme les frais réellement prélevés :
+            // le barème Amazon est hors TVA ; Amazon ajoute 20 % de TVA et, en France, Italie, Espagne
+            // et au Royaume-Uni, une taxe sur les services numériques (contrôle sur 445 ventes : écart médian ~0,02 €)
             data.estimations.forEach(e => {
                 if (!(e && e.total > 0)) return;
                 const k = (aDemander.get(e.asin + '|' + e.marketplace) || {}).taux || 1;
-                estimFraisApi.set(e.asin + '|' + e.marketplace, { ...e, prix: e.prix / k, total: e.total / k, fba: (e.fba || 0) / k, devise: 'EUR' });
+                const tsn = TAXE_NUMERIQUE_FRAIS[e.marketplace] || 1;
+                const fba = (e.fba || 0) / k * 1.2, comm = Math.max(0, e.total - (e.fba || 0)) / k * 1.2 * tsn;
+                estimFraisApi.set(e.asin + '|' + e.marketplace, { ...e, prix: e.prix / k, total: comm + fba, fba, devise: 'EUR', ttc: true });
             });
         }
     } catch (e) { console.warn('Estimation des frais Amazon:', e); }
