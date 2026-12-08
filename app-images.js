@@ -7,7 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 let imagesParAsin = new Map();
-const RE_ASIN = /\bB0[A-Z0-9]{8}\b/;
+const RE_ASIN_IMG = /\bB0[A-Z0-9]{8}\b/;
 
 function chargerImagesProduits() {
     imagesParAsin = new Map();
@@ -34,7 +34,7 @@ function indexProduits() {
     const parEan = new Map(), parNom = new Map();
     products.forEach(p => {
         const a = String(p.asin || '').trim().toUpperCase();
-        if (!RE_ASIN.test(a)) return;
+        if (!RE_ASIN_IMG.test(a)) return;
         if (p.ean) parEan.set(String(p.ean).trim(), a);
         if (p.nom) parNom.set(String(p.nom).trim().toLowerCase(), a);
     });
@@ -45,7 +45,7 @@ function asinDeLigne(nomEl) {
     const ligne = nomEl.closest('tr, .liste-ligne, .card, li') || nomEl.parentElement;
     if (ligne?.dataset?.asin) return ligne.dataset.asin;
     const texte = ligne ? ligne.textContent : '';
-    const m = texte.match(RE_ASIN);
+    const m = texte.match(RE_ASIN_IMG);
     if (m) return m[0];
     const idx = indexProduits();
     const eans = texte.match(/\b\d{12,14}\b/g) || [];
