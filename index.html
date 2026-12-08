@@ -1396,6 +1396,18 @@
         .recherche-vide { padding: 20px; text-align: center; color: var(--text-2); }
         .recherche-pied { display: flex; gap: 16px; padding: 9px 16px; background: var(--bg-subtle); }
         @media (max-width: 640px) { .recherche-pied { display: none; } .voile-recherche { padding-top: 8px; } }
+
+        /* Étiquettes FBA */
+        .etiq-liste { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; margin-bottom: 12px; }
+        .etiq-ligne { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) auto; gap: 10px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; }
+        .etiq-nom { display: flex; flex-direction: column; min-width: 0; font-size: 13px; }
+        .etiq-nom strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .etiq-ligne select { min-width: 0; width: 100%; font-size: 12.5px; }
+        .etiq-qte { display: flex; align-items: center; gap: 6px; font-size: 12.5px; } .etiq-qte input { width: 70px; }
+        .etiq-manque { grid-column: 2 / -1; font-size: 12.5px; color: var(--warning); }
+        .etiq-options { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; }
+        .etiq-options label { display: flex; align-items: center; gap: 8px; }
+        @media (max-width: 640px) { .etiq-ligne { grid-template-columns: 1fr; } .etiq-manque { grid-column: auto; } }
     </style>
 </head>
 <body>
@@ -2804,7 +2816,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-18"></script>
+    <script src="app-cloud.js?v=20261208-19"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-11"></script>
@@ -2820,8 +2832,9 @@
     <script src="app-offres.js?v=20261208-13"></script>
     <script src="app-images.js?v=20261208-2"></script>
     <script src="app-accueil.js?v=20261208-3"></script>
-    <script src="app-stock-fiches.js?v=20261208-2"></script>
+    <script src="app-stock-fiches.js?v=20261208-3"></script>
     <script src="app-menu.js?v=20261208-2"></script>
+    <script src="app-etiquettes.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {

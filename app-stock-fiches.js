@@ -116,6 +116,7 @@ function ficheStockHtml(p) {
         <div class="fiche-actions" onclick="event.stopPropagation()">
             <button type="button" class="btn-recep" onclick="openVenteModal(${p.id})">Vendre</button>
             <button type="button" class="scan-button export" onclick="openProductModal(${p.id})">Fiche</button>
+            ${asin ? `<button type="button" class="scan-button export" onclick="ouvrirEtiquettes(${p.id})">Étiquettes</button>` : ''}
             ${typeof liensProduit === 'function' ? `<div class="fiche-liens">${liensProduit(p.asin)}</div>` : ''}
         </div>
     </article>`;

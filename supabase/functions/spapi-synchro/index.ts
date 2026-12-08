@@ -338,6 +338,21 @@ async function demanderAuto(token: string, complet = true) {
   return { id: ligne.id, rapports, erreurs };
 }
 
+// Codes FNSKU de chaque SKU, pour imprimer les étiquettes produits dans Stock Radar
+async function enregistrerEtiquettes(texte: string) {
+  const { lignes } = tableau(texte);
+  const etat = (c: string) => /^new/i.test(c) ? 'Neuf' : /refurb/i.test(c) ? 'Reconditionné' : /collect/i.test(c) ? 'Collection' : c ? 'Occasion' : '';
+  const vus = new Map<string, any>();
+  for (const o of lignes) {
+    const sku = o['sku'], fnsku = o['fnsku'];
+    if (!sku || !fnsku) continue;
+    vus.set(sku, { user_id: USER_AB84, sku, fnsku, asin: (o['asin'] || '').toUpperCase(), titre: (o['product-name'] || '').slice(0, 200), etat: etat(o['condition'] || ''), maj: new Date().toISOString() });
+  }
+  const tout = [...vus.values()];
+  for (let i = 0; i < tout.length; i += 500) await sbEcrire('POST', 'etiquettes_fba?on_conflict=user_id,sku', tout.slice(i, i + 500), 'resolution=merge-duplicates,return=minimal');
+  return tout.length;
+}
+
 // Récupère les rapports prêts, ajoute les envois, et met le tout en attente pour Stock Radar
 async function collecter(token: string) {
   const depuis = new Date(Date.now() - 6 * 36e5).toISOString();
@@ -350,7 +365,10 @@ async function collecter(token: string) {
     for (const [k, cle] of [['cmd', 'commandes'], ['inv', 'inventaire'], ['remb', 'remboursements'], ['plan', 'planning']] as const) {
       const id = l.rapports?.[k]; if (!id) continue;
       const r = await lireRapport(token, id);
-      if (r.etat === 'DONE') donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : k === 'plan' ? planningCompact(r.texte!) : r.texte;
+      if (r.etat === 'DONE') {
+        donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : k === 'plan' ? planningCompact(r.texte!) : r.texte;
+        if (k === 'inv') { try { await enregistrerEtiquettes(r.texte!); } catch (e) { erreurs.push('étiquettes : ' + (e as Error).message); } }
+      }
       // Les rapports remboursements et planification sont parfois longs : passé 20 minutes, on ne les attend plus
       else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') { if ((k !== 'remb' && k !== 'plan') || Date.now() - new Date(l.created_at).getTime() < 20 * 60e3) enCours = true; else erreurs.push(`${cle} : rapport pas encore prêt, repris à la prochaine synchro`); }
       else erreurs.push(`${cle} : rapport ${r.etat === 'FATAL' ? 'refusé par Amazon (trop rapproché du précédent ?)' : r.etat}`);
@@ -566,6 +584,11 @@ Deno.serve(async (req) => {
       return json({ id: l.id, rapports });
     }
     if (action === 'collecter') return json(await collecter(token));
+    if (action === 'etiquettes') {          // codes FNSKU depuis le dernier inventaire FBA reçu
+      const [l] = await sbTout(`synchro_attente?select=donnees->>inventaire&user_id=eq.${USER_AB84}&donnees->>inventaire=not.is.null&order=created_at.desc&limit=1`);
+      const t = l && (l.inventaire || Object.values(l)[0]);
+      return json({ etiquettes: t ? await enregistrerEtiquettes(String(t)) : 0 });
+    }
     if (action === 'synchro') {          // test à la main : demande, puis attend que les rapports soient prêts (1 min au plus)
       const d = await demanderAuto(token);
       for (let i = 0; i < 5; i++) {

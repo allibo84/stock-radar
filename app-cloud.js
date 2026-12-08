@@ -1887,6 +1887,7 @@ function displayStock() {
     const showFbaFbm = ['neuf','all','fba','fbm','fba_attente'].includes(activeStockView);
     let h = `<div id="stock-selection-bar" style="margin-bottom:10px;display:none;gap:10px;flex-wrap:wrap;align-items:center;">
         <button class="scan-button" style="padding:6px 14px;font-size:13px;background:#3498db;" onclick="openBulkTransfert()">Transférer la sélection</button>
+        <button class="scan-button export" style="padding:6px 14px;font-size:13px;" onclick="etiquettesSelection()">Imprimer les étiquettes</button>
         <span id="stock-selected-count" style="font-size:13px;color:var(--text-secondary);"></span>
     </div>`;
     const enFiches = typeof stockEnFiches === 'function' && stockEnFiches();
@@ -1997,7 +1998,7 @@ function openProductModal(id) {
         ${grandeImage ? `<img class="fiche-image" src="${escapeHtml(grandeImage)}" alt="" onclick="agrandirImage('${escapeHtml(String(p.asin).toUpperCase())}')" onerror="this.remove()">` : ''}
         <h2 style="margin-bottom:5px;">${escapeHtml(p.nom)}</h2>
         <p style="color:var(--text-secondary);margin-bottom:${p.asin ? 10 : 20}px;">EAN : ${codeCopiable(p.ean, 'EAN')}${p.asin ? ' &nbsp; ASIN : ' + codeCopiable(p.asin, 'ASIN') : ''} · ${typeBadge}${(p.prix_achat || 0) > 0 ? '' : ' ' + badgeSansCout()}</p>
-        ${p.asin ? `<div style="display:flex;gap:8px;margin-bottom:18px;"><button type="button" class="scan-button export" onclick="openAmazon('${escapeHtml(p.asin)}')">Page Amazon</button><button type="button" class="scan-button export" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" class="scan-button export" onclick="openSellerAmp('${escapeHtml(p.asin)}')">SellerAmp</button></div>` : ''}
+        ${p.asin ? `<div style="display:flex;gap:8px;margin-bottom:18px;"><button type="button" class="scan-button export" onclick="openAmazon('${escapeHtml(p.asin)}')">Page Amazon</button><button type="button" class="scan-button export" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" class="scan-button export" onclick="openSellerAmp('${escapeHtml(p.asin)}')">SellerAmp</button><button type="button" class="scan-button export" onclick="ouvrirEtiquettes(${p.id})">Étiquettes FBA</button></div>` : ''}
         
         <!-- Zone lecture -->
         <div id="product-view-${p.id}">
