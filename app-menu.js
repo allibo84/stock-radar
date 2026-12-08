@@ -1,0 +1,159 @@
+// ═══════════════════════════════════════════════════════════════════
+// STOCK RADAR — Menu par sections et recherche globale (Ctrl K)
+//  · Le menu liste directement chaque page, rangée par section (Pilotage, Ventes, Stock, Achats,
+//    Prix, Argent, Réglages). Une section se replie ; celle de la page ouverte reste ouverte.
+//  · Ctrl K (ou un clic dans la barre de recherche) ouvre une recherche qui trouve pages, actions,
+//    produits, ventes, achats et fournisseurs ; flèches pour choisir, Entrée pour ouvrir.
+// ═══════════════════════════════════════════════════════════════════
+
+const ICONES_MENU = {
+    pilotage: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+    ventes: '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15l4-5 3 3 4-6"/>',
+    stock: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
+    achats: '<path d="M6 6h15l-1.5 9h-12z"/><path d="M6 6L5 3H2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',
+    prix: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L3 13V3h10l7.6 7.6a2 2 0 010 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    argent: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+    reglages: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+};
+const MENU_SECTIONS = [
+    { id: 'pilotage', titre: 'Pilotage', pages: [['dashboard', 'Tableau de bord'], ['decisions', 'Décisions'], ['sante', 'Santé des données']] },
+    { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
+    { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
+    { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
+    { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },
+    { id: 'argent', titre: 'Argent', pages: [['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA & rentabilité'], ['tresorerie', 'Trésorerie']] },
+    { id: 'reglages', titre: 'Réglages', pages: [['import-amazon', 'Synchro Amazon'], ['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']] },
+];
+
+function sectionsOuvertes() { try { return JSON.parse(localStorage.getItem('sr-menu-ouvert') || '["pilotage"]'); } catch (e) { return ['pilotage']; } }
+function memoriserSections(l) { try { localStorage.setItem('sr-menu-ouvert', JSON.stringify(l)); } catch (e) {} }
+
+function rendreMenu() {
+    const z = document.querySelector('#sidebar .menu-items');
+    if (!z) return;
+    const ouvertes = new Set(sectionsOuvertes());
+    z.innerHTML = MENU_SECTIONS.map(s => `
+        <div class="menu-section${ouvertes.has(s.id) ? ' ouverte' : ''}" data-section="${s.id}">
+            <button type="button" class="menu-section-tete" aria-expanded="${ouvertes.has(s.id)}" onclick="basculerSectionMenu('${s.id}')">
+                <svg class="menu-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONES_MENU[s.id]}</svg>
+                <span>${s.titre}</span><span class="menu-badge" id="menu-badge-section-${s.id}"></span>
+                <svg class="menu-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="menu-section-pages">
+                ${s.pages.map(([id, nom, badge]) => `<div class="menu-item" data-tab="${id}" role="button" tabindex="0"><span>${nom}</span>${badge ? `<span class="menu-badge" id="${badge}"></span>` : ''}</div>`).join('')}
+            </div>
+        </div>`).join('');
+}
+function basculerSectionMenu(id) {
+    const el = document.querySelector(`.menu-section[data-section="${id}"]`);
+    if (!el) return;
+    const ouvre = !el.classList.contains('ouverte');
+    el.classList.toggle('ouverte', ouvre);
+    el.querySelector('.menu-section-tete').setAttribute('aria-expanded', String(ouvre));
+    const l = new Set(sectionsOuvertes()); if (ouvre) l.add(id); else l.delete(id);
+    memoriserSections([...l]);
+}
+// Appelée par switchTab : allume la page ouverte et déplie sa section
+function majMenuActif(tab) {
+    document.querySelectorAll('#sidebar .menu-item').forEach(m => m.classList.toggle('active', m.dataset.tab === tab));
+    const s = MENU_SECTIONS.find(x => x.pages.some(p => p[0] === tab));
+    if (s) { const el = document.querySelector(`.menu-section[data-section="${s.id}"]`); if (el && !el.classList.contains('ouverte')) basculerSectionMenu(s.id); }
+}
+// Pastilles de nombre sur les sections repliées (somme des pastilles de leurs pages)
+function majBadgesMenu() {
+    const bb = (typeof offresAmazon !== 'undefined' ? offresAmazon : []).filter(o => o.buybox_prix != null && !o.buybox_moi && products.some(p => !p.vendu && (p.qte_fba || 0) > 0 && String(p.asin || '').toUpperCase() === o.asin)).length;
+    const b = document.getElementById('menu-badge-offres'); if (b) b.textContent = bb || '';
+    MENU_SECTIONS.forEach(s => {
+        const t = s.pages.reduce((n, p) => n + (p[2] ? parseInt(document.getElementById(p[2])?.textContent) || 0 : 0), 0);
+        const e = document.getElementById('menu-badge-section-' + s.id); if (e) e.textContent = t || '';
+    });
+}
+rendreMenu();
+
+// ───────── Recherche globale (Ctrl K) ─────────
+let rechercheSel = 0, rechercheItems = [];
+const sansAccents = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+function ouvrirRecherche(texte) {
+    let o = document.getElementById('recherche-globale');
+    if (!o) {
+        o = document.createElement('div');
+        o.id = 'recherche-globale'; o.className = 'voile-recherche';
+        o.innerHTML = `<div class="boite-recherche" role="dialog" aria-modal="true" aria-label="Recherche globale">
+            <div class="recherche-saisie"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="recherche-input" type="search" autocomplete="off" placeholder="Produit, EAN, ASIN, commande, fournisseur, page…" aria-label="Rechercher" aria-controls="recherche-resultats">
+                <kbd>Échap</kbd></div>
+            <div id="recherche-resultats" class="recherche-resultats" role="listbox"></div>
+            <div class="recherche-pied"><span>↑ ↓ pour choisir</span><span>Entrée pour ouvrir</span><span>Ctrl K de n'importe où</span></div>
+        </div>`;
+        o.addEventListener('mousedown', e => { if (e.target === o) fermerRecherche(); });
+        document.body.appendChild(o);
+        const inp = o.querySelector('#recherche-input');
+        inp.addEventListener('input', () => { rechercheSel = 0; majRecherche(inp.value); });
+        inp.addEventListener('keydown', e => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); rechercheSel = Math.min(rechercheItems.length - 1, rechercheSel + 1); surlignerRecherche(); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); rechercheSel = Math.max(0, rechercheSel - 1); surlignerRecherche(); }
+            else if (e.key === 'Enter') { e.preventDefault(); executerRecherche(rechercheSel); }
+            else if (e.key === 'Escape') { e.preventDefault(); fermerRecherche(); }
+        });
+    }
+    o.style.display = 'flex';
+    const inp = o.querySelector('#recherche-input');
+    inp.value = texte || '';
+    rechercheSel = 0; majRecherche(inp.value);
+    setTimeout(() => inp.focus(), 0);
+}
+function fermerRecherche() { const o = document.getElementById('recherche-globale'); if (o) o.style.display = 'none'; }
+
+function majRecherche(texte) {
+    const q = sansAccents(texte).trim();
+    const items = [];
+    const ajoute = (groupe, titre, detail, action, img) => items.push({ groupe, titre, detail, action, img });
+    // Pages et actions
+    const actions = [['Nouvel achat', 'allerNouvelAchat()'], ['Nouveau produit', "switchTab('nouveau-produit')"], ['Scanner un produit', 'openQuickScan()'], ['Exporter le stock (Excel)', 'exportStockExcel()'], ['Mode sombre / clair', 'toggleDarkMode()']];
+    MENU_SECTIONS.forEach(s => s.pages.forEach(([id, nom]) => { if (!q || sansAccents(nom + ' ' + s.titre).includes(q)) ajoute('Pages', nom, s.titre, `switchTab('${id}')`); }));
+    actions.forEach(([nom, act]) => { if (!q || sansAccents(nom).includes(q)) ajoute('Actions', nom, '', act); });
+    if (q.length >= 2) {
+        const qq = q.toUpperCase();
+        // Produits : en stock d'abord
+        const prods = products.filter(p => sansAccents(p.nom).includes(q) || String(p.ean || '').includes(q) || String(p.asin || '').toUpperCase().includes(qq) || String(p.sku || '').toUpperCase().includes(qq))
+            .sort((a, b) => (b.vendu ? 0 : 1) - (a.vendu ? 0 : 1) || (b.quantite || 0) - (a.quantite || 0)).slice(0, 8);
+        prods.forEach(p => ajoute('Produits', p.nom || '(sans nom)', `${p.vendu ? 'vendu' : `${p.quantite || 0} en stock · FBA ${p.qte_fba || 0} · entrepôt ${p.qte_entrepot || 0}`}${p.asin ? ' · ' + p.asin : ''}`, `openProductModal(${p.id})`, p.asin && typeof imageAsin === 'function' ? imageAsin(p.asin, 80) : ''));
+        // Ventes : n° de commande ou nom, les plus récentes
+        const vs = ventes.filter(v => String(v.amazon_order_id || '').toUpperCase().includes(qq) || sansAccents(v.produit_nom).includes(q))
+            .sort((a, b) => String(b.date_vente).localeCompare(String(a.date_vente))).slice(0, 5);
+        vs.forEach(v => ajoute('Ventes', v.produit_nom || 'Vente', `${new Date(String(v.date_vente).slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR')} · ${fmtEur(v.prix_total)} · bénéfice ${fmtEur(typeof beneficeNet === 'function' ? beneficeNet(v) : v.benefice)}${v.amazon_order_id ? ' · ' + String(v.amazon_order_id).split('|')[0] : ''}`, typeof openVenteDetail === 'function' ? `openVenteDetail(${v.id})` : "switchTab('ventes')"));
+        achats.filter(a => sansAccents(a.nom).includes(q) || String(a.ean || '').includes(q) || sansAccents(a.fournisseur_nom).includes(q)).slice(0, 4)
+            .forEach(a => ajoute('Achats', a.nom || 'Achat', `${a.fournisseur_nom || '?'} · ${fmtEur(a.prix_ttc)} · ${a.recu ? 'reçu' : 'en attente'}`, `goToSearchResult('achat', ${a.id})`));
+        (typeof fournisseurs !== 'undefined' ? fournisseurs : []).filter(f => sansAccents(f.nom).includes(q)).slice(0, 3)
+            .forEach(f => ajoute('Fournisseurs', f.nom, f.contact || f.email || '', `goToSearchResult('fournisseur', ${f.id})`));
+    }
+    // Sans recherche : pages et actions seulement ; avec : les produits passent devant
+    const ordre = q.length >= 2 ? ['Produits', 'Ventes', 'Actions', 'Pages', 'Achats', 'Fournisseurs'] : ['Actions', 'Pages'];
+    rechercheItems = ordre.flatMap(g => items.filter(i => i.groupe === g)).slice(0, q.length >= 2 ? 30 : 12);
+    const z = document.getElementById('recherche-resultats');
+    if (!z) return;
+    if (!rechercheItems.length) { z.innerHTML = `<div class="recherche-vide">Rien trouvé pour « ${escapeHtml(texte)} »</div>`; return; }
+    let g = '';
+    z.innerHTML = rechercheItems.map((it, i) => {
+        const tete = it.groupe !== g ? `<div class="recherche-groupe">${it.groupe}</div>` : '';
+        g = it.groupe;
+        return tete + `<div class="recherche-item" role="option" id="rech-${i}" aria-selected="${i === rechercheSel}" onmousedown="event.preventDefault();executerRecherche(${i})" onmousemove="if(rechercheSel!==${i}){rechercheSel=${i};surlignerRecherche();}">
+            ${it.groupe === 'Produits' ? (it.img ? `<img src="${escapeHtml(it.img)}" alt="" loading="lazy">` : '<span class="recherche-img-vide"></span>') : ''}
+            <span class="recherche-txt"><strong>${escapeHtml(it.titre)}</strong>${it.detail ? `<span>${escapeHtml(it.detail)}</span>` : ''}</span></div>`;
+    }).join('');
+}
+function surlignerRecherche() {
+    document.querySelectorAll('#recherche-resultats .recherche-item').forEach((e, i) => e.setAttribute('aria-selected', String(i === rechercheSel)));
+    document.getElementById('rech-' + rechercheSel)?.scrollIntoView({ block: 'nearest' });
+}
+function executerRecherche(i) {
+    const it = rechercheItems[i];
+    if (!it) return;
+    fermerRecherche();
+    try { new Function(it.action)(); } catch (e) { console.warn('Recherche :', e); }
+}
+// La barre de recherche du haut ouvre la recherche globale
+document.addEventListener('focusin', e => {
+    if (e.target && (e.target.id === 'global-search' || e.target.id === 'global-search-mobile')) { const v = e.target.value; e.target.blur(); ouvrirRecherche(v); }
+});

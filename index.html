@@ -1361,6 +1361,39 @@
         .fiche-liens { display: flex; gap: 4px; justify-content: center; }
         @media (max-width: 1250px) { .fiche-stock { grid-template-columns: minmax(240px, 2fr) minmax(170px, 1.2fr) minmax(140px, 1fr) auto; } .fiche-stock > .fiche-bloc:nth-child(4) { grid-column: 2 / 4; } }
         @media (max-width: 760px) { .fiche-stock { grid-template-columns: 1fr 1fr; gap: 12px; } .fiche-id, .fiche-actions { grid-column: 1 / -1; } .fiche-stock > .fiche-bloc:nth-child(4) { grid-column: auto; } .fiche-actions { flex-direction: row; flex-wrap: wrap; } .fiche-img { width: 64px; height: 64px; } }
+
+        /* ══════ Nouvelle interface : menu par sections ══════ */
+        .menu-section-tete { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: none; border: 0; color: rgba(255,255,255,.85); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; text-align: left; }
+        .menu-section-tete:hover { color: #fff; background: rgba(255,255,255,.05); }
+        .menu-section-tete:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: -2px; }
+        .menu-chevron { width: 15px; height: 15px; margin-left: 6px; opacity: .6; transition: transform .2s; flex: none; }
+        .menu-section-tete .menu-badge { margin-left: auto; }
+        .menu-section.ouverte .menu-chevron { transform: rotate(180deg); }
+        .menu-section.ouverte .menu-section-tete .menu-badge { display: none; }
+        .menu-section-pages { display: none; padding-bottom: 6px; }
+        .menu-section.ouverte .menu-section-pages { display: block; }
+        .menu-section .menu-item { padding: 7px 16px 7px 45px; font-size: 13.5px; min-height: 34px; box-sizing: border-box; }
+        @media (min-width: 769px) { #sous-onglets-bar { display: none; } }
+        /* ══════ Recherche globale (Ctrl K) ══════ */
+        .voile-recherche { position: fixed; inset: 0; z-index: 3000; background: rgba(15,25,18,.45); display: none; align-items: flex-start; justify-content: center; padding: 10vh 16px 16px; }
+        .boite-recherche { width: min(680px, 100%); background: var(--bg-elevated); color: var(--text-1); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; display: flex; flex-direction: column; max-height: 76vh; }
+        .recherche-saisie { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); color: var(--text-2); }
+        .recherche-saisie input { flex: 1; border: 0; outline: none; background: transparent; color: var(--text-1); font: inherit; font-size: 16px; }
+        .recherche-saisie kbd, .recherche-pied { font-size: 11.5px; color: var(--text-2); }
+        .recherche-saisie kbd { border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-family: inherit; }
+        .recherche-resultats { overflow-y: auto; padding: 6px 8px 10px; }
+        .recherche-groupe { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; padding: 10px 10px 4px; }
+        .recherche-item { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+        .recherche-item[aria-selected="true"] { background: var(--brand-muted); }
+        body.dark-theme .recherche-item[aria-selected="true"] { background: rgba(124,201,110,.14); }
+        .recherche-item img, .recherche-img-vide { width: 38px; height: 38px; flex: none; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 7px; }
+        .recherche-img-vide { background: var(--bg-subtle); }
+        .recherche-txt { min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+        .recherche-txt strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .recherche-txt span { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .recherche-vide { padding: 20px; text-align: center; color: var(--text-2); }
+        .recherche-pied { display: flex; gap: 16px; padding: 9px 16px; background: var(--bg-subtle); }
+        @media (max-width: 640px) { .recherche-pied { display: none; } .voile-recherche { padding-top: 8px; } }
     </style>
 </head>
 <body>
@@ -1390,7 +1423,7 @@
             </div>
             <div class="header-center">
                 <div class="global-search-wrapper">
-                    <input type="text" id="global-search" placeholder="🔍 Recherche globale (EAN, nom, fournisseur, notes...)" oninput="globalSearch(this.value)">
+                    <input type="text" id="global-search" placeholder="Rechercher un produit, une commande, une page…   Ctrl K" oninput="globalSearch(this.value)">
                     <div id="global-search-results" class="global-search-dropdown" style="display:none;"></div>
                 </div>
             </div>
@@ -1426,8 +1459,7 @@
                     <svg class="menu-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Réglages</span>
                 </div>
             </div>
-            <div class="menu-footer" style="color:rgba(255,255,255,.3);border-top:1px solid rgba(255,255,255,.07);padding:12px 16px;">⌨️ Ctrl+N · Ctrl+F · Ctrl+S · Ctrl+D
-            </div>
+            <div class="menu-footer" style="color:rgba(255,255,255,.35);border-top:1px solid rgba(255,255,255,.07);padding:12px 16px;">Ctrl K rechercher · Ctrl N produit · Ctrl S scanner</div>
         </div>
 
         <div class="overlay" id="overlay" onclick="document.getElementById('sidebar').classList.remove('open'); this.style.display='none';"></div>
@@ -2770,7 +2802,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-17"></script>
+    <script src="app-cloud.js?v=20261208-18"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-11"></script>
@@ -2785,8 +2817,9 @@
     <script src="app-rentabilite.js?v=20261208-12"></script>
     <script src="app-offres.js?v=20261208-13"></script>
     <script src="app-images.js?v=20261208-2"></script>
-    <script src="app-accueil.js?v=20261208-2"></script>
+    <script src="app-accueil.js?v=20261208-3"></script>
     <script src="app-stock-fiches.js?v=20261208-1"></script>
+    <script src="app-menu.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {

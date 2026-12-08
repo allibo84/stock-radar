@@ -208,5 +208,6 @@ function majAccueil() {
     if (info) info.textContent = dashMarche ? `Filtré sur : ${dashMarche === 'hors-amazon' ? 'ventes hors Amazon' : NOMS_PAYS[dashMarche] || dashMarche} · cliquez à nouveau la pastille pour tout revoir` : 'Toutes les places de marché';
     afficherMarches();
     afficherTuiles();
+    if (typeof majBadgesMenu === 'function') majBadgesMenu();
     dessinerGraphAccueil();
 }

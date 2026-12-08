@@ -408,6 +408,7 @@ function switchTab(tabName) {
     const groupe = Object.keys(GROUPES_MENU).find(g => GROUPES_MENU[g].some(t => t[0] === tabName));
     const menuItem = document.querySelector(`.menu-item[data-tab="${groupe || tabName}"]`);
     if (menuItem) menuItem.classList.add('active');
+    if (typeof majMenuActif === 'function') majMenuActif(tabName);     // menu par sections (app-menu.js)
     const barre = document.getElementById('sous-onglets-bar');
     if (barre) {
         barre.innerHTML = groupe ? `<div class="sous-onglets" role="tablist">${GROUPES_MENU[groupe].map(([id, libelle]) =>
@@ -5526,6 +5527,7 @@ document.addEventListener('keydown', (e) => {
                 break;
             case 'f':
                 e.preventDefault();
+                if (typeof ouvrirRecherche === 'function') { ouvrirRecherche(); break; }
                 const searchInput = document.getElementById('global-search');
                 if (searchInput) { searchInput.focus(); searchInput.select(); }
                 break;
