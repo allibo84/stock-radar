@@ -267,6 +267,7 @@ function afficherScanAchat() {
                 <div style="margin-top:6px;">${vente}</div>${(p.vente_detail || []).filter(x => x.message).map(x => `<div class="fiche-sous">${escapeHtml(x.message)}${x.lien ? ` · <a href="${escapeHtml(x.lien)}" target="_blank" rel="noopener">demander l'autorisation</a>` : ''}</div>`).join('')}</div></div>
             <div class="fiche-bloc"><div class="fiche-titre">Offres en France</div>
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${p.buybox ? fmtEur(p.buybox) : '—'}</strong>${p.buybox_fba ? ' <span class="kpi-sous">FBA</span>' : ''}</dd><dt>Moins cher en FBA</dt><dd>${p.prix_min_fba ? fmtEur(p.prix_min_fba) : '—'}</dd><dt>Vendeurs</dt><dd>${p.nb_offres ?? '—'} · dont ${p.nb_fba ?? 0} FBA</dd></dl></div>
+            ${blocVentesScan(p)}
             <div class="fiche-bloc fiche-renta"><div class="fiche-titre">Si vous l'achetez ${cout > 0 ? fmtEur(cout) : ''}</div>
                 ${fraisTtc != null ? `<dl class="fiche-dl"><dt>Frais Amazon (TTC)</dt><dd>${fmtEur(fraisTtc)}</dd>${tvaOk && cout > 0 ? `<dt>TVA à reverser</dt><dd>${fmtEur(tva)}</dd>` : ''}<dt>Bénéfice</dt><dd><strong class="${benef == null ? '' : benef >= 0 ? 'pos' : 'neg'}">${benef == null ? 'saisissez le prix d\'achat' : (benef >= 0 ? '+' : '') + fmtEur(benef)}</strong></dd><dt>ROI · marge</dt><dd><strong>${pc(roi)} · ${pc(marge)}</strong></dd></dl>
                 <div class="fiche-sous">${p.buybox ? 'au prix de la Buy Box' : 'au prix FBA le plus bas'} ${prix ? fmtEur(prix) : ''}</div>` : '<div class="fiche-sous">Pas de prix de vente : frais non calculés.</div>'}</div>
@@ -349,3 +350,35 @@ function arreterCameraScanAchat() {
 }
 // Nouveau scan : on accepte à nouveau le même code (ex. comparer deux fois le même produit)
 document.addEventListener('click', e => { if (e.target?.id === 'scan-achat-camera-btn') scanAchatDernier = ''; }, true);
+
+// ───────── Ventes : Keepa (marché entier) + mes propres ventes ─────────
+function mesVentesAsin(asin) {
+    const a = String(asin || '').toUpperCase(), ids = new Set(products.filter(p => String(p.asin || '').toUpperCase() === a).map(p => p.id));
+    if (!ids.size) return null;
+    const d30 = dateLocaleISO(new Date(Date.now() - 30 * 864e5)), d90 = dateLocaleISO(new Date(Date.now() - 90 * 864e5));
+    let n30 = 0, n90 = 0;
+    ventes.forEach(v => { if (!ids.has(v.produit_id)) return; const d = String(v.date_vente || ''); const q = v.quantite || 1; if (d >= d90) n90 += q; if (d >= d30) n30 += q; });
+    return { n30, n90 };
+}
+function blocVentesScan(p) {
+    const k = p.keepa || {}, moi = mesVentesAsin(p.asin);
+    const nf = (n) => Number(n).toLocaleString('fr-FR');
+    const lignes = [];
+    if (k.erreur === 'cle_absente') lignes.push('<dt>Keepa</dt><dd class="kpi-sous">clé API à ajouter</dd>');
+    else if (k.erreur) lignes.push(`<dt>Keepa</dt><dd class="kpi-sous">${escapeHtml(k.erreur)}</dd>`);
+    else {
+        // Marché entier : « X+ achetés » d'Amazon, sinon les baisses de classement (≈ 1 vente chacune, minimum)
+        const mois = k.mois || null, baisses = k.baisses30;
+        const marche = mois || baisses;
+        if (marche != null) lignes.push(`<dt>Ventes / mois</dt><dd><strong>${mois ? nf(mois) + '+' : '≈ ' + nf(baisses)}</strong> <span class="kpi-sous">${mois ? "selon Amazon" : 'baisses de classement'}</span></dd>`);
+        if (k.baisses90 != null) lignes.push(`<dt>Sur 90 jours</dt><dd>≈ ${nf(k.baisses90)} <span class="kpi-sous">(${nf(Math.round(k.baisses90 / 3))}/mois)</span></dd>`);
+        // Votre part : ventes du marché ÷ vendeurs FBA (+1 pour vous si vous n'y êtes pas)
+        const fba = (p.nb_fba || 0) + (p.deja_vendeur ? 0 : 1);
+        if (marche != null && fba > 0) lignes.push(`<dt>Votre part</dt><dd><strong>≈ ${nf(Math.max(0, Math.round(marche / fba)))}</strong>/mois <span class="kpi-sous">à ${fba} vendeur(s) FBA${k.amazon_vend ? ', Amazon vend aussi' : ''}</span></dd>`);
+        if (k.rang90) lignes.push(`<dt>Classement moyen 90 j</dt><dd>n° ${nf(Math.round(k.rang90))}</dd>`);
+        if (k.bb90) lignes.push(`<dt>Buy Box moyenne 90 j</dt><dd>${fmtEur(k.bb90)}${k.bb_min90 ? ` <span class="kpi-sous">(plus bas ${fmtEur(k.bb_min90)})</span>` : ''}</dd>`);
+        if (!lignes.length) lignes.push('<dt>Keepa</dt><dd class="kpi-sous">pas de données</dd>');
+    }
+    if (moi) lignes.push(`<dt>Mes ventes</dt><dd><strong>${moi.n30}</strong> en 30 j · ${moi.n90} en 90 j</dd>`);
+    return `<div class="fiche-bloc"><div class="fiche-titre">Ventes</div><dl class="fiche-dl">${lignes.join('')}</dl>${k.amazon_vend ? '<div class="fiche-sous" style="color:var(--warning,#b45309)">⚠ Amazon est vendeur sur ce produit</div>' : ''}</div>`;
+}

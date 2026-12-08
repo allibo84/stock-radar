@@ -309,7 +309,38 @@ async function scan(t: string, code: string) {
     } else x.vente = 'inconnu';
     res.push(x);
   }
-  return { code, trouves: items.length, produits: res };
+  // Ventes estimées par Keepa (un seul appel pour tous les ASIN trouvés)
+  const kp = await keepa(res.map(x => x.asin)).catch(e => ({ erreur: (e as Error).message.slice(0, 150) }));
+  if ((kp as any).erreur) res.forEach(x => x.keepa = { erreur: (kp as any).erreur });
+  else res.forEach(x => x.keepa = (kp as any)[x.asin] || null);
+  return { code, trouves: items.length, produits: res, keepa_jetons: (kp as any)._jetons ?? null };
+}
+
+// ───────── Keepa : « X achetés le mois dernier » d'Amazon, baisses de classement (≈ ventes), moyennes 90 jours ─────────
+async function keepa(asins: string[]) {
+  const cle = Deno.env.get('KEEPA_API_KEY');
+  if (!cle) return { erreur: 'cle_absente' };
+  if (!asins.length) return {};
+  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asins.join(',')}&stats=90&history=0&buybox=1`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim() };
+  const out: any = { _jetons: j.tokensLeft ?? null };
+  const moy = (v: any) => (typeof v === 'number' && v > 0 ? v : null);
+  const prix = (v: any) => (typeof v === 'number' && v > 0 ? v / 100 : null);
+  for (const p of j.products || []) {
+    const st = p.stats || {};
+    out[p.asin] = {
+      mois: typeof p.monthlySold === 'number' && p.monthlySold > 0 ? p.monthlySold : null,   // indication d'Amazon « X+ achetés le mois dernier »
+      baisses30: typeof st.salesRankDrops30 === 'number' && st.salesRankDrops30 >= 0 ? st.salesRankDrops30 : null,
+      baisses90: typeof st.salesRankDrops90 === 'number' && st.salesRankDrops90 >= 0 ? st.salesRankDrops90 : null,
+      rang90: moy((st.avg90 || [])[3]),
+      bb90: prix((st.avg90 || [])[18]),
+      bb_min90: prix((st.min || [])[18]?.[1] ?? null),
+      amazon_vend: typeof (st.current || [])[0] === 'number' && st.current[0] > 0,
+      vendeurs: typeof (st.current || [])[11] === 'number' && st.current[11] >= 0 ? st.current[11] : null,
+    };
+  }
+  return out;
 }
 
 // ───────── Accès ─────────
