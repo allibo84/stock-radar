@@ -390,7 +390,7 @@ function imprimerEtiquettes(codes) {
     const qrTaille = haut ? Math.min(fmt.l - 8, 48) : fmt.h - 5;
     const policeCode = haut ? 26 : (avecQr ? Math.min(19, (fmt.l - qrTaille - 6) / 2.4) : 20);
     w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Étiquettes d'étagères</title>
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"><\/script>
+<script src="${new URL('vendor/qrcode-1.4.4.js', location.href).href}" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"><\/script>
 <style>
 @page { size: ${fmt.l}mm ${fmt.h}mm; margin: 0; }
 * { box-sizing: border-box; margin: 0; }
