@@ -1415,6 +1415,58 @@
         .nouveautes { max-width:680px; max-height:85vh; overflow:auto; }
         .nouveautes h3 { margin:16px 0 6px; font-size:1em; }
         .nouveautes ul { margin:0; padding-left:20px; line-height:1.55; }
+        /* ═══ Téléphone ═══ */
+        .accueil-options-btn, .tuiles-points { display: none; }
+        .feuille-scan { display: none; }
+        @media (max-width: 768px) {
+            /* 1. En-tête du tableau de bord : options repliées */
+            .accueil-entete { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+            .accueil-options-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elevated); color: var(--text-1); font-size: 22px; line-height: 1; cursor: pointer; }
+            .accueil-actions { display: none !important; width: 100%; flex-wrap: wrap; gap: 8px; }
+            .accueil-actions.ouvert { display: flex !important; }
+            .accueil-actions select, .accueil-actions button { flex: 1 1 140px; min-height: 44px; }
+            /* Pastilles des pays : une ligne qui défile, sans barre */
+            .pastilles-pays { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+            .pastilles-pays::-webkit-scrollbar, .tuiles-periodes::-webkit-scrollbar { display: none; }
+            .pastilles-pays > * { flex: none; min-height: 38px; }
+            /* 2. Points sous les tuiles */
+            .tuiles-periodes { scrollbar-width: none; margin-bottom: 6px !important; }
+            .tuiles-points { display: flex; justify-content: center; gap: 7px; margin: 0 0 14px; }
+            .tuiles-points span { width: 7px; height: 7px; border-radius: 50%; background: var(--border); transition: width .2s, background .2s; }
+            .tuiles-points span.actif { width: 18px; border-radius: 4px; background: var(--brand); }
+            /* 5. « À faire » juste sous les tuiles */
+            .accueil-grille.graph-afaire { display: flex !important; flex-direction: column; }
+            .accueil-grille.graph-afaire > .atraiter { order: -1; }
+            .accueil-grille.graph-afaire .atraiter-item { flex-wrap: wrap; }
+            .accueil-grille.graph-afaire .atraiter .atraiter-item .afaire-btn { min-height: 40px; }
+            /* 3. Feuille « Scanner » */
+            .feuille-scan.ouverte { display: flex; position: fixed; inset: 0; z-index: 300; background: rgba(0,0,0,.45); align-items: flex-end; }
+            .feuille-scan-panneau { width: 100%; background: var(--bg-elevated); border-radius: 18px 18px 0 0; padding: 8px 14px calc(14px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; animation: feuille-monte .18s ease-out; }
+            @keyframes feuille-monte { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
+            .feuille-poignee { width: 40px; height: 4px; border-radius: 2px; background: var(--border); margin: 2px auto 6px; }
+            .feuille-scan h3 { margin: 0 0 4px; font-size: 16px; }
+            .feuille-scan-panneau button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; min-height: 56px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text-1); font: inherit; cursor: pointer; }
+            .feuille-scan-panneau button span { font-size: 12.5px; color: var(--text-2); }
+            .feuille-scan-panneau .feuille-annuler { align-items: center; justify-content: center; font-weight: 600; background: none; border: 0; min-height: 48px; }
+            /* 4. Tableaux en cartes */
+            table.en-cartes, table.en-cartes tbody, table.en-cartes tr, table.en-cartes td { display: block; width: 100% !important; }
+            table.en-cartes { border: 0; min-width: 0 !important; }
+            table.en-cartes thead { display: none; }
+            table.en-cartes tr { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; box-shadow: var(--shadow-sm); }
+            table.en-cartes td { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 0 !important; padding: 5px 0 !important; text-align: right !important; min-height: 0; white-space: normal !important; }
+            table.en-cartes td::before { content: attr(data-label); flex: none; max-width: 45%; text-align: left; font-size: 12px; font-weight: 600; color: var(--text-2); }
+            table.en-cartes td.cellule-titre { display: block; text-align: left !important; font-size: 15px; padding-bottom: 6px !important; border-bottom: 1px solid var(--border) !important; margin-bottom: 4px; }
+            table.en-cartes td.cellule-titre::before, table.en-cartes td[data-label=""]::before { display: none; }
+            table.en-cartes td:empty { display: none; }
+            .products-table:has(table.en-cartes), .table-container:has(table.en-cartes) { overflow: visible; border: 0; box-shadow: none; background: none; }
+            /* 6. Tout se touche facilement avec le pouce */
+            .scan-button, .btn-recep, .page-btn, .sous-onglet, .segments button, .afaire-btn, .atraiter-fleche { min-height: 44px; }
+            .menu-item, .menu-section-tete, .menu-maj { min-height: 48px; }
+            .search-input, select, input[type="text"], input[type="number"], input[type="search"] { min-height: 44px; font-size: 16px; }
+            .sous-onglets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+            .sous-onglet { flex: none; }
+            #main-content { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+        }
 </style>
 </head>
 <body>
@@ -1509,7 +1561,8 @@
                 <div id="dashboard" class="tab-content active">
                     <div class="accueil-entete">
                         <div><h2>Tableau de bord</h2><div class="kpi-sous" id="dash-synchro-info"></div></div>
-                        <div class="accueil-actions">
+                        <button type="button" class="accueil-options-btn" aria-expanded="false" aria-controls="accueil-actions" onclick="var a=document.getElementById('accueil-actions');var o=a.classList.toggle('ouvert');this.setAttribute('aria-expanded',o)" aria-label="Options du tableau de bord">⋯</button>
+                        <div class="accueil-actions" id="accueil-actions">
                             <label for="dash-periode-select" class="kpi-sous">Blocs du bas :</label>
                             <select id="dash-periode-select" class="accueil-periode" onchange="setDashPeriode(this.value)">
                                 <option value="jour" selected>Aujourd'hui</option>
@@ -1527,6 +1580,7 @@
                     </div>
                     <div id="dash-marches" class="pastilles-pays" role="group" aria-label="Filtrer par pays"></div>
                     <div id="dash-tuiles" class="tuiles-periodes" aria-label="Résultats par période"></div>
+                    <div id="dash-tuiles-points" class="tuiles-points" aria-hidden="true"></div>
                     <div class="accueil-grille graph-afaire">
                         <div class="accueil-bloc">
                             <div class="accueil-bloc-titre"><h3>Ventes et bénéfice net</h3>
@@ -2824,12 +2878,24 @@
         </div><!-- /app-layout -->
     <!-- Barre du bas (téléphone) -->
     <nav class="nav-mobile" id="nav-mobile" aria-label="Navigation téléphone">
-        <button type="button" data-nav="dashboard" onclick="switchTab('dashboard')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>Accueil</span></button>
-        <button type="button" data-nav="achats" onclick="allerAchatsEnAttente()"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg><span>Réception</span></button>
-        <button type="button" data-nav="scan" class="nav-scan" onclick="openQuickScan()"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5a1 1 0 011-1h2M17 4h2a1 1 0 011 1v2M20 17v2a1 1 0 01-1 1h-2M7 20H5a1 1 0 01-1-1v-2M8 8v8M12 8v8M16 8v8"/></svg><span>Scanner</span></button>
-        <button type="button" data-nav="entrepot" onclick="switchTab('entrepot');setTimeout(function(){var p=document.getElementById('emp-panneau-ranger');if(p&&p.style.display==='none')basculerPanneau('emp-panneau-ranger');},50)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/></svg><span>Ranger</span></button>
-        <button type="button" data-nav="inventaire" onclick="switchTab('inventaire')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h10M9 12h10M9 19h10M4 5l1 1 2-2M4 12l1 1 2-2M4 19l1 1 2-2"/></svg><span>Inventaire</span></button>
+        <button type="button" data-nav="dashboard" data-pages="decisions sante" onclick="switchTab('dashboard')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>Accueil</span></button>
+        <button type="button" data-nav="ventes" data-pages="classement retours vinted-lbc" onclick="switchTab('ventes')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V10M10 19V5M16 19v-7M22 19H2"/></svg><span>Ventes</span></button>
+        <button type="button" data-nav="scan" data-pages="scan-achat" class="nav-scan" onclick="ouvrirFeuilleScan()" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5a1 1 0 011-1h2M17 4h2a1 1 0 011 1v2M20 17v2a1 1 0 01-1 1h-2M7 20H5a1 1 0 01-1-1v-2M8 8v8M12 8v8M16 8v8"/></svg><span>Scanner</span></button>
+        <button type="button" data-nav="stock" data-pages="entrepot reassort envois-fba recalage stockage-fba inventaire mouvements offres achats" onclick="switchTab('stock')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></svg><span>Stock</span></button>
+        <button type="button" data-nav="tresorerie" data-pages="remboursements-fba recuperer tva" onclick="switchTab('tresorerie')"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/></svg><span>Argent</span></button>
     </nav>
+    <div id="feuille-scan" class="feuille-scan" role="dialog" aria-modal="true" aria-label="Que voulez-vous scanner ?" onclick="if(event.target===this)fermerFeuilleScan()">
+        <div class="feuille-scan-panneau">
+            <div class="feuille-poignee" aria-hidden="true"></div>
+            <h3>Que voulez-vous faire ?</h3>
+            <button type="button" onclick="fermerFeuilleScan();switchTab('scan-achat')"><strong>Scan avant achat</strong><span>Est-ce que ce produit vaut le coup ?</span></button>
+            <button type="button" onclick="fermerFeuilleScan();openQuickScan()"><strong>Scanner un produit</strong><span>Le retrouver dans mon stock, le vendre, le réceptionner</span></button>
+            <button type="button" onclick="fermerFeuilleScan();allerAchatsEnAttente()"><strong>Réceptionner un achat</strong><span>Achats en attente de livraison</span></button>
+            <button type="button" onclick="fermerFeuilleScan();switchTab('entrepot');setTimeout(function(){var p=document.getElementById('emp-panneau-ranger');if(p&&p.style.display==='none')basculerPanneau('emp-panneau-ranger');},50)"><strong>Ranger en entrepôt</strong><span>Scanner un produit puis son emplacement</span></button>
+            <button type="button" onclick="fermerFeuilleScan();switchTab('inventaire')"><strong>Inventaire</strong><span>Compter le stock</span></button>
+            <button type="button" class="feuille-annuler" onclick="fermerFeuilleScan()">Annuler</button>
+        </div>
+    </div>
     </div><!-- /app-container -->
 
     <!-- SCRIPTS -->
@@ -2839,7 +2905,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-20"></script>
+    <script src="app-cloud.js?v=20261208-21"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-11"></script>
@@ -2859,6 +2925,7 @@
     <script src="app-menu.js?v=20261208-4"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
     <script src="app-amazon-plus.js?v=20261208-5"></script>
+    <script src="app-mobile.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {

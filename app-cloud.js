@@ -416,7 +416,7 @@ function switchTab(tabName) {
             `<button type="button" role="tab" aria-selected="${id === tabName}" class="sous-onglet${id === tabName ? ' active' : ''}" onclick="switchTab('${id}')">${libelle}</button>`).join('')}</div>` : '';
     }
     document.querySelectorAll('#nav-mobile button').forEach(b => {
-        if (b.dataset.nav === tabName) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+        if (b.dataset.nav === tabName || (b.dataset.pages || '').split(' ').includes(tabName)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     document.getElementById('sidebar').classList.remove('open');
     document.getElementById('overlay').style.display = 'none';
