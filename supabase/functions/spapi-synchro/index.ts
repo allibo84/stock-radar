@@ -1,6 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════
 // STOCK RADAR — Synchro Amazon par l'API SP-API (côté serveur)
-// Phase « à blanc » : lit Amazon et Stock Radar, compare, N'ÉCRIT RIEN.
+// Lit Amazon côté serveur et dépose les données dans synchro_attente ; Stock Radar les applique
+// avec sa logique habituelle (anti-doublons, recalage prudent) dès qu'il est ouvert.
+//   ?action=demander_auto (tâche planifiée) puis ?action=collecter quelques minutes plus tard
+//   ?action=synchro → les deux à la suite (test à la main)
+// Comparaisons sans écriture :
 //   ?action=demander  → demande à Amazon les rapports inventaire FBA + commandes 3 jours
 //   ?action=lire&inv=ID&cmd=ID → si prêts, les télécharge et renvoie la comparaison
 //   ?action=envois / ?action=finances → comparaison des envois FBA, résumé des frais et indemnisations
@@ -148,7 +152,7 @@ async function comparerCommandes(texte: string) {
 
 // ───────── Envois FBA (mis à jour ces 45 derniers jours) ─────────
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function comparerEnvois(token: string) {
+async function lireEnvois(token: string, garder: (e: any) => boolean = () => true) {
   const apres = new Date(Date.now() - 45 * 864e5).toISOString(), avant = new Date(Date.now() - 2 * 60e3).toISOString();
   const envois: any[] = [];
   let next = '';
@@ -161,6 +165,8 @@ async function comparerEnvois(token: string) {
     await pause(600);
   }
   // Quantités envoyées / reçues, envoi par envoi (2 appels par seconde au maximum)
+  const liste = envois.filter(garder);
+  envois.length = 0; envois.push(...liste);
   for (const e of envois) {
     const j = await sp(token, `/fba/inbound/v0/shipments/${encodeURIComponent(e.ShipmentId)}/items?MarketplaceId=${FR}`);
     const items: any[] = j.payload?.ItemData || [];
@@ -169,6 +175,14 @@ async function comparerEnvois(token: string) {
     e.envoye = items.reduce((s, x) => s + (x.QuantityShipped || 0), 0);
     e.recu = items.reduce((s, x) => s + (x.QuantityReceived || 0), 0);
   }
+  return envois;
+}
+
+// Format attendu par Stock Radar (le même que celui de l'extension) ; pas de dates : Amazon ne les donne pas ici
+const versStockRadar = (e: any) => ({ shipmentId: e.ShipmentId, shipmentName: e.ShipmentName || '', shipmentStatus: e.ShipmentStatus || '', destinationFC: e.DestinationFulfillmentCenterId || '', mskus: e.nb_sku || 0, shippedQuantity: e.envoye || 0, receivedQuantity: e.recu || 0 });
+
+async function comparerEnvois(token: string) {
+  const envois = await lireEnvois(token);
   const sr = await sbTout(`envois_fba?select=shipment_id,statut,qte_envoyee,qte_recue&user_id=eq.${USER_AB84}`);
   const srMap = new Map(sr.map((x: any) => [x.shipment_id, x]));
   const diff: any[] = [];
@@ -227,11 +241,70 @@ async function resumerFinances(token: string) {
   };
 }
 
+// ───────── Écriture dans la file d'attente (table synchro_attente) ─────────
+async function sbEcrire(methode: string, chemin: string, corps?: unknown) {
+  const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: methode, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: corps === undefined ? undefined : JSON.stringify(corps) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`Écriture ${chemin.split('?')[0]} : ${r.status} ${t.slice(0, 200)}`);
+  return t ? JSON.parse(t) : null;
+}
+
+// Le rapport des commandes contient la ville et le code postal des acheteurs : Stock Radar n'en a pas besoin
+function sansAdresses(texte: string) {
+  const L = texte.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const h = L[0].split('\t');
+  const garder = h.map(c => !/^(ship-(city|state|postal-code|address|phone)|buyer-|recipient)/i.test(c.trim()));
+  return L.map(l => l.split('\t').filter((_, i) => garder[i] !== false).join('\t')).join('\n');
+}
+
+async function demanderAuto(token: string) {
+  const debut = new Date(Date.now() - 3 * 864e5).toISOString();
+  const rapports: Record<string, string> = {}, erreurs: string[] = [];
+  try { rapports.inv = await demanderRapport(token, 'GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA', [FR]); } catch (e) { erreurs.push('inventaire : ' + (e as Error).message); }
+  try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
+  const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
+  return { id: ligne.id, rapports, erreurs };
+}
+
+// Récupère les rapports prêts, ajoute les envois, et met le tout en attente pour Stock Radar
+async function collecter(token: string) {
+  const depuis = new Date(Date.now() - 6 * 36e5).toISOString();
+  const lignes = await sbTout(`synchro_attente?select=id,rapports,erreur,created_at&user_id=eq.${USER_AB84}&etat=eq.demande&order=created_at.asc`);
+  const res: any[] = [];
+  for (const l of lignes) {
+    if (l.created_at < depuis) { await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'abandonne', erreur: (l.erreur ? l.erreur + ' ; ' : '') + 'rapports jamais prêts' }); continue; }
+    const donnees: any = {}, erreurs: string[] = l.erreur ? [l.erreur] : [];
+    let enCours = false;
+    for (const [k, cle] of [['cmd', 'commandes'], ['inv', 'inventaire']] as const) {
+      const id = l.rapports?.[k]; if (!id) continue;
+      const r = await lireRapport(token, id);
+      if (r.etat === 'DONE') donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : r.texte;
+      else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') enCours = true;
+      else erreurs.push(`${cle} : rapport ${r.etat === 'FATAL' ? 'refusé par Amazon (trop rapproché du précédent ?)' : r.etat}`);
+    }
+    if (enCours) { res.push({ id: l.id, etat: 'pas encore prêt' }); continue; }
+    // Un envoi déjà clôturé des deux côtés ne bouge plus : inutile de relire son contenu
+    const clos = new Set((await sbTout(`envois_fba?select=shipment_id&user_id=eq.${USER_AB84}&statut=eq.CLOSED`)).map((x: any) => x.shipment_id));
+    try { donnees.envois = (await lireEnvois(token, (e) => !(e.ShipmentStatus === 'CLOSED' && clos.has(e.ShipmentId)))).map(versStockRadar); } catch (e) { erreurs.push('envois : ' + (e as Error).message); }
+    if (erreurs.length) donnees.erreurs = erreurs;
+    await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; ') });
+    res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, inventaire: !!donnees.inventaire, envois: donnees.envois?.length || 0, erreurs });
+  }
+  return res;
+}
+
 // ───────── Qui a le droit d'appeler : Stock Radar connecté en admin / AB84, ou le serveur ─────────
 async function autorise(req: Request) {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (!jwt) return false;
   if (jwt === SB_KEY) return true;
+  // Tâches planifiées de Supabase : clé tirée au hasard, gardée dans le coffre (vault)
+  const cron = req.headers.get('x-sr-cron');
+  if (cron) {
+    const r = await fetch(`${SB_URL}/rest/v1/rpc/spapi_cle_cron`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json' }, body: '{}' });
+    const cle = r.ok ? await r.json() : '';
+    return !!cle && cron === cle;
+  }
   const r = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${jwt}` } });
   if (!r.ok) return false;
   const u = await r.json();
@@ -267,6 +340,17 @@ Deno.serve(async (req) => {
       return json(res);
     }
     if (action === 'envois') return json(await comparerEnvois(token));
+    if (action === 'demander_auto') return json(await demanderAuto(token));
+    if (action === 'collecter') return json(await collecter(token));
+    if (action === 'synchro') {          // test à la main : demande, puis attend que les rapports soient prêts (1 min au plus)
+      const d = await demanderAuto(token);
+      for (let i = 0; i < 5; i++) {
+        await pause(12000);
+        const c = await collecter(token);
+        if (c.some((x: any) => x.id === d.id && x.etat === 'pret')) return json({ demande: d, collecte: c });
+      }
+      return json({ demande: d, collecte: 'pas encore prêt : la prochaine collecte le récupérera' });
+    }
     if (action === 'finances') return json(await resumerFinances(token));
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) {

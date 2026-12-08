@@ -157,6 +157,36 @@ function ilYAHeures(iso) {
     return h < 1 ? 'il y a ' + Math.max(1, Math.round(h * 60)) + ' min' : h < 48 ? 'il y a ' + Math.round(h) + ' h' : 'il y a ' + Math.round(h / 24) + ' jours';
 }
 
+// ───────── Synchro par l'API Amazon (serveur) ─────────
+// Le serveur Supabase lit Amazon toutes les 2 heures, même PC éteint, et dépose les données dans
+// la table synchro_attente. Dès que Stock Radar est ouvert (ordinateur ou téléphone), elles sont
+// appliquées ici avec exactement la même logique que la synchro par l'extension.
+let synchroApiAbsente = false, synchroApiEnCours = false;
+async function appliquerSynchroServeur() {
+    if (synchroApiAbsente || synchroApiEnCours || synchroEnCours) return;
+    const uid = getEffectiveUserId();
+    if (!uid) return;
+    synchroApiEnCours = true;
+    try {
+        const { data, error } = await sb.from('synchro_attente').select('id').eq('user_id', uid)
+            .eq('etat', 'pret').is('applique_at', null).order('created_at', { ascending: true }).limit(5);
+        if (error) { synchroApiAbsente = true; return; }
+        for (const r of data || []) {
+            if (synchroEnCours) break;
+            // Réserver la ligne : un autre appareil ouvert en même temps ne l'appliquera pas une seconde fois
+            const { data: pris } = await sb.from('synchro_attente').update({ applique_at: new Date().toISOString() })
+                .eq('id', r.id).is('applique_at', null).select('id,created_at,donnees');
+            if (!pris || !pris.length) continue;
+            const d = { ...(pris[0].donnees || {}) };
+            // Un inventaire vieux de plus de 3 heures ne tient pas compte des ventes depuis : on ne recale pas avec
+            if ((Date.now() - new Date(pris[0].created_at).getTime()) / 3600000 > 3) delete d.inventaire;
+            await lancerSynchroAuto({ ...d, version: 'API Amazon (serveur)' });
+        }
+    } catch (e) { console.warn('Synchro serveur:', e); }
+    finally { synchroApiEnCours = false; }
+}
+setInterval(() => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); }, 10 * 60 * 1000);
+
 // ───────── « À faire » ─────────
 function lignesAFaireSynchro(ligne) {
     try {

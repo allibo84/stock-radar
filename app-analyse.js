@@ -599,13 +599,18 @@ function importerEnvoisFba(input) {
             const liste = Array.isArray(data) ? data : (data.envois || []);
             if (!liste.length) return toastInfo('Aucun envoi', 'Le fichier ne contient aucun envoi.');
             const uid = getEffectiveUserId();
-            const lignes = liste.filter(s => s.shipmentId).map(s => ({
-                user_id: uid, shipment_id: s.shipmentId, nom: s.shipmentName || '', statut: s.shipmentStatus || '',
-                destination: s.destinationFC || '', pays: s.fcAddress || '', nb_sku: s.mskus || 0,
-                qte_envoyee: s.shippedQuantity || 0, qte_recue: s.receivedQuantity || 0,
-                date_creation: s.createdDate ? new Date(s.createdDate).toISOString() : null,
-                date_maj: s.lastUpdatedDate ? new Date(s.lastUpdatedDate).toISOString() : null,
-            }));
+            const lignes = liste.filter(s => s.shipmentId).map(s => {
+                const l = {
+                    user_id: uid, shipment_id: s.shipmentId, nom: s.shipmentName || '', statut: s.shipmentStatus || '',
+                    destination: s.destinationFC || '', nb_sku: s.mskus || 0,
+                    qte_envoyee: s.shippedQuantity || 0, qte_recue: s.receivedQuantity || 0,
+                };
+                // L'API Amazon ne donne ni l'adresse ni les dates : on garde alors celles déjà connues
+                if (s.fcAddress !== undefined) l.pays = s.fcAddress || '';
+                if (s.createdDate !== undefined) l.date_creation = s.createdDate ? new Date(s.createdDate).toISOString() : null;
+                if (s.lastUpdatedDate !== undefined) l.date_maj = s.lastUpdatedDate ? new Date(s.lastUpdatedDate).toISOString() : null;
+                return l;
+            });
             let ok = 0;
             for (let i = 0; i < lignes.length; i += 200) {
                 const { error } = await sb.from('envois_fba').upsert(lignes.slice(i, i + 200), { onConflict: 'user_id,shipment_id' });

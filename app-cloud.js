@@ -89,6 +89,7 @@ async function loadAllData() {
     document.getElementById('main-content').style.display = 'block';
     updateDashboard();
     setupRealtimeSync();
+    if (typeof appliquerSynchroServeur === 'function') setTimeout(appliquerSynchroServeur, 3000);
 }
 
 // Lit une table en entier, par pages de 1000 : Supabase plafonne chaque requête à
