@@ -55,7 +55,7 @@ const RAISONS_RETOUR = {
     APPAREL_STYLE: 'Style', EXCESSIVE_INSTALLATION: 'Installation trop complexe', UNDELIVERABLE_REFUSED: 'Refusé à la livraison', UNDELIVERABLE_UNKNOWN: 'Non livrable', NEVER_ARRIVED: 'Jamais arrivé',
 };
 const ETATS_ARTICLE = { SELLABLE: 'Revendable', DEFECTIVE: 'Défectueux', CUSTOMER_DAMAGED: 'Abîmé par le client', CARRIER_DAMAGED: 'Abîmé par le transporteur', DAMAGED: 'Abîmé', EXPIRED: 'Périmé', DISTRIBUTOR_DAMAGED: 'Abîmé (distributeur)' };
-const libRaison = (c) => RAISONS_RETOUR[String(c || '').toUpperCase()] || String(c || '').replace(/_/g, ' ').toLowerCase() || '—';
+const libRaisonApi = (c) => RAISONS_RETOUR[String(c || '').toUpperCase()] || String(c || '').replace(/_/g, ' ').toLowerCase() || '—';
 const libEtat = (c) => ETATS_ARTICLE[String(c || '').toUpperCase()] || String(c || '').replace(/_/g, ' ').toLowerCase() || '—';
 function lignesRetoursClients() {
     const r = rapportPret('retours');
@@ -99,7 +99,7 @@ function blocRaisonsRetours() {
     if (!L.length) return rapportsPlus.retours ? `<div class="emp-panneau"><p class="kpi-sous">Retours détaillés : ${rapportsPlus.retours.etat === 'erreur' ? 'indisponibles (' + escapeHtml(rapportsPlus.retours.erreur) + ')' : 'en cours de récupération chez Amazon.'}</p></div>` : '';
     const parRaison = new Map(), parProduit = new Map(), parEtat = new Map();
     L.forEach(o => {
-        const q = parseInt(o['quantity']) || 1, r = libRaison(o['reason']), e = libEtat(o['detailed-disposition']);
+        const q = parseInt(o['quantity']) || 1, r = libRaisonApi(o['reason']), e = libEtat(o['detailed-disposition']);
         parRaison.set(r, (parRaison.get(r) || 0) + q); parEtat.set(e, (parEtat.get(e) || 0) + q);
         const a = String(o['asin'] || '').toUpperCase();
         const x = parProduit.get(a) || { asin: a, nom: o['product-name'] || a, n: 0, raisons: new Map() };
@@ -121,7 +121,7 @@ function blocRaisonsRetours() {
 
 // ───────── 3. Frais de stockage réels (par ASIN, dernier mois facturé) ─────────
 let cacheStockage = null;
-function stockageParAsin() {
+function stockageApiParAsin() {
     if (cacheStockage && cacheStockage.maj === rapportsPlus.stockage?.maj) return cacheStockage.map;
     const map = new Map(), r = rapportPret('stockage');
     if (r && r.texte) {
@@ -276,7 +276,7 @@ function afficherScanAchat() {
 function infosAmazonFiche(p) {
     const a = String(p.asin || '').toUpperCase();
     if (!a) return '';
-    const b = bsrResume(a), st = stockageParAsin().get(a);
+    const b = bsrResume(a), st = stockageApiParAsin().get(a);
     const l = [];
     if (b) l.push(`Classement n° ${b.rang.toLocaleString('fr-FR')}${b.jours >= 5 && Math.abs(b.evo) > 0.2 ? ` <strong style="color:${b.evo > 0 ? 'var(--danger)' : 'var(--success)'}">${b.evo > 0 ? '↓ ralentit' : '↑ accélère'}</strong>` : ''}`);
     if (st && st.frais > 0) l.push(`stockage ${fmtEur(st.frais)}/mois${st.qte > 0 ? ` (${fmtEur(st.frais / st.qte)}/u)` : ''}`);
