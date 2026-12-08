@@ -1,0 +1,350 @@
+// ═══════════════════════════════════════════════════════════════════
+// STOCK RADAR — Données Amazon complémentaires (SP-API, côté serveur)
+//   ?action=demander     rapports de la nuit : retours clients, grand livre FBA, frais de stockage, TVA
+//   ?action=collecter    récupère les rapports prêts → table rapports_plus
+//   ?action=argent       virements Amazon (groupes financiers), frais de services, coupons, promotions
+//   ?action=bsr          classement des ventes des produits en stock → bsr_historique
+//   ?action=offres_pays  Buy Box en Allemagne, Italie, Espagne (à tour de rôle) → offres_amazon
+//   ?action=scan (POST {code})  scan avant achat : fiche, Buy Box, classement, frais, droit de vendre
+// Accès : Stock Radar connecté (AB84 ou admin) ou les tâches planifiées. Aucune clé ni donnée d'acheteur renvoyée.
+// ═══════════════════════════════════════════════════════════════════
+const API = 'https://sellingpartnerapi-eu.amazon.com';
+const SB_URL = Deno.env.get('SUPABASE_URL')!;
+const SB_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const U = '868f9ca7-0e6f-42dd-9bf6-9fb23af458bf';
+const FR = 'A13V1IB3VIYZZH', DE = 'A1PA6795UKMFR9', IT = 'APJ6JRA9NG5V4', ES = 'A1RKKUPIHCS9HS';
+const env = (k: string) => (Deno.env.get(k) || '').trim();
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+const jour = (n = 0) => new Date(Date.now() - n * 864e5).toISOString();
+
+async function jeton(): Promise<string> {
+  const r = await fetch('https://api.amazon.com/auth/o2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: env('SPAPI_AB84_REFRESH_TOKEN'), client_id: env('SPAPI_AB84_CLIENT_ID'), client_secret: env('SPAPI_AB84_CLIENT_SECRET') }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(`Connexion Amazon refusée (${r.status})`);
+  return j.access_token;
+}
+async function sp(t: string, chemin: string, init: RequestInit = {}, essai = 0): Promise<any> {
+  const r = await fetch(API + chemin, { ...init, headers: { 'x-amz-access-token': t, 'Content-Type': 'application/json', Accept: 'application/json', ...(init.headers || {}) } });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 429 && essai < 2) { await pause(2500 * (essai + 1)); return sp(t, chemin, init, essai + 1); }
+  if (!r.ok) throw new Error(`${chemin.split('?')[0]} → ${r.status} ${(j.errors || []).map((e: any) => e.code + ': ' + e.message).join(' ; ')}`);
+  return j;
+}
+async function sbTout(chemin: string) {
+  const res: any[] = [];
+  for (let de = 0; ; de += 1000) {
+    const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, Range: `${de}-${de + 999}` } });
+    if (!r.ok) throw new Error(`Lecture ${chemin.split('?')[0]} : ${r.status}`);
+    const j = await r.json(); res.push(...j); if (j.length < 1000) break;
+  }
+  return res;
+}
+async function sbEcrire(m: string, chemin: string, corps?: unknown, prefer = 'return=minimal') {
+  const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: m, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: prefer }, body: corps === undefined ? undefined : JSON.stringify(corps) });
+  if (!r.ok) throw new Error(`Écriture ${chemin.split('?')[0]} : ${r.status} ${(await r.text()).slice(0, 200)}`);
+}
+const ranger = (type: string, champs: any) => sbEcrire('POST', 'rapports_plus?on_conflict=user_id,type', [{ user_id: U, type, maj: new Date().toISOString(), ...champs }], 'resolution=merge-duplicates,return=minimal');
+
+function tableau(texte: string) {
+  const L = texte.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  if (!L.length) return { entetes: [] as string[], lignes: [] as Record<string, string>[] };
+  const sep = L[0].includes('\t') ? '\t' : ',';
+  const dec = (l: string) => sep === '\t' ? l.split('\t') : (l.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).map(x => x.replace(/,$/, '').replace(/^"|"$/g, '').replace(/""/g, '"'));
+  const h = dec(L[0]).map(x => x.trim().replace(/^"|"$/g, '').toLowerCase());
+  return { entetes: h, lignes: L.slice(1).map(l => { const x = dec(l); const o: Record<string, string> = {}; h.forEach((k, i) => o[k] = (x[i] || '').trim()); return o; }) };
+}
+async function lireRapport(t: string, id: string): Promise<{ etat: string; texte?: string }> {
+  const r = await sp(t, `/reports/2021-06-30/reports/${id}`);
+  if (r.processingStatus !== 'DONE') return { etat: r.processingStatus };
+  const d = await sp(t, `/reports/2021-06-30/documents/${r.reportDocumentId}`);
+  let buf = new Uint8Array(await (await fetch(d.url)).arrayBuffer());
+  if (d.compressionAlgorithm === 'GZIP') buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  let texte = new TextDecoder('utf-8').decode(buf);
+  if ((texte.match(/�/g) || []).length > texte.length / 200) texte = new TextDecoder('windows-1252').decode(buf);
+  return { etat: 'DONE', texte };
+}
+
+// ───────── Rapports de la nuit ─────────
+const RAPPORTS: Record<string, () => any> = {
+  retours: () => ({ reportType: 'GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA', marketplaceIds: [FR], dataStartTime: jour(120) }),
+  grand_livre: () => ({ reportType: 'GET_LEDGER_DETAIL_VIEW_DATA', marketplaceIds: [FR], dataStartTime: jour(75), dataEndTime: jour(1) }),
+  stockage: () => { const d = new Date(); return { reportType: 'GET_FBA_STORAGE_FEE_CHARGES_DATA', marketplaceIds: [FR], dataStartTime: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 3, 1)).toISOString(), dataEndTime: jour(0) }; },
+  tva: () => { const d = new Date(); return { reportType: 'GET_VAT_TRANSACTION_DATA', marketplaceIds: [FR], dataStartTime: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString(), dataEndTime: jour(1) }; },
+};
+async function demander(t: string, types?: string[]) {
+  const res: any = {};
+  for (const type of types || Object.keys(RAPPORTS)) {
+    try {
+      const j = await sp(t, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify(RAPPORTS[type]()) });
+      await ranger(type, { rapport_id: j.reportId, etat: 'demande', erreur: '', demande_at: new Date().toISOString() });
+      res[type] = 'demandé';
+    } catch (e) { const m = (e as Error).message; await ranger(type, { etat: 'erreur', erreur: m.slice(0, 300) }).catch(() => null); res[type] = m; }
+    await pause(1200);
+  }
+  return res;
+}
+// Le grand livre est gros : on ne garde que les ajustements (pertes, dommages, retrouvés)
+function compacter(type: string, texte: string) {
+  if (type === 'grand_livre') { const L = texte.split(/\r?\n/); return [L[0], ...L.slice(1).filter(l => /adjust/i.test(l))].join('\n'); }
+  return texte;
+}
+// TVA : totaux par mois, pays d'arrivée, taux et devise (le rapport ligne à ligne est trop lourd)
+function resumerTva(texte: string) {
+  const { lignes } = tableau(texte);
+  const g = new Map<string, any>();
+  const v = (o: Record<string, string>, ...cles: string[]) => { for (const c of cles) if (o[c] !== undefined && o[c] !== '') return o[c]; return ''; };
+  for (const o of lignes) {
+    const type = v(o, 'transaction_type'); if (!/sale|refund/i.test(type)) continue;
+    const mois = v(o, 'tax_calculation_date', 'transaction_complete_date').slice(0, 10).split(/[-\/.]/).reverse().join('-');
+    const date = /^\d{4}/.test(v(o, 'tax_calculation_date')) ? v(o, 'tax_calculation_date').slice(0, 7) : mois.slice(0, 7);
+    const pays = v(o, 'taxable_jurisdiction', 'sale_arrival_country', 'arrival_country');
+    const taux = v(o, 'price_of_items_vat_rate_percent', 'vat_rate');
+    const dev = v(o, 'transaction_currency_code', 'currency');
+    const k = [date, pays, taux, dev, /refund/i.test(type) ? 'remboursement' : 'vente'].join('|');
+    const x = g.get(k) || { mois: date, pays, taux: Number(taux) || 0, devise: dev, sens: /refund/i.test(type) ? 'remboursement' : 'vente', ht: 0, tva: 0, n: 0 };
+    x.ht += Number(String(v(o, 'total_activity_value_amt_vat_excl', 'total_price_of_items_amt_vat_excl')).replace(',', '.')) || 0;
+    x.tva += Number(String(v(o, 'total_activity_value_vat_amt', 'total_price_of_items_vat_amt')).replace(',', '.')) || 0;
+    x.n++; g.set(k, x);
+  }
+  return [...g.values()].map(x => ({ ...x, ht: Math.round(x.ht * 100) / 100, tva: Math.round(x.tva * 100) / 100 }));
+}
+async function collecter(t: string) {
+  const lignes = await sbTout(`rapports_plus?select=type,rapport_id,demande_at&user_id=eq.${U}&etat=eq.demande`);
+  const res: any = {};
+  for (const l of lignes) {
+    if (!l.rapport_id) continue;
+    try {
+      const r = await lireRapport(t, l.rapport_id);
+      if (r.etat === 'DONE') {
+        if (l.type === 'tva') await ranger('tva', { etat: 'pret', donnees: resumerTva(r.texte!), texte: null });
+        else await ranger(l.type, { etat: 'pret', texte: compacter(l.type, r.texte!) });
+        res[l.type] = 'prêt';
+      } else if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') {
+        if (Date.now() - new Date(l.demande_at).getTime() > 8 * 36e5) { await ranger(l.type, { etat: 'erreur', erreur: 'rapport jamais prêt' }); res[l.type] = 'abandonné'; }
+        else res[l.type] = 'en cours';
+      } else { await ranger(l.type, { etat: 'erreur', erreur: r.etat === 'FATAL' ? 'refusé par Amazon (droits ou rapport vide)' : r.etat }); res[l.type] = r.etat; }
+    } catch (e) { res[l.type] = (e as Error).message; }
+  }
+  return res;
+}
+
+// ───────── Virements, frais de services, coupons, promotions ─────────
+async function argent(t: string) {
+  const res: any = {};
+  // Groupes financiers = périodes de versement (en cours ou versées)
+  try {
+    const groupes: any[] = []; let next = '';
+    for (let i = 0; i < 6; i++) {
+      const q = next ? `NextToken=${encodeURIComponent(next)}` : `FinancialEventGroupStartedAfter=${jour(120)}&MaxResultsPerPage=100`;
+      const j = await sp(t, `/finances/v0/financialEventGroups?${q}`);
+      groupes.push(...(j.payload?.FinancialEventGroupList || []));
+      next = j.payload?.NextToken || ''; if (!next) break; await pause(2100);
+    }
+    const g = groupes.map(x => ({ id: x.FinancialEventGroupId, statut: x.ProcessingStatus, virement_statut: x.FundTransferStatus || '', debut: x.FinancialEventGroupStart || '', fin: x.FinancialEventGroupEnd || '',
+      montant: x.OriginalTotal?.CurrencyAmount ?? x.ConvertedTotal?.CurrencyAmount ?? 0, devise: x.OriginalTotal?.CurrencyCode || '', date_virement: x.FundTransferDate || '', solde_debut: x.BeginningBalance?.CurrencyAmount ?? null }));
+    await ranger('tresorerie', { etat: 'pret', donnees: g });
+    res.tresorerie = g.length;
+  } catch (e) { res.tresorerie = (e as Error).message; }
+  // Événements des 35 derniers jours : frais de services, coupons, offres éclair, promotions par commande
+  try {
+    const ev: Record<string, any[]> = {}; let next = '';
+    for (let p = 0; p < 30; p++) {
+      const q = next ? `NextToken=${encodeURIComponent(next)}` : `PostedAfter=${jour(35)}&PostedBefore=${new Date(Date.now() - 3 * 60e3).toISOString()}&MaxResultsPerPage=100`;
+      const j = await sp(t, `/finances/v0/financialEvents?${q}`);
+      for (const [k, v] of Object.entries(j.payload?.FinancialEvents || {})) if (Array.isArray(v)) (ev[k] = ev[k] || []).push(...v);
+      next = j.payload?.NextToken || ''; if (!next) break; await pause(2100);
+    }
+    const services: any[] = [];
+    for (const s of ev.ServiceFeeEventList || []) for (const f of s.FeeList || []) services.push({ date: String(s.PostedDate || '').slice(0, 10) || '', type: f.FeeType, description: s.FeeDescription || s.FeeReason || '', asin: s.ASIN || '', sku: s.SellerSKU || '', montant: f.FeeAmount?.CurrencyAmount || 0, devise: f.FeeAmount?.CurrencyCode || '' });
+    const coupons = (ev.CouponPaymentEventList || []).map((c: any) => ({ date: String(c.PostedDate || '').slice(0, 10), coupon: c.CouponId || '', description: c.SellerCouponDescription || '', montant: c.TotalAmount?.CurrencyAmount || 0, devise: c.TotalAmount?.CurrencyCode || '', utilisations: c.ClipOrRedemptionCount || 0 }));
+    const offres = (ev.SellerDealPaymentEventList || []).map((d: any) => ({ date: String(d.postedDate || d.PostedDate || '').slice(0, 10), description: d.dealDescription || d.DealDescription || '', type: d.eventType || d.EventType || '', montant: (d.totalAmount || d.TotalAmount)?.CurrencyAmount || 0, devise: (d.totalAmount || d.TotalAmount)?.CurrencyCode || '' }));
+    const promos: any[] = [];
+    for (const s of ev.ShipmentEventList || []) for (const it of s.ShipmentItemList || []) {
+      const m = (it.PromotionList || []).reduce((x: number, p: any) => x + (p.PromotionAmount?.CurrencyAmount || 0), 0);
+      if (m) promos.push({ oid: s.AmazonOrderId, sku: it.SellerSKU || '', date: String(s.PostedDate || '').slice(0, 10), montant: Math.round(m * 100) / 100, devise: (it.PromotionList[0]?.PromotionAmount?.CurrencyCode) || '' });
+    }
+    await ranger('frais_services', { etat: 'pret', donnees: { services, coupons, offres, promos } });
+    res.frais_services = { services: services.length, coupons: coupons.length, offres: offres.length, promos: promos.length };
+  } catch (e) { res.frais_services = (e as Error).message; }
+  return res;
+}
+
+// ───────── Produits en stock (ASIN) ─────────
+async function asinsEnStock() {
+  const p = await sbTout(`produits?select=asin,qte_fba,qte_fbm,qte_entrepot,vendu&user_id=eq.${U}&vendu=eq.false`);
+  return [...new Set(p.filter((x: any) => /^B0[A-Z0-9]{8}$/.test(String(x.asin || '').toUpperCase()) && ((x.qte_fba || 0) + (x.qte_fbm || 0) + (x.qte_entrepot || 0)) > 0).map((x: any) => String(x.asin).toUpperCase()))];
+}
+
+// ───────── Classement des ventes (BSR) ─────────
+async function bsr(t: string, n = 180) {
+  const asins = await asinsEnStock();
+  const auj = new Date().toISOString().slice(0, 10);
+  const deja = new Set((await sbTout(`bsr_historique?select=asin&user_id=eq.${U}&jour=eq.${auj}`)).map((x: any) => x.asin));
+  const lot = asins.filter(a => !deja.has(a)).slice(0, n);
+  const lignes: any[] = [], erreurs: string[] = [];
+  const debut = Date.now();
+  for (const a of lot) {
+    if (Date.now() - debut > 120e3) break;
+    try {
+      const j = await sp(t, `/catalog/2022-04-01/items/${a}?marketplaceIds=${FR}&includedData=salesRanks`);
+      const sr = (j.salesRanks || [])[0] || {};
+      const d = (sr.displayGroupRanks || [])[0], c = (sr.classificationRanks || [])[0];
+      const r = d || c;
+      lignes.push({ user_id: U, asin: a, jour: auj, rang: r?.rank ?? null, categorie: r?.title || '' });
+    } catch (e) { if (erreurs.length < 3) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 100)); }
+    await pause(520);
+  }
+  if (lignes.length) await sbEcrire('POST', 'bsr_historique?on_conflict=user_id,asin,jour', lignes, 'resolution=merge-duplicates,return=minimal');
+  // Ménage : 400 jours d'historique
+  await sbEcrire('DELETE', `bsr_historique?user_id=eq.${U}&jour=lt.${new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10)}`).catch(() => null);
+  return { en_stock: asins.length, releves: lignes.length, restants: Math.max(0, asins.length - deja.size - lignes.length), erreurs };
+}
+
+// ───────── Mon identifiant vendeur (pour la Buy Box et le droit de vendre) ─────────
+const prixOffre = (o: any) => (o?.ListingPrice?.Amount || 0) + (o?.Shipping?.Amount || 0);
+async function idVendeur(t: string): Promise<string> {
+  const p = await sbTout(`parametres_spapi?select=valeur&user_id=eq.${U}&cle=eq.vendeur_id`);
+  if (p[0]?.valeur) return p[0].valeur;
+  // Déduit de mes offres en France : le vendeur dont le prix est le mien sur le plus d'ASIN
+  const asins = (await asinsEnStock()).slice(0, 20);
+  if (!asins.length) return '';
+  const mp = await sp(t, `/products/pricing/v0/price?MarketplaceId=${FR}&ItemType=Asin&Asins=${asins.join(',')}`);
+  const mon = new Map<string, number>();
+  for (const x of mp.payload || []) { const o = (x.Product?.Offers || [])[0]; const v = o?.BuyingPrice?.LandedPrice?.Amount ?? o?.BuyingPrice?.ListingPrice?.Amount; if (x.ASIN && v != null) mon.set(x.ASIN, v); }
+  const j = await sp(t, '/batches/products/pricing/v0/itemOffers', { method: 'POST', body: JSON.stringify({ requests: asins.map(a => ({ uri: `/products/pricing/v0/items/${a}/offers`, method: 'GET', MarketplaceId: FR, ItemCondition: 'New', CustomerType: 'Consumer' })) }) });
+  const votes = new Map<string, number>();
+  for (const rep of j.responses || []) { const pl = rep?.body?.payload; if (!pl) continue; for (const o of pl.Offers || []) {
+    if (o.MyOffer) votes.set(o.SellerId, (votes.get(o.SellerId) || 0) + 100);
+    const m = mon.get(pl.ASIN); if (m != null && o.SellerId && Math.abs(prixOffre(o) - m) < 0.011) votes.set(o.SellerId, (votes.get(o.SellerId) || 0) + 1);
+  } }
+  const [id, nb] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+  if (id && nb >= 3) await sbEcrire('POST', 'parametres_spapi?on_conflict=user_id,cle', [{ user_id: U, cle: 'vendeur_id', valeur: id, maj: new Date().toISOString() }], 'resolution=merge-duplicates,return=minimal');
+  return nb >= 3 ? id : '';
+}
+
+// ───────── Buy Box dans les autres pays (un pays par passage, 40 ASIN) ─────────
+async function offresPays(t: string) {
+  const pays = [DE, IT, ES][Math.floor(Date.now() / 1800e3) % 3];
+  const moi = await idVendeur(t).catch(() => '');
+  const asins = await asinsEnStock();
+  const connus = await sbTout(`offres_amazon?select=asin,maj&user_id=eq.${U}&marketplace=eq.${pays}`);
+  const maj = new Map(connus.map((x: any) => [x.asin, x.maj]));
+  const lot = asins.sort((a, b) => String(maj.get(a) || '').localeCompare(String(maj.get(b) || ''))).slice(0, 40);
+  const lignes: any[] = [], erreurs: string[] = [];
+  for (let i = 0; i < lot.length; i += 20) {
+    const tr = lot.slice(i, i + 20), monPrix = new Map<string, number>();
+    try { const mp = await sp(t, `/products/pricing/v0/price?MarketplaceId=${pays}&ItemType=Asin&Asins=${tr.join(',')}`);
+      for (const x of mp.payload || []) { const o = (x.Product?.Offers || [])[0]; const v = o?.BuyingPrice?.LandedPrice?.Amount ?? o?.BuyingPrice?.ListingPrice?.Amount; if (x.ASIN && v != null) monPrix.set(x.ASIN, v); } } catch (e) { erreurs.push('mon prix : ' + (e as Error).message.slice(0, 120)); }
+    try {
+      const j = await sp(t, '/batches/products/pricing/v0/itemOffers', { method: 'POST', body: JSON.stringify({ requests: tr.map(a => ({ uri: `/products/pricing/v0/items/${a}/offers`, method: 'GET', MarketplaceId: pays, ItemCondition: 'New', CustomerType: 'Consumer' })) }) });
+      for (const rep of j.responses || []) {
+        const p = rep?.body?.payload; if (!p?.ASIN) continue;
+        const of = p.Offers || [], bb = of.find((o: any) => o.IsBuyBoxWinner), fba = of.filter((o: any) => o.IsFulfilledByAmazon);
+        const mien = of.find((o: any) => o.MyOffer || (moi && o.SellerId === moi));
+        lignes.push({ user_id: U, asin: p.ASIN, marketplace: pays, maj: new Date().toISOString(),
+          buybox_prix: bb ? prixOffre(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null),
+          buybox_moi: bb ? !!(bb.MyOffer || (moi && bb.SellerId === moi)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null,
+          mon_prix: mien ? prixOffre(mien) : (monPrix.get(p.ASIN) ?? null),
+          nb_offres: (p.Summary?.NumberOfOffers || []).reduce((s: number, x: any) => s + (x.OfferCount || 0), 0) || of.length, nb_fba: fba.length,
+          prix_min_fba: fba.length ? Math.min(...fba.map(prixOffre)) : null, prix_min: of.length ? Math.min(...of.map(prixOffre)) : null });
+      }
+    } catch (e) { erreurs.push('offres : ' + (e as Error).message.slice(0, 120)); }
+    if (i + 20 < lot.length) await pause(10500);
+  }
+  if (lignes.length) await sbEcrire('POST', 'offres_amazon?on_conflict=user_id,asin,marketplace', lignes, 'resolution=merge-duplicates,return=minimal');
+  return { pays, releves: lignes.length, vendeur_identifie: !!moi, erreurs };
+}
+
+// ───────── Scan avant achat ─────────
+async function scan(t: string, code: string) {
+  code = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!code) return { erreur: 'code vide' };
+  let items: any[] = [];
+  const inclus = 'summaries,images,salesRanks,identifiers';
+  if (/^B0[A-Z0-9]{8}$/.test(code)) {
+    items = [await sp(t, `/catalog/2022-04-01/items/${code}?marketplaceIds=${FR}&includedData=${inclus}`)];
+  } else {
+    const type = code.length === 12 ? 'UPC' : 'EAN';
+    for (const m of [FR, DE]) {
+      const j = await sp(t, `/catalog/2022-04-01/items?identifiers=${code}&identifiersType=${type}&marketplaceIds=${m}&includedData=${inclus}`);
+      items = j.items || []; if (items.length) break;
+    }
+  }
+  if (!items.length) return { code, trouves: 0 };
+  const moi = await idVendeur(t).catch(() => '');
+  const res: any[] = [];
+  for (const it of items.slice(0, 3)) {
+    const asin = it.asin;
+    const s = (it.summaries || [])[0] || {};
+    const imgs = ((it.images || [])[0]?.images || []).filter((x: any) => x.variant === 'MAIN').sort((a: any, b: any) => (b.width || 0) - (a.width || 0));
+    const sr = (it.salesRanks || [])[0] || {}, rg = (sr.displayGroupRanks || [])[0] || (sr.classificationRanks || [])[0];
+    const x: any = { asin, titre: s.itemName || '', marque: s.brand || '', image: imgs[0]?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '' };
+    try {
+      const o = await sp(t, `/products/pricing/v0/items/${asin}/offers?MarketplaceId=${FR}&ItemCondition=New&CustomerType=Consumer`);
+      const p = o.payload || {}, of = p.Offers || [], bb = of.find((q: any) => q.IsBuyBoxWinner);
+      x.buybox = bb ? prixOffre(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null);
+      x.buybox_fba = bb ? !!bb.IsFulfilledByAmazon : null;
+      x.nb_offres = (p.Summary?.NumberOfOffers || []).reduce((s: number, q: any) => s + (q.OfferCount || 0), 0) || of.length;
+      x.nb_fba = of.filter((q: any) => q.IsFulfilledByAmazon).length;
+      x.prix_min_fba = of.filter((q: any) => q.IsFulfilledByAmazon).map(prixOffre).sort((a: number, b: number) => a - b)[0] ?? null;
+      x.deja_vendeur = !!of.find((q: any) => q.MyOffer || (moi && q.SellerId === moi));
+    } catch (e) { x.erreur_offres = (e as Error).message.slice(0, 150); }
+    if (x.buybox || x.prix_min_fba) {
+      try {
+        const prix = x.buybox || x.prix_min_fba;
+        const f = await sp(t, `/products/fees/v0/items/${asin}/feesEstimate`, { method: 'POST', body: JSON.stringify({ FeesEstimateRequest: { MarketplaceId: FR, IsAmazonFulfilled: true, Identifier: 'scan', PriceToEstimateFees: { ListingPrice: { CurrencyCode: 'EUR', Amount: prix } } } }) });
+        const est = f.payload?.FeesEstimateResult?.FeesEstimate;
+        x.frais_prix = prix; x.frais = est?.TotalFeesEstimate?.Amount ?? null;
+        x.frais_fba = (est?.FeeDetailList || []).filter((d: any) => /FBA/i.test(d.FeeType || '')).reduce((s: number, d: any) => s + (d.FinalFee?.Amount || 0), 0);
+      } catch (e) { x.erreur_frais = (e as Error).message.slice(0, 150); }
+    }
+    if (moi) {
+      try {
+        const r = await sp(t, `/listings/2021-08-01/restrictions?asin=${asin}&sellerId=${moi}&marketplaceIds=${FR}&conditionType=new_new`);
+        const re = r.restrictions || [];
+        x.vente = re.length ? 'restreint' : 'autorise';
+        x.vente_detail = re.flatMap((q: any) => (q.reasons || []).map((m: any) => ({ message: m.message || '', lien: (m.links || [])[0]?.resource || '' })));
+      } catch (e) { x.vente = 'inconnu'; x.vente_detail = [{ message: (e as Error).message.slice(0, 150) }]; }
+    } else x.vente = 'inconnu';
+    res.push(x);
+  }
+  return { code, trouves: items.length, produits: res };
+}
+
+// ───────── Accès ─────────
+async function autorise(req: Request) {
+  const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!jwt) return false;
+  if (jwt === SB_KEY) return true;
+  const cron = req.headers.get('x-sr-cron');
+  if (cron) {
+    const r = await fetch(`${SB_URL}/rest/v1/rpc/spapi_cle_cron`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json' }, body: '{}' });
+    const cle = r.ok ? await r.json() : '';
+    return !!cle && cron === cle;
+  }
+  const r = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${jwt}` } });
+  if (!r.ok) return false;
+  const u = await r.json();
+  if (!u?.id) return false;
+  if (u.id === U) return true;
+  return (await sbTout(`app_admins?select=user_id&user_id=eq.${u.id}`).catch(() => [])).length > 0;
+}
+const CORS = { 'Access-Control-Allow-Origin': 'https://allibo84.github.io', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (!(await autorise(req))) return json({ erreur: 'non autorisé' }, 401);
+  const u = new URL(req.url), action = u.searchParams.get('action') || '';
+  try {
+    const t = await jeton();
+    if (action === 'demander') return json(await demander(t, u.searchParams.get('types')?.split(',').filter(x => RAPPORTS[x])));
+    if (action === 'collecter') return json(await collecter(t));
+    if (action === 'argent') return json(await argent(t));
+    if (action === 'bsr') return json(await bsr(t, Math.min(250, parseInt(u.searchParams.get('n') || '180') || 180)));
+    if (action === 'offres_pays') return json(await offresPays(t));
+    if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
+    return json({ erreur: 'action inconnue' }, 400);
+  } catch (e) { return json({ erreur: (e as Error).message }, 500); }
+});
