@@ -2954,6 +2954,89 @@ function displayAmazonPreview() {
     document.getElementById('amz-preview').style.display = 'block';
 }
 
+// ═══════ Estimation des frais Amazon d'une vente qui vient d'être importée ═══════
+// Les frais réels n'arrivent qu'une dizaine de jours après la vente. En attendant, on estime :
+//  1. d'après les frais réels déjà payés sur ce produit (commission en % du prix + frais FBA par unité) ;
+//  2. sinon d'après le barème d'Amazon pour cet ASIN (API, via la fonction serveur spapi-synchro) ;
+//  3. sinon d'après la moyenne de tous vos produits ;
+//  4. en dernier recours, le pourcentage réglé dans Import Amazon.
+let estimFraisHisto = null, estimFraisGlobal = null;
+const estimFraisApi = new Map();
+const MARCHES_FRAIS = { 'amazon.fr': 'A13V1IB3VIYZZH', 'amazon.de': 'A1PA6795UKMFR9', 'amazon.es': 'A1RKKUPIHCS9HS', 'amazon.it': 'APJ6JRA9NG5V4', 'amazon.nl': 'A1805IZSGTT6HS', 'amazon.com.be': 'AMEN7PMS3EDWL', 'amazon.ie': 'A28R8C7NBKEWEA' };
+function calculerHistoFrais() {
+    const depuis = dateLocaleISO(new Date(Date.now() - 180 * 86400000));
+    const parProduit = new Map();
+    const g = { prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 };
+    for (const v of ventes) {
+        if (!v.produit_id || !(v.prix_total > 0) || !(v.frais > 0) || !String(v.notes || '').includes('frais réels') || String(v.date_vente || '') < depuis) continue;
+        const h = parProduit.get(v.produit_id) || { prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 };
+        const q = v.quantite || 1;
+        for (const o of [h, g]) {
+            o.prix += v.prix_total; o.frais += v.frais;
+            if (v.frais_fba > 0) { o.prixF += v.prix_total; o.fraisF += v.frais; o.fba += v.frais_fba; o.qteF += q; }
+        }
+        parProduit.set(v.produit_id, h);
+    }
+    estimFraisHisto = parProduit;
+    estimFraisGlobal = g.prix > 0 ? g : null;
+}
+// Commission (part du prix) et frais FBA par unité tirés d'un historique
+const modeleFrais = (h) => h.qteF > 0 && h.prixF > 0
+    ? { comm: Math.max(0, (h.fraisF - h.fba) / h.prixF), fbaU: h.fba / h.qteF }
+    : { comm: h.frais / h.prix, fbaU: 0 };
+function estimerFraisVente(produitId, asin, marketplace, prixTotal, qte, fraisPct, fba) {
+    if (!estimFraisHisto) calculerHistoFrais();
+    const arrondi = (x) => parseFloat(Math.max(0, x).toFixed(2));
+    const h = produitId && estimFraisHisto.get(produitId);
+    if (h && h.prix > 0) { const m = modeleFrais(h); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'produit' }; }
+    const a = asin && (estimFraisApi.get(String(asin).toUpperCase() + '|' + (MARCHES_FRAIS[marketplace] ? marketplace : 'amazon.fr')));
+    if (a && a.prix > 0) return { frais: arrondi(prixTotal * Math.max(0, a.total - a.fba) / a.prix + (fba ? a.fba * qte : 0)), source: 'amazon' };
+    if (estimFraisGlobal) { const m = modeleFrais(estimFraisGlobal); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'moyenne' }; }
+    return { frais: arrondi(prixTotal * (fraisPct || 0) / 100), source: 'pourcentage' };
+}
+// Avant un import : demande à Amazon le barème des ASIN jamais vendus avec des frais réels
+async function preparerEstimationsFrais(lignes) {
+    calculerHistoFrais();
+    const aDemander = new Map();
+    for (const l of lignes) {
+        const asin = String(l.asin || '').toUpperCase();
+        if (!/^B0[A-Z0-9]{8}$/.test(asin) || (l.produit && estimFraisHisto.has(l.produit.id))) continue;
+        const mk = MARCHES_FRAIS[l.marketplace] ? l.marketplace : 'amazon.fr';
+        const cle = asin + '|' + mk;
+        if (estimFraisApi.has(cle) || aDemander.has(cle)) continue;
+        aDemander.set(cle, { asin, marketplace: mk, marketplaceId: MARCHES_FRAIS[mk], prix: parseFloat((l.prixUnit || 0).toFixed(2)) });
+    }
+    if (!aDemander.size) return;
+    try {
+        const liste = [...aDemander.values()].filter(x => x.prix > 0).slice(0, 60);
+        const { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste } });
+        if (error || !Array.isArray(data?.estimations)) return;
+        data.estimations.forEach(e => { if (e && e.total > 0) estimFraisApi.set(e.asin + '|' + e.marketplace, e); });
+    } catch (e) { console.warn('Estimation des frais Amazon:', e); }
+}
+
+// Réestime les frais des ventes Amazon récentes qui n'ont pas encore leurs frais réels (même méthode qu'à l'import)
+async function reestimerFraisRecents(jours = 15) {
+    const depuis = dateLocaleISO(new Date(Date.now() - jours * 86400000));
+    const cibles = ventes.filter(v => String(v.canal || '').startsWith('Amazon') && String(v.date_vente || '') >= depuis && !String(v.notes || '').includes('frais réels') && v.prix_total > 0);
+    if (!cibles.length) return { ventes: 0 };
+    const asinDe = new Map(products.map(p => [p.id, p.asin]));
+    await preparerEstimationsFrais(cibles.map(v => ({ asin: asinDe.get(v.produit_id) || '', marketplace: v.marketplace || '', prixUnit: v.prix_total / (v.quantite || 1), produit: v.produit_id ? { id: v.produit_id } : null })));
+    const maj = [];
+    for (const v of cibles) {
+        const e = estimerFraisVente(v.produit_id, asinDe.get(v.produit_id), v.marketplace || '', v.prix_total, v.quantite || 1, 15, v.canal === 'Amazon FBA');
+        if (e.source === 'pourcentage' || Math.abs(e.frais - (v.frais || 0)) < 0.01) continue;
+        const benefice = (v.prix_achat_unitaire || 0) > 0 ? parseFloat((v.prix_total - v.prix_achat_unitaire * (v.quantite || 1) - e.frais).toFixed(2)) : 0;
+        maj.push([v.id, { frais: e.frais, benefice }]);
+    }
+    let ok = 0;
+    for (let k = 0; k < maj.length; k += 8) {
+        const res = await Promise.all(maj.slice(k, k + 8).map(([id, m]) => sb.from('ventes').update(m).eq('id', id)));
+        ok += res.filter(r => !r.error).length;
+    }
+    return { ventes: cibles.length, reestimees: ok };
+}
+
 let amazonImportEnCours = false;
 
 async function confirmAmazonImport() {
@@ -2971,7 +3054,7 @@ async function confirmAmazonImport() {
     let lignes = (amazonImportData || []).filter(l => l.etat === 'ok' && l.produit);
     if (!lignes.length) return toastError('Rien à importer', 'Aucune ligne valide (vérifiez que vos produits ont bien leur ASIN renseigné).');
     const nbManqueAvant = lignes.filter(l => l.manque > 0).length;
-    const msg = `Importer ${lignes.length} vente(s) Amazon ?\n\n- Le stock FBA/FBM sera décrémenté (fiche la plus ancienne d'abord)\n` + (nbManqueAvant ? `- ⚠️ ${nbManqueAvant} vente(s) dépassent le stock du canal : elles seront enregistrées, mais le stock manquant ne pourra pas être déduit\n` : '') + `- Les ventes seront ajoutées à l'historique\n- Frais estimés : ${fraisPct}% du prix de vente\n\nL'import prend environ 1 seconde par vente — laissez la page ouverte jusqu'au message de fin.`;
+    const msg = `Importer ${lignes.length} vente(s) Amazon ?\n\n- Le stock FBA/FBM sera décrémenté (fiche la plus ancienne d'abord)\n` + (nbManqueAvant ? `- ⚠️ ${nbManqueAvant} vente(s) dépassent le stock du canal : elles seront enregistrées, mais le stock manquant ne pourra pas être déduit\n` : '') + `- Les ventes seront ajoutées à l'historique\n- Frais estimés d'après les vrais frais Amazon de chaque produit (ou le barème Amazon), remplacés par les frais réels dès qu'Amazon les prélève\n\nL'import prend environ 1 seconde par vente — laissez la page ouverte jusqu'au message de fin.`;
     if (!await srConfirm(msg, 'Importer les ventes Amazon')) return;
 
     amazonImportEnCours = true;
@@ -2984,6 +3067,7 @@ async function confirmAmazonImport() {
     lignes = lignes.filter(l => !dejaEnBase.has(l.cle));
     if (!lignes.length) { toastInfo('Déjà importé', 'Toutes ces commandes sont déjà dans l\'historique.'); return; }
 
+    await preparerEstimationsFrais(lignes);
     // Stock frais avant d'écrire : l'aperçu a pu vieillir (vente manuelle, autre appareil)
     await loadProducts();
     const parId = new Map(products.map(x => [x.id, x]));
@@ -3000,7 +3084,7 @@ async function confirmAmazonImport() {
         const isFba = l.canal === 'Amazon FBA';
         const prixUnit = parseFloat(l.prixUnit.toFixed(2));
         const prixTotal = parseFloat((prixUnit * l.qte).toFixed(2));
-        const frais = parseFloat((prixTotal * fraisPct / 100).toFixed(2));
+        const frais = estimerFraisVente(p.id, l.asin, l.marketplace, prixTotal, l.qte, fraisPct, isFba).frais;
 
         const vente = {
             user_id: getEffectiveUserId(),
@@ -3066,6 +3150,7 @@ async function importerVentesPassees(lignes, fraisPct) {
         const dejaEnBase = await amzClesDejaImportees(getEffectiveUserId());
         lignes = lignes.filter(l => !dejaEnBase.has(l.cle));
         if (!lignes.length) { toastInfo('Déjà importé', 'Toutes ces commandes sont déjà dans l\'historique.'); return; }
+        await preparerEstimationsFrais(lignes);
         const parId = new Map(products.map(x => [x.id, x]));
         const uid = getEffectiveUserId();
         const aInserer = [];
@@ -3073,7 +3158,7 @@ async function importerVentesPassees(lignes, fraisPct) {
             const candidats = amzCandidatsALaDate((l.candidatIds || []).map(id => parId.get(id)).filter(Boolean), l.date);
             const p = amzTrierCandidats(candidats, l.canal)[0] || null;
             const prixUnit = parseFloat(l.prixUnit.toFixed(2)), prixTotal = parseFloat((prixUnit * l.qte).toFixed(2));
-            const frais = parseFloat((prixTotal * fraisPct / 100).toFixed(2)), pa = p ? (p.prix_achat || 0) : 0;
+            const frais = estimerFraisVente(p ? p.id : null, l.asin, l.marketplace, prixTotal, l.qte, fraisPct, l.canal === 'Amazon FBA').frais, pa = p ? (p.prix_achat || 0) : 0;
             const v = {
                 user_id: uid, produit_id: p ? p.id : null, produit_ean: p ? (p.ean || '') : '', produit_nom: (p && p.nom) || l.nom || '',
                 canal: l.canal, quantite: l.qte, prix_unitaire: prixUnit, prix_total: prixTotal,

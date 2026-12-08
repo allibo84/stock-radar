@@ -277,6 +277,26 @@ async function fraisReels(token: string, jours = 4) {
   return [...parCle.values()].filter(l => l.frais > 0).map(l => ({ ...l, frais: Math.round(l.frais * 100) / 100, fba: Math.round(l.fba * 100) / 100 }));
 }
 
+// ───────── Barème des frais Amazon pour des ASIN au prix donné (Product Fees API, 20 par appel) ─────────
+async function estimerFrais(token: string, articles: any[]) {
+  const res: any[] = [];
+  const liste = (articles || []).filter(a => /^B0[A-Z0-9]{8}$/.test(String(a.asin || '')) && a.prix > 0 && a.marketplaceId).slice(0, 60);
+  for (let i = 0; i < liste.length; i += 20) {
+    const lot = liste.slice(i, i + 20);
+    const corps = lot.map((a, k) => ({ IdType: 'ASIN', IdValue: a.asin, FeesEstimateRequest: { MarketplaceId: a.marketplaceId, IsAmazonFulfilled: true, Identifier: 'sr' + (i + k), PriceToEstimateFees: { ListingPrice: { CurrencyCode: 'EUR', Amount: a.prix } } } }));
+    const j = await sp(token, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(corps) });
+    (Array.isArray(j) ? j : []).forEach((r: any, k: number) => {
+      const a = lot[k];
+      const est = r?.FeesEstimate;
+      if (r?.Status !== 'Success' || !est) return;
+      const fba = (est.FeeDetailList || []).filter((f: any) => /FBA/i.test(f.FeeType || '')).reduce((s: number, f: any) => s + (f.FinalFee?.Amount || 0), 0);
+      res.push({ asin: a.asin, marketplace: a.marketplace, prix: a.prix, total: est.TotalFeesEstimate?.Amount || 0, fba });
+    });
+    if (i + 20 < liste.length) await pause(2100);
+  }
+  return res;
+}
+
 // ───────── Écriture dans la file d'attente (table synchro_attente) ─────────
 async function sbEcrire(methode: string, chemin: string, corps?: unknown) {
   const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: methode, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: corps === undefined ? undefined : JSON.stringify(corps) });
@@ -391,6 +411,10 @@ Deno.serve(async (req) => {
       return json({ demande: d, collecte: 'pas encore prêt : la prochaine collecte le récupérera' });
     }
     if (action === 'finances') return json(await resumerFinances(token));
+    if (action === 'estimer_frais') {
+      const corps = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+      return json({ estimations: await estimerFrais(token, corps.articles || []) });
+    }
     if (action === 'frais_rattrapage') {   // frais réels des 30 derniers jours, mis en attente pour Stock Radar
       const frais = await fraisReels(token, Math.min(30, parseInt(u.searchParams.get('jours') || '30') || 30));
       const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'pret', rapports: {}, donnees: { frais }, erreur: '' }]);
