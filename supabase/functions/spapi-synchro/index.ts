@@ -465,35 +465,38 @@ async function suiviOffres(token: string, taille = 60) {
 // ───────── Images des produits (y compris vendus) : catalogue Amazon FR, sinon DE/IT/ES ─────────
 // Seule l'adresse de l'image est gardée (hébergée par Amazon), rien n'est stocké chez Supabase.
 // Un ASIN sans image est retenté au bout de 7 jours.
-async function imagesManquantes(token: string, n = 30) {
+async function imagesManquantes(token: string, n = 30, force = false) {
   const prods = await sbTout(`produits?select=asin&user_id=eq.${USER_AB84}`);
   const asins = [...new Set(prods.map((p: any) => String(p.asin || '').trim().toUpperCase()).filter(a => /^B0[A-Z0-9]{8}$/.test(a)))];
   const fiches = await sbTout(`fiches_amazon?select=asin,titre,image,maj&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
   const ficheDe = new Map(fiches.map((x: any) => [x.asin, x]));
   const ilYa7j = new Date(Date.now() - 7 * 864e5).toISOString();
-  const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && String(f.maj || '') < ilYa7j); });
+  const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && (force || String(f.maj || '') < ilYa7j)); });
   const lot = manquants.slice(0, n);
   const lignes: any[] = [], erreurs: string[] = [];
   const marches = [FR, 'A1PA6795UKMFR9', 'APJ6JRA9NG5V4', 'A1RKKUPIHCS9HS'];
   for (const a of lot) {
-    let titre = '', image = '';
-    try {
-      const url = `/catalog/2022-04-01/items/${a}?marketplaceIds=${marches.join(',')}&includedData=summaries,images`;
-      // Quota dépassé : on attend un peu et on retente une fois
-      const j = await sp(token, url).catch(async (e) => { if (!/ 429 /.test((e as Error).message)) throw e; await pause(3000); return sp(token, url); });
-      const groupes = (j.images || []).filter((g: any) => (g.images || []).length).sort((x: any, y: any) => (y.marketplaceId === FR ? 1 : 0) - (x.marketplaceId === FR ? 1 : 0));
-      const imgs = groupes[0]?.images || [];
-      const principales = imgs.filter((x: any) => x.variant === 'MAIN').sort((x: any, y: any) => (y.width || 0) - (x.width || 0));
-      image = (principales[0] || imgs[0] || {}).link || '';
-      const res = (j.summaries || []).sort((x: any, y: any) => (y.marketplaceId === FR ? 1 : 0) - (x.marketplaceId === FR ? 1 : 0));
-      titre = res[0]?.itemName || '';
-    } catch (e) {
-      if (erreurs.length < 5) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 120));
-      // Quota dépassé : rien d'enregistré, retenté au prochain passage ; ASIN introuvable : retenté dans 7 jours
-      if (/ 429 /.test((e as Error).message)) { await pause(1500); continue; }
+    let titre = '', image = '', quota = false;
+    // Un pays après l'autre (France d'abord) : Amazon refuse la demande groupée si l'ASIN manque dans un seul pays
+    for (const m of marches) {
+      try {
+        const url = `/catalog/2022-04-01/items/${a}?marketplaceIds=${m}&includedData=summaries,images`;
+        // Quota dépassé : on attend un peu et on retente une fois
+        const j = await sp(token, url).catch(async (e) => { if (!/ 429 /.test((e as Error).message)) throw e; await pause(3000); return sp(token, url); });
+        const imgs = ((j.images || [])[0]?.images || []);
+        const principales = imgs.filter((x: any) => x.variant === 'MAIN').sort((x: any, y: any) => (y.width || 0) - (x.width || 0));
+        image = (principales[0] || imgs[0] || {}).link || '';
+        titre = titre || (j.summaries || [])[0]?.itemName || '';
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (/ 429 /.test(msg)) { quota = true; if (erreurs.length < 5) erreurs.push(a + ' : quota dépassé'); break; }
+        if (!/ 404 /.test(msg) && erreurs.length < 5) erreurs.push(a + ' : ' + msg.slice(0, 120));
+      }
+      await pause(550);
+      if (image) break;
     }
+    if (quota) { await pause(1500); continue; }     // rien d'enregistré : retenté au prochain passage
     lignes.push({ user_id: USER_AB84, asin: a, marketplace: FR, titre: titre || '', image, maj: new Date().toISOString() });
-    await pause(550);
   }
   // Une fiche déjà connue sans image ne reçoit que l'image et la date (le titre suivi reste intact)
   const nouvelles = lignes.filter(l => !ficheDe.has(l.asin)), connues = lignes.filter(l => ficheDe.has(l.asin));
@@ -556,7 +559,7 @@ Deno.serve(async (req) => {
       try { r.images = await imagesManquantes(token, 25); } catch (e) { r.images = { erreur: (e as Error).message }; }
       return json(r);
     }
-    if (action === 'images') return json(await imagesManquantes(token, Math.min(180, parseInt(u.searchParams.get('n') || '150') || 150)));
+    if (action === 'images') return json(await imagesManquantes(token, Math.min(180, parseInt(u.searchParams.get('n') || '150') || 150), u.searchParams.get('force') === '1'));
     if (action === 'demander_planning') {
       const rapports: Record<string, string> = { plan: await demanderRapport(token, 'GET_FBA_INVENTORY_PLANNING_DATA', [FR]), leger: '1' };
       const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: '' }]);
