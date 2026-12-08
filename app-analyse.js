@@ -679,6 +679,16 @@ function openVenteDetail(id) {
 function bornesPeriode(code) {
     const aujourdhui = new Date();
     if (code === 'tout') return null;
+    if (code === 'jour') {
+        // Aujourd'hui, comparé à hier
+        const hier = new Date(aujourdhui.getTime() - 86400000);
+        return { debut: isoJour(aujourdhui), fin: isoJour(aujourdhui), debutPrec: isoJour(hier), finPrec: isoJour(hier) };
+    }
+    if (code === 'mois_dernier') {
+        // Le mois précédent en entier, comparé à celui d'avant
+        const a = aujourdhui.getFullYear(), m = aujourdhui.getMonth();
+        return { debut: isoJour(new Date(a, m - 1, 1)), fin: isoJour(new Date(a, m, 0)), debutPrec: isoJour(new Date(a, m - 2, 1)), finPrec: isoJour(new Date(a, m - 1, 0)) };
+    }
     if (code === 'mois') {
         // Du 1er du mois à aujourd'hui, comparé au même nombre de jours du mois précédent
         const a = aujourdhui.getFullYear(), m = aujourdhui.getMonth(), j = aujourdhui.getDate();
@@ -722,7 +732,7 @@ function afficherTendance(idValeur, actuel, precedent, mode, inverse) {
     t.className = 'tendance ' + (bon ? 'bon' : 'mauvais');
     t.textContent = texte;
     const compare = document.createElement('small');
-    compare.textContent = dashPeriode === 'annee' ? 'vs même période l\'an dernier' : dashPeriode === 'mois' ? 'vs même période le mois dernier' : `vs les ${dashPeriode} jours précédents`;
+    compare.textContent = ({ jour: 'vs hier', mois_dernier: 'vs le mois d\'avant', annee: 'vs même période l\'an dernier', mois: 'vs même période le mois dernier' })[dashPeriode] || `vs les ${dashPeriode} jours précédents`;
     t.appendChild(compare);
     (carte.querySelector('.kpi-sous') || carte.lastElementChild).before(t);
 }
@@ -805,7 +815,7 @@ function majBlocsAccueil() {
         });
         const lignes = Object.entries(g).sort((a, b) => b[1].ca - a[1].ca);
         const max = lignes.length ? lignes[0][1].ca : 1;
-        const libPeriode = { mois: 'ce mois-ci', '30': '30 derniers jours', '90': '90 derniers jours', annee: 'cette année', tout: 'depuis le début' }[dashPeriode];
+        const libPeriode = { jour: 'aujourd\'hui', '14': '14 derniers jours', mois: 'ce mois-ci', mois_dernier: 'le mois dernier', '30': '30 derniers jours', '90': '90 derniers jours', annee: 'cette année', tout: 'depuis le début' }[dashPeriode];
         zc.innerHTML = `<div class="accueil-bloc-titre"><h3>Canaux de vente</h3><span class="kpi-sous">${libPeriode}</span></div>`
             + (lignes.length ? lignes.map(([k, x]) => `<div class="liste-ligne"><span class="lib">${escapeHtml(k)}<div class="canal-barre" style="width:${Math.max(2, x.ca / max * 100)}%;"></div></span><span class="chiffre second">${x.n.toLocaleString('fr-FR')} ventes</span><span class="chiffre" style="min-width:100px;"><strong>${fmtEur(x.ca)}</strong><div class="kpi-sous" style="color:${x.benef >= 0 ? 'var(--success)' : 'var(--danger)'};">${x.benef >= 0 ? '+' : ''}${fmtEur(x.benef)}</div></span></div>`).join('')
                 : '<p class="kpi-sous">Aucune vente sur la période.</p>');

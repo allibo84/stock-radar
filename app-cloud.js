@@ -3559,31 +3559,22 @@ async function exportStockExcel() {
 }
 
 // ═══════ DASHBOARD ═══════
-// Période des chiffres de vente de l'accueil ('30', '90', 'annee', 'tout')
-let dashPeriode = 'tout';
-try { const v = localStorage.getItem('dashPeriode'); if (['mois', '30', '90', 'annee', 'tout'].includes(v)) dashPeriode = v; } catch (e) {}
+// Période des chiffres de vente de l'accueil ('jour', '14', 'mois', 'mois_dernier', '30', '90', 'annee', 'tout').
+// À chaque ouverture, l'accueil démarre sur « Aujourd'hui ».
+let dashPeriode = 'jour';
 function setDashPeriode(v) {
     dashPeriode = v;
-    try { localStorage.setItem('dashPeriode', v); } catch (e) {}
     updateDashboard();
 }
-function debutDashPeriode() {
-    const now = new Date();
-    if (dashPeriode === 'mois') return new Date(now.getFullYear(), now.getMonth(), 1);
-    return dashPeriode === 'annee' ? new Date(now.getFullYear(), 0, 1) : new Date(now.getTime() - Number(dashPeriode) * 86400000);
+// Ventes et retours de la période choisie (bornes de début et de fin, voir bornesPeriode)
+function dansPeriode(d) {
+    const b = typeof bornesPeriode === 'function' ? bornesPeriode(dashPeriode) : null;
+    if (!b) return true;
+    d = String(d || '').slice(0, 10);
+    return d >= b.debut && d <= b.fin;
 }
-function ventesPeriode() {
-    if (dashPeriode === 'tout') return ventes;
-    const debut = debutDashPeriode();
-    const iso = dateLocaleISO(debut);
-    return ventes.filter(v => String(v.date_vente || '').slice(0, 10) >= iso);
-}
-function retoursPeriode() {
-    if (dashPeriode === 'tout') return retours;
-    const debut = debutDashPeriode();
-    const iso = dateLocaleISO(debut);
-    return retours.filter(r => String(r.date_retour || '') >= iso);
-}
+function ventesPeriode() { return dashPeriode === 'tout' ? ventes : ventes.filter(v => dansPeriode(v.date_vente)); }
+function retoursPeriode() { return dashPeriode === 'tout' ? retours : retours.filter(r => dansPeriode(r.date_retour)); }
 function fmtEur(n) { return (n || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
 
 function updateDashboard() {
