@@ -1682,8 +1682,11 @@ function stockChangePerPage() {
 const STOCK_VUES = [
     ['all', 'Tout'], ['neuf', 'Neuf'], ['occasion', 'Occasion'], ['rebut', 'Rebut'], null,
     ['entrepot', 'En entrepôt'], ['fba_attente', 'FBA en attente'], ['fba', 'FBA'], ['fbm', 'FBM'], ['vinted_stock', 'Vinted'],
+    'À corriger :', ['rupture', 'En rupture'], ['dormant', 'Plus de 90 jours'], ['sans_cout', 'Sans coût'], ['a_perte', 'Vendus à perte'], ['bb_perdue', 'Buy Box perdue'],
 ];
 function stockVueFiltre(vue) {
+    const fix = typeof filtreACorriger === 'function' ? filtreACorriger(vue) : null;
+    if (fix) return fix;
     switch (vue) {
         case 'neuf': return p => (p.etat_stock || 'neuf') === 'neuf' && !p.invendable;
         case 'occasion': return p => (p.etat_stock || '') === 'occasion' && !p.invendable;
@@ -1700,8 +1703,16 @@ function renderStockPastilles() {
     const c = document.getElementById('stock-pastilles');
     if (!c) return;
     const enStock = products.filter(p => !p.vendu);
-    c.innerHTML = STOCK_VUES.map(v => v === null ? '<span class="pastilles-sep">Où :</span>'
-        : `<button type="button" class="pastille" aria-pressed="${v[0] === activeStockView}" onclick="switchStockView('${v[0]}')">${v[1]} · ${enStock.filter(stockVueFiltre(v[0])).length}</button>`).join('');
+    let fix = false;
+    c.innerHTML = STOCK_VUES.map(v => {
+        if (v === null) return '<span class="pastilles-sep">Où :</span>';
+        if (typeof v === 'string') { fix = true; return `<span class="pastilles-sep">${v}</span>`; }
+        const n = enStock.filter(stockVueFiltre(v[0])).length;
+        if (fix && !n && v[0] !== activeStockView) return '';        // rien à corriger : la pastille disparaît
+        return `<button type="button" class="pastille${fix ? ' a-corriger' : ''}" aria-pressed="${v[0] === activeStockView}" onclick="switchStockView('${v[0]}')">${v[1]} · ${n}</button>`;
+    }).join('');
+    const vb = document.getElementById('stock-vue-btns');
+    if (vb && typeof boutonsVueStock === 'function') vb.innerHTML = boutonsVueStock();
 }
 
 function getFilteredStock() {
@@ -1877,6 +1888,9 @@ function displayStock() {
         <button class="scan-button" style="padding:6px 14px;font-size:13px;background:#3498db;" onclick="openBulkTransfert()">Transférer la sélection</button>
         <span id="stock-selected-count" style="font-size:13px;color:var(--text-secondary);"></span>
     </div>`;
+    const enFiches = typeof stockEnFiches === 'function' && stockEnFiches();
+    if (enFiches) h += fichesStockHtml(pageList);
+    else {
     h += '<div class="products-table"><table class="achats-table"><thead><tr><th style="width:30px;"><input type="checkbox" id="stock-select-all" onchange="toggleAllStock(this.checked)" title="Tout sélectionner"></th><th>Ajouté</th><th>Produit</th><th>Type</th>';
     if (showFbaFbm) h += '<th class="num">FBA</th><th class="num">FBM</th>';
     h += '<th class="num">Entrepôt</th><th class="num">Total</th><th class="num">Achat</th><th class="num">Revente</th><th class="num">Marge</th><th>Actions</th></tr></thead><tbody>';
@@ -1921,6 +1935,7 @@ function displayStock() {
             </div></td></tr>`;
     });
     h += '</tbody></table></div>';
+    }
 
     // — Barre de pagination —
     const from = startIdx + 1;

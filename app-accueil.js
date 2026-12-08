@@ -96,7 +96,7 @@ function afficherTuiles() {
             ${evo}
             <dl>
                 ${L('Ventes', approx + fmtE0(c.ca), 'fort')}
-                ${L('Commandes · unités', approx + Math.round(c.commandes).toLocaleString('fr-FR') + ' · ' + Math.round(c.unites).toLocaleString('fr-FR'))}
+                ${L('Cmd · unités', approx + Math.round(c.commandes).toLocaleString('fr-FR') + ' · ' + Math.round(c.unites).toLocaleString('fr-FR'))}
                 ${L('Frais Amazon', approx + fmtE0(-c.frais))}
                 ${typeof tvaDansBenefice === 'function' && tvaDansBenefice() ? L('TVA à reverser', approx + fmtE0(-c.tva)) : ''}
                 ${L('Remboursements', approx + fmtE0(c.remb))}

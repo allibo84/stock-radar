@@ -1325,6 +1325,42 @@
         .boite-detail-tete h3 { margin: 0 0 2px; font-size: 17px; }
         @media (max-width: 1100px) { .accueil-grille.graph-afaire { grid-template-columns: 1fr; } }
         @media (max-width: 640px) { .graph-et-detail { flex-direction: column; } .graph-detail { width: auto; } .tuile-net { font-size: 22px; } }
+
+        /* ══════ Nouvelle interface : stock en fiches ══════ */
+        .pastille.a-corriger { background: #fdf6ee; border-color: #f0d3b4; color: #8a4a10; }
+        .pastille.a-corriger[aria-pressed="true"] { background: #b8620f; border-color: #b8620f; color: #fff; }
+        body.dark-theme .pastille.a-corriger { background: #3d2d10; border-color: #5c3d0a; color: #ffd699; }
+        .fiches-stock { display: flex; flex-direction: column; gap: 10px; }
+        .fiche-stock { display: grid; grid-template-columns: minmax(260px, 2.2fr) minmax(170px, 1.2fr) minmax(140px, 1fr) minmax(150px, 1fr) auto; gap: 18px; align-items: start; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; cursor: pointer; box-shadow: var(--shadow-sm); transition: border-color .15s, box-shadow .15s; }
+        .fiche-stock:hover { border-color: var(--brand-light); box-shadow: var(--shadow); }
+        .fiche-id { display: flex; gap: 12px; min-width: 0; }
+        .fiche-check { display: flex; align-items: flex-start; padding-top: 2px; }
+        .fiche-check input { width: 18px; height: 18px; }
+        .fiche-img { width: 84px; height: 84px; flex: none; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 3px; box-sizing: border-box; cursor: zoom-in; }
+        .fiche-img.vide { background: var(--bg-subtle); cursor: default; }
+        .fiche-id-texte { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+        .fiche-nom { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--text-1); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .fiche-codes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+        .fiche-etat { font-size: 11.5px; font-weight: 700; border-radius: 6px; padding: 2px 7px; }
+        .fiche-etat.ok { background: var(--success-bg); color: #1e7a45; } .fiche-etat.info { background: var(--info-bg); color: #2364a0; } .fiche-etat.danger { background: var(--danger-bg); color: #b3362a; }
+        .fiche-sous { font-size: 12px; color: var(--text-2); margin-top: 4px; }
+        .fiche-bloc { min-width: 0; }
+        .fiche-renta { border-left: 3px solid var(--brand); padding-left: 12px; }
+        .fiche-titre { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; margin-bottom: 6px; }
+        .fiche-gros { display: flex; gap: 18px; margin-bottom: 6px; }
+        .fiche-gros span { display: block; font-size: 11px; color: var(--text-2); }
+        .fiche-gros strong { font-size: 18px; }
+        .fiche-gros .pos, .fiche-dl .pos { color: var(--success); } .fiche-gros .neg, .fiche-dl .neg { color: var(--danger); }
+        .fiche-dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font-size: 12.5px; }
+        .fiche-dl dt { color: var(--text-2); } .fiche-dl dd { margin: 0; text-align: right; white-space: nowrap; }
+        .fiche-statut { display: inline-block; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 8px; }
+        .fiche-statut.ok { background: var(--success-bg); color: #1e7a45; } .fiche-statut.danger { background: var(--danger-bg); color: #b3362a; } .fiche-statut.neutre { background: var(--bg-subtle); color: var(--text-2); }
+        body.dark-theme .fiche-statut.ok, body.dark-theme .fiche-etat.ok { color: var(--brand-accent); } body.dark-theme .fiche-statut.danger, body.dark-theme .fiche-etat.danger { color: #ff8a7a; }
+        .fiche-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 110px; }
+        .fiche-actions .btn-recep, .fiche-actions .scan-button { margin: 0; min-height: 36px; }
+        .fiche-liens { display: flex; gap: 4px; justify-content: center; }
+        @media (max-width: 1250px) { .fiche-stock { grid-template-columns: minmax(240px, 2fr) minmax(170px, 1.2fr) minmax(140px, 1fr) auto; } .fiche-stock > .fiche-bloc:nth-child(4) { grid-column: 2 / 4; } }
+        @media (max-width: 760px) { .fiche-stock { grid-template-columns: 1fr 1fr; gap: 12px; } .fiche-id, .fiche-actions { grid-column: 1 / -1; } .fiche-stock > .fiche-bloc:nth-child(4) { grid-column: auto; } .fiche-actions { flex-direction: row; flex-wrap: wrap; } .fiche-img { width: 64px; height: 64px; } }
     </style>
 </head>
 <body>
@@ -1460,7 +1496,7 @@
                         </div>
                     </div>
                     <!-- Anciens indicateurs (remplacés par les tuiles) : gardés cachés pour les autres modules -->
-                    <div class="accueil-kpis" hidden>
+                    <div class="accueil-kpis" style="display:none" aria-hidden="true">
                         <span id="dash-ca-realise"></span><span id="dash-ca-sous"></span><span id="dash-benefice"></span><span id="dash-benef-sous"></span><span id="dash-marge-moyenne"></span><span id="dash-roi"></span>
                     </div>
                     <div class="accueil-grille trois">
@@ -1786,6 +1822,7 @@
                             <div class="resume-ligne"><span id="stock-total">0</span> produits · <span id="stock-qte-total">0</span> unités · <span id="stock-valeur-achat">0€</span> au prix d'achat · dont <span id="stock-valeur-entrepot">0€</span> en entrepôt</div>
                         </div>
                         <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                            <span id="stock-vue-btns"></span>
                             <button class="scan-button" onclick="openQuickScan()">Scanner</button>
                             <button class="scan-button" onclick="switchTab('nouveau-produit')">Nouveau produit</button>
                             <button class="scan-button export" onclick="exportStockExcel()">Exporter</button>
@@ -2733,7 +2770,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-16"></script>
+    <script src="app-cloud.js?v=20261208-17"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-11"></script>
@@ -2748,7 +2785,8 @@
     <script src="app-rentabilite.js?v=20261208-12"></script>
     <script src="app-offres.js?v=20261208-13"></script>
     <script src="app-images.js?v=20261208-2"></script>
-    <script src="app-accueil.js?v=20261208-1"></script>
+    <script src="app-accueil.js?v=20261208-2"></script>
+    <script src="app-stock-fiches.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {
