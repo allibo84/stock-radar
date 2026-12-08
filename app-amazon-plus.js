@@ -251,7 +251,7 @@ function afficherScanAchat() {
     z.innerHTML = d.produits.map((p, i) => {
         const prix = p.buybox || p.prix_min_fba || 0;
         // Frais du barème Amazon (hors TVA) : on les compte TTC puis on retire la TVA récupérable, comme pour les ventes
-        const fraisTtc = p.frais != null ? p.frais * 1.2 * (1 + (p.frais - (p.frais_fba || 0)) / Math.max(p.frais, 0.01) * 0.03) : null;
+        const fraisTtc = p.frais != null ? p.frais * 1.2 * 1.03 : null;     // barème HT × TVA 20 % × taxe numérique 3 % (vérifié sur 445 ventes)
         let benef = null, roi = NaN, marge = NaN, tva = 0;
         if (prix > 0 && fraisTtc != null && cout > 0) {
             tva = tvaOk ? (prix * 0.2 / 1.2 - cout * ta / (1 + ta) - (typeof tvaFraisRecuperable === 'function' && tvaFraisRecuperable() ? fraisTtc / 6 : 0)) : 0;
@@ -269,7 +269,7 @@ function afficherScanAchat() {
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${p.buybox ? fmtEur(p.buybox) : '—'}</strong>${p.buybox_fba ? ' <span class="kpi-sous">FBA</span>' : ''}</dd><dt>Moins cher en FBA</dt><dd>${p.prix_min_fba ? fmtEur(p.prix_min_fba) : '—'}</dd><dt>Vendeurs</dt><dd>${p.nb_offres ?? '—'} · dont ${p.nb_fba ?? 0} FBA</dd></dl></div>
             <div class="fiche-bloc fiche-renta"><div class="fiche-titre">Si vous l'achetez ${cout > 0 ? fmtEur(cout) : ''}</div>
                 ${fraisTtc != null ? `<dl class="fiche-dl"><dt>Frais Amazon (TTC)</dt><dd>${fmtEur(fraisTtc)}</dd>${tvaOk && cout > 0 ? `<dt>TVA à reverser</dt><dd>${fmtEur(tva)}</dd>` : ''}<dt>Bénéfice</dt><dd><strong class="${benef == null ? '' : benef >= 0 ? 'pos' : 'neg'}">${benef == null ? 'saisissez le prix d\'achat' : (benef >= 0 ? '+' : '') + fmtEur(benef)}</strong></dd><dt>ROI · marge</dt><dd><strong>${pc(roi)} · ${pc(marge)}</strong></dd></dl>
-                <div class="fiche-sous">au prix de la Buy Box ${prix ? fmtEur(prix) : ''}</div>` : '<div class="fiche-sous">Pas de prix de vente : frais non calculés.</div>'}</div>
+                <div class="fiche-sous">${p.buybox ? 'au prix de la Buy Box' : 'au prix FBA le plus bas'} ${prix ? fmtEur(prix) : ''}</div>` : '<div class="fiche-sous">Pas de prix de vente : frais non calculés.</div>'}</div>
             <div class="fiche-actions"><button type="button" class="scan-button export" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" class="scan-button export" onclick="openAmazon('${escapeHtml(p.asin)}')">Amazon</button></div>
         </article>`;
     }).join('');
