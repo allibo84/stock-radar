@@ -1467,6 +1467,11 @@
             .sous-onglet { flex: none; }
             #main-content { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
         }
+        .scan-achat-camera { position: relative; margin-top: 10px; max-width: 480px; border-radius: 14px; overflow: hidden; background: #000; }
+        .scan-achat-camera video { display: block; width: 100%; max-height: 46vh; object-fit: cover; }
+        .scan-achat-viseur { position: absolute; left: 10%; right: 10%; top: 32%; height: 28%; border: 3px solid rgba(255,255,255,.9); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0,0,0,.25); pointer-events: none; }
+        #scan-achat-camera-info { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center; color: #fff; background: rgba(0,0,0,.5); }
+        @media (max-width: 768px) { #scan-achat-camera-btn { flex: 1 1 100%; min-height: 52px; font-size: 16px; } .scan-achat-camera { max-width: none; } }
 </style>
 </head>
 <body>
@@ -2216,7 +2221,13 @@
                         <input type="text" id="scan-achat-code" class="search-input" placeholder="EAN, UPC ou ASIN" autocomplete="off" inputmode="text" style="max-width:260px;" aria-label="Code produit">
                         <input type="text" id="scan-achat-cout" class="search-input" placeholder="Prix d'achat TTC (€)" inputmode="decimal" style="max-width:180px;" aria-label="Prix d'achat" oninput="afficherScanAchat()">
                         <button type="submit" class="scan-button">Chercher</button>
+                        <button type="button" class="scan-button export" id="scan-achat-camera-btn" onclick="basculerCameraScanAchat()" aria-pressed="false">📷 Caméra</button>
                     </form>
+                    <div id="scan-achat-camera" class="scan-achat-camera" style="display:none;">
+                        <video id="scan-achat-video" autoplay playsinline muted></video>
+                        <div class="scan-achat-viseur" aria-hidden="true"></div>
+                        <div class="kpi-sous" id="scan-achat-camera-info">Visez le code-barres du produit</div>
+                    </div>
                     <div id="scan-achat-resultat" style="margin-top:12px;"></div>
                 </div>
 
@@ -2905,7 +2916,7 @@
     <script src="vendor/xlsx-0.20.3.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-22"></script>
+    <script src="app-cloud.js?v=20261208-23"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-12"></script>
@@ -2924,7 +2935,7 @@
     <script src="app-stock-fiches.js?v=20261208-4"></script>
     <script src="app-menu.js?v=20261208-6"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
-    <script src="app-amazon-plus.js?v=20261208-5"></script>
+    <script src="app-amazon-plus.js?v=20261208-6"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>

@@ -1448,6 +1448,7 @@ function stopAllScanners(sauf) {
     if (sauf !== 'inventaire') stopInventaireScanner();
     if (sauf !== 'quick') stopQuickScanner();
     if (sauf !== 'rangement' && typeof arreterCameraRangement === 'function') arreterCameraRangement();
+    if (sauf !== 'scan-achat' && typeof arreterCameraScanAchat === 'function') arreterCameraScanAchat();
 }
 
 async function startScanner() {

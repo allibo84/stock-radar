@@ -291,7 +291,8 @@ function afficherAmazonPlus(tab) {
     if (tab === 'tresorerie') mettre('tresorerie-amazon', blocArgentAmazon());
     if (tab === 'tva') mettre('tva-amazon', blocTvaAmazon());
     if (tab === 'recuperer') mettre('recuperer-auto', grandLivre?.auto ? `Pertes et dommages vérifiés automatiquement avec le grand livre Amazon (relevé du ${escapeHtml(grandLivre.auto)}) : plus besoin de le déposer.` : '');
-    if (tab === 'scan-achat') setTimeout(() => document.getElementById('scan-achat-code')?.focus(), 50);
+    if (tab !== 'scan-achat' && typeof arreterCameraScanAchat === 'function') arreterCameraScanAchat();
+    if (tab === 'scan-achat') setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
 }
 // Virement échoué → alerte dans « À faire »
 // Un virement échoué est reporté par Amazon en solde de départ de la période suivante (même devise) :
@@ -307,3 +308,44 @@ function virementsEchoues() {
     const g = rapportPret('tresorerie')?.donnees || [];
     return g.filter(x => x.statut === 'Closed' && /fail/i.test(x.virement_statut || '') && suiteEchec(x, g) !== 'regle');
 }
+
+// ───────── Caméra du téléphone pour le scan avant achat ─────────
+let scanAchatLecteur = null, scanAchatDernier = '', scanAchatPause = false;
+async function basculerCameraScanAchat() { if (scanAchatLecteur) arreterCameraScanAchat(); else await demarrerCameraScanAchat(); }
+async function demarrerCameraScanAchat() {
+    if (typeof ZXing === 'undefined') { toastError('Scanner non disponible', 'Rechargez la page.'); return; }
+    if (typeof stopAllScanners === 'function') stopAllScanners('scan-achat');
+    const zone = document.getElementById('scan-achat-camera'), btn = document.getElementById('scan-achat-camera-btn'), info = document.getElementById('scan-achat-camera-info');
+    try {
+        scanAchatLecteur = new ZXing.BrowserMultiFormatReader();
+        zone.style.display = 'block'; btn.textContent = '✕ Fermer la caméra'; btn.setAttribute('aria-pressed', 'true');
+        info.textContent = 'Visez le code-barres du produit';
+        const cams = await scanAchatLecteur.listVideoInputDevices();
+        const dos = cams.find(d => /back|arri[eè]re|environment|rear/i.test(d.label)) || cams[cams.length - 1] || cams[0];
+        scanAchatLecteur.decodeFromVideoDevice(dos?.deviceId, 'scan-achat-video', async (res) => {
+            if (!res || scanAchatPause) return;
+            const code = res.getText();
+            if (code === scanAchatDernier) return;          // même code que le précédent : on ignore
+            scanAchatDernier = code; scanAchatPause = true;
+            if (typeof playSound === 'function') playSound('ok');
+            if (navigator.vibrate) navigator.vibrate(80);
+            document.getElementById('scan-achat-code').value = code;
+            info.textContent = 'Lu : ' + code + ' · recherche…';
+            arreterCameraScanAchat();                        // on coupe la caméra pour lire le résultat
+            await lancerScanAchat();
+            document.getElementById('scan-achat-cout')?.focus();
+            scanAchatPause = false;
+        });
+    } catch (e) {
+        arreterCameraScanAchat();
+        toastError('Caméra indisponible', /Permission|NotAllowed/i.test(e.name + e.message) ? "Autorisez l'accès à la caméra pour Stock Radar dans les réglages du navigateur." : e.message);
+    }
+}
+function arreterCameraScanAchat() {
+    if (scanAchatLecteur) { try { scanAchatLecteur.reset(); } catch (e) {} scanAchatLecteur = null; }
+    const zone = document.getElementById('scan-achat-camera'), btn = document.getElementById('scan-achat-camera-btn');
+    if (zone) zone.style.display = 'none';
+    if (btn) { btn.textContent = '📷 Caméra'; btn.setAttribute('aria-pressed', 'false'); }
+}
+// Nouveau scan : on accepte à nouveau le même code (ex. comparer deux fois le même produit)
+document.addEventListener('click', e => { if (e.target?.id === 'scan-achat-camera-btn') scanAchatDernier = ''; }, true);
