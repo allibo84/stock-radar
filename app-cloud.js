@@ -2988,9 +2988,12 @@ function estimerFraisVente(produitId, asin, marketplace, prixTotal, qte, fraisPc
     if (!estimFraisHisto) calculerHistoFrais();
     const arrondi = (x) => parseFloat(Math.max(0, x).toFixed(2));
     const h = produitId && estimFraisHisto.get(produitId);
-    if (h && h.prix > 0) { const m = modeleFrais(h); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'produit' }; }
+    // Frais réels complets (avec la part FBA) déjà payés sur ce produit : la meilleure référence
+    if (h && h.qteF > 0) { const m = modeleFrais(h); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'produit' }; }
     const a = asin && (estimFraisApi.get(String(asin).toUpperCase() + '|' + (MARCHES_FRAIS[marketplace] ? marketplace : 'amazon.fr')));
     if (a && a.prix > 0) return { frais: arrondi(prixTotal * Math.max(0, a.total - a.fba) / a.prix + (fba ? a.fba * qte : 0)), source: 'amazon' };
+    // Anciens rapports de transactions sans la part FBA : seulement à défaut du barème Amazon
+    if (h && h.prix > 0) { const m = modeleFrais(h); return { frais: arrondi(prixTotal * m.comm), source: 'produit' }; }
     if (estimFraisGlobal) { const m = modeleFrais(estimFraisGlobal); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'moyenne' }; }
     return { frais: arrondi(prixTotal * (fraisPct || 0) / 100), source: 'pourcentage' };
 }
@@ -3000,7 +3003,7 @@ async function preparerEstimationsFrais(lignes) {
     const aDemander = new Map();
     for (const l of lignes) {
         const asin = String(l.asin || '').toUpperCase();
-        if (!/^B0[A-Z0-9]{8}$/.test(asin) || (l.produit && estimFraisHisto.has(l.produit.id))) continue;
+        if (!/^B0[A-Z0-9]{8}$/.test(asin) || (l.produit && (estimFraisHisto.get(l.produit.id)?.qteF || 0) > 0)) continue;
         const mk = MARCHES_FRAIS[l.marketplace] ? l.marketplace : 'amazon.fr';
         const cle = asin + '|' + mk;
         if (estimFraisApi.has(cle) || aDemander.has(cle)) continue;
@@ -3008,10 +3011,12 @@ async function preparerEstimationsFrais(lignes) {
     }
     if (!aDemander.size) return;
     try {
-        const liste = [...aDemander.values()].filter(x => x.prix > 0).slice(0, 60);
-        const { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste } });
-        if (error || !Array.isArray(data?.estimations)) return;
-        data.estimations.forEach(e => { if (e && e.total > 0) estimFraisApi.set(e.asin + '|' + e.marketplace, e); });
+        const liste = [...aDemander.values()].filter(x => x.prix > 0).slice(0, 300);
+        for (let i = 0; i < liste.length; i += 60) {      // 60 ASIN par appel au serveur
+            const { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste.slice(i, i + 60) } });
+            if (error || !Array.isArray(data?.estimations)) break;
+            data.estimations.forEach(e => { if (e && e.total > 0) estimFraisApi.set(e.asin + '|' + e.marketplace, e); });
+        }
     } catch (e) { console.warn('Estimation des frais Amazon:', e); }
 }
 
