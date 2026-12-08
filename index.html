@@ -1324,7 +1324,9 @@
         .boite-detail-tete { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
         .boite-detail-tete h3 { margin: 0 0 2px; font-size: 17px; }
         @media (max-width: 1100px) { .accueil-grille.graph-afaire { grid-template-columns: 1fr; } }
-        @media (max-width: 640px) { .graph-et-detail { flex-direction: column; } .graph-detail { width: auto; } .tuile-net { font-size: 22px; } }
+        @media (max-width: 640px) { .graph-et-detail { flex-direction: column; } .graph-detail { width: auto; } .tuile-net { font-size: 22px; }
+            .pastilles-pays { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; } .pastille-pays { flex: none; }
+            .tuiles-periodes { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; } .tuile-periode { flex: 0 0 82%; scroll-snap-align: start; } }
 
         /* ══════ Nouvelle interface : stock en fiches ══════ */
         .pastille.a-corriger { background: #fdf6ee; border-color: #f0d3b4; color: #8a4a10; }
