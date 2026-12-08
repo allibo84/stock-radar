@@ -26,7 +26,7 @@ function ventes30() {
     cacheVentes30 = { cle, parAsin, parId, perte };
     return cacheVentes30;
 }
-function offreDe(asin) { return (typeof offresAmazon !== 'undefined' ? offresAmazon : []).find(o => o.asin === String(asin || '').toUpperCase()); }
+function offreDe(asin, mp) { const l = typeof offresToutes !== 'undefined' ? offresToutes : []; const a = String(asin || '').toUpperCase(); const m = mp || 'A13V1IB3VIYZZH'; return l.find(o => o.asin === a && (o.marketplace || 'A13V1IB3VIYZZH') === m); }
 
 // Filtres « À corriger » (s'ajoutent aux pastilles du stock)
 function filtreACorriger(vue) {
@@ -35,6 +35,7 @@ function filtreACorriger(vue) {
         case 'a_perte': return p => (p.quantite || 0) > 0 && ventes30().perte.has(String(p.asin || '').toUpperCase());
         case 'bb_perdue': return p => (p.qte_fba || 0) > 0 && (() => { const o = offreDe(p.asin); return o && o.buybox_prix != null && !o.buybox_moi; })();
         case 'rupture': return p => (p.quantite || 0) === 0 && !p.invendable;
+        case 'ralentit': return p => (p.quantite || 0) > 0 && typeof ralentit === 'function' && ralentit(p.asin);
         case 'dormant': return p => (p.quantite || 0) > 0 && p.date_ajout && Date.now() - new Date(p.date_ajout).getTime() > 90 * 86400000;
         default: return null;
     }
@@ -108,6 +109,7 @@ function ficheStockHtml(p) {
             <div class="fiche-titre">Où est le stock</div>
             <dl class="fiche-dl"><dt>Amazon FBA</dt><dd><strong>${p.qte_fba || 0}</strong></dd><dt>FBM</dt><dd>${p.qte_fbm || 0}</dd><dt>Entrepôt</dt><dd>${p.qte_entrepot || 0}</dd><dt>Total</dt><dd><strong>${p.quantite || 0}</strong></dd></dl>
             <div class="fiche-sous">${vendus ? `${vendus} vendu(s) en 30 j · couverture <strong>${couverture} j</strong>` : 'aucune vente en 30 jours'}</div>
+            ${typeof infosAmazonFiche === 'function' ? infosAmazonFiche(p) : ''}
         </div>
         <div class="fiche-bloc">
             <div class="fiche-titre">Annonce</div>

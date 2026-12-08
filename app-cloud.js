@@ -104,6 +104,7 @@ async function loadAllData() {
             (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve()).catch(e => console.warn('Réclamations:', e)),
             (typeof loadOffres === 'function' ? loadOffres() : Promise.resolve()).catch(e => console.warn('Offres:', e)),
         ]);
+        if (typeof loadAmazonPlus === 'function') loadAmazonPlus().catch(e => console.warn('Amazon plus:', e));
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
     document.getElementById('main-content').style.display = 'block';
@@ -389,7 +390,7 @@ function setupRealtimeSync() {
 
 // ═══════ NAVIGATION ═══════
 const GROUPES_MENU = {
-    'achats': [['achats', 'Achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
+    'achats': [['achats', 'Achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
     'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['offres', 'Offres & Buy Box'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
     'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
@@ -442,6 +443,7 @@ function switchTab(tabName) {
     if (tabName === 'tresorerie' && typeof displayTresorerie === 'function') displayTresorerie();
     if (tabName === 'recuperer' && typeof displayRecuperer === 'function') displayRecuperer();
     if (tabName === 'fournitures') displayChargesAmazon();
+    if (typeof afficherAmazonPlus === 'function') afficherAmazonPlus(tabName);
     if (tabName === 'outils-export') loadSauvegardes();
 }
 
@@ -1683,7 +1685,7 @@ function stockChangePerPage() {
 const STOCK_VUES = [
     ['all', 'Tout'], ['neuf', 'Neuf'], ['occasion', 'Occasion'], ['rebut', 'Rebut'], null,
     ['entrepot', 'En entrepôt'], ['fba_attente', 'FBA en attente'], ['fba', 'FBA'], ['fbm', 'FBM'], ['vinted_stock', 'Vinted'],
-    'À corriger :', ['rupture', 'En rupture'], ['dormant', 'Plus de 90 jours'], ['sans_cout', 'Sans coût'], ['a_perte', 'Vendus à perte'], ['bb_perdue', 'Buy Box perdue'],
+    'À corriger :', ['rupture', 'En rupture'], ['dormant', 'Plus de 90 jours'], ['sans_cout', 'Sans coût'], ['a_perte', 'Vendus à perte'], ['bb_perdue', 'Buy Box perdue'], ['ralentit', 'Ventes qui ralentissent'],
 ];
 function stockVueFiltre(vue) {
     const fix = typeof filtreACorriger === 'function' ? filtreACorriger(vue) : null;
@@ -3783,6 +3785,11 @@ function updateDashboard() {
         }
 
         const today = dateLocaleISO(new Date());
+
+        const echecs = typeof virementsEchoues === 'function' ? virementsEchoues() : [];
+        if (echecs.length) {
+            ligne(echecs.length, 'danger', `Virement Amazon échoué`, echecs.map(x => `${x.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} ${x.devise} le ${new Date(x.date_virement).toLocaleDateString('fr-FR')}`).join(' · ') + ' : vérifiez le compte bancaire dans Seller Central', 'Voir', "switchTab('tresorerie')", true);
+        }
 
         const fbaAttente = enStock.filter(p => p.fba_attente);
         if (fbaAttente.length > 0) {

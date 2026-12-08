@@ -2137,13 +2137,26 @@
                 <div id="recuperer" class="tab-content">
                     <div class="section-header"><div><h2>Argent à récupérer</h2><div class="resume-ligne">Ce qu'Amazon vous doit, la demande prête à envoyer, et le suivi jusqu'au remboursement.</div></div></div>
                     <div id="recuperer-pastilles" class="pastilles" role="group" aria-label="Type de cas"></div>
+                    <div id="recuperer-auto" class="kpi-sous" style="margin-bottom:8px;"></div>
                     <div id="recuperer-container"></div>
                 </div>
 
                 <!-- ══════ TRÉSORERIE ══════ -->
                 <div id="tresorerie" class="tab-content">
                     <div class="section-header"><div><h2>Trésorerie</h2><div class="resume-ligne">Ce que vous avez en stock, ce que vous devez, ce qu'Amazon va vous verser.</div></div></div>
+                    <div id="tresorerie-amazon" style="margin-bottom:14px;"></div>
                     <div id="tresorerie-container"></div>
+                </div>
+
+                <!-- ══════ SCAN AVANT ACHAT ══════ -->
+                <div id="scan-achat" class="tab-content">
+                    <div class="section-header"><div><h2>Scan avant achat</h2><div class="resume-ligne">Scannez ou tapez un code-barres (EAN/UPC) ou un ASIN : Buy Box, classement, frais exacts, bénéfice et droit de vendre.</div></div></div>
+                    <form class="emp-panneau" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;" onsubmit="event.preventDefault();lancerScanAchat();">
+                        <input type="text" id="scan-achat-code" class="search-input" placeholder="EAN, UPC ou ASIN" autocomplete="off" inputmode="text" style="max-width:260px;" aria-label="Code produit">
+                        <input type="text" id="scan-achat-cout" class="search-input" placeholder="Prix d'achat TTC (€)" inputmode="decimal" style="max-width:180px;" aria-label="Prix d'achat" oninput="afficherScanAchat()">
+                        <button type="submit" class="scan-button">Chercher</button>
+                    </form>
+                    <div id="scan-achat-resultat" style="margin-top:12px;"></div>
                 </div>
 
                 <div id="reassort" class="tab-content">
@@ -2240,6 +2253,7 @@
                             <button type="button" class="scan-button export" onclick="exportPrixConseilles()">Exporter les prix conseillés</button>
                         </div>
                     </div>
+                    <div id="offres-pays" class="pastilles-pays" role="group" aria-label="Place de marché"></div>
                     <div class="kpis-mini" id="offres-kpis"></div>
                     <div id="offres-pastilles" class="pastilles"></div>
                     <div id="offres-container"></div>
@@ -2267,6 +2281,7 @@
                         </div>
                     </div>
                     <div id="tva-container"></div>
+                    <div id="tva-amazon" style="margin-top:14px;"></div>
                 </div>
 
                 <!-- ══════ RETOURS ══════ -->
@@ -2300,6 +2315,7 @@
                         <div class="chart-card"><h3>Retours par mois</h3><canvas id="chartRetoursMois" height="200"></canvas></div>
                     </div>
                     <div id="retours-container"></div>
+                    <div id="retours-raisons" style="margin-top:14px;"></div>
                 </div>
 
                 <!-- ══════ INVENTAIRE ══════ -->
@@ -2816,7 +2832,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-19"></script>
+    <script src="app-cloud.js?v=20261208-20"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-11"></script>
@@ -2829,12 +2845,13 @@
     <script src="app-pilotage.js?v=20261208-11"></script>
     <script src="app-recuperer.js?v=20261208-11"></script>
     <script src="app-rentabilite.js?v=20261208-12"></script>
-    <script src="app-offres.js?v=20261208-13"></script>
+    <script src="app-offres.js?v=20261208-14"></script>
     <script src="app-images.js?v=20261208-2"></script>
     <script src="app-accueil.js?v=20261208-3"></script>
-    <script src="app-stock-fiches.js?v=20261208-3"></script>
-    <script src="app-menu.js?v=20261208-2"></script>
+    <script src="app-stock-fiches.js?v=20261208-4"></script>
+    <script src="app-menu.js?v=20261208-3"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
+    <script src="app-amazon-plus.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {

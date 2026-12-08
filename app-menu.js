@@ -19,7 +19,7 @@ const MENU_SECTIONS = [
     { id: 'pilotage', titre: 'Pilotage', pages: [['dashboard', 'Tableau de bord'], ['decisions', 'Décisions'], ['sante', 'Santé des données']] },
     { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
     { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
-    { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
+    { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
     { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },
     { id: 'argent', titre: 'Argent', pages: [['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA & rentabilité'], ['tresorerie', 'Trésorerie']] },
     { id: 'reglages', titre: 'Réglages', pages: [['import-amazon', 'Synchro Amazon'], ['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']] },
@@ -61,7 +61,7 @@ function majMenuActif(tab) {
 }
 // Pastilles de nombre sur les sections repliées (somme des pastilles de leurs pages)
 function majBadgesMenu() {
-    const bb = (typeof offresAmazon !== 'undefined' ? offresAmazon : []).filter(o => o.buybox_prix != null && !o.buybox_moi && products.some(p => !p.vendu && (p.qte_fba || 0) > 0 && String(p.asin || '').toUpperCase() === o.asin)).length;
+    const bb = (typeof offresFrance === 'function' ? offresFrance() : []).filter(o => o.buybox_prix != null && !o.buybox_moi && products.some(p => !p.vendu && (p.qte_fba || 0) > 0 && String(p.asin || '').toUpperCase() === o.asin)).length;
     const b = document.getElementById('menu-badge-offres'); if (b) b.textContent = bb || '';
     MENU_SECTIONS.forEach(s => {
         const t = s.pages.reduce((n, p) => n + (p[2] ? parseInt(document.getElementById(p[2])?.textContent) || 0 : 0), 0);

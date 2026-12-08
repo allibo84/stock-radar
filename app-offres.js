@@ -8,6 +8,10 @@
 //  · Ancienneté du stock : rapport de planification FBA (une fois par jour). Péremption : date sur la fiche.
 // ═══════════════════════════════════════════════════════════════════
 
+const MP_OFFRES = { FR: 'A13V1IB3VIYZZH', DE: 'A1PA6795UKMFR9', IT: 'APJ6JRA9NG5V4', ES: 'A1RKKUPIHCS9HS' };
+let offresToutes = [], offresPaysCourant = MP_OFFRES.FR;
+function setOffresPays(code) { offresPaysCourant = MP_OFFRES[code] || MP_OFFRES.FR; offresAmazon = offresToutes.filter(x => (x.marketplace || MP_OFFRES.FR) === offresPaysCourant); offresPage = 1; displayOffres(); }
+function offresFrance() { return offresToutes.filter(x => (x.marketplace || MP_OFFRES.FR) === MP_OFFRES.FR); }
 let offresAmazon = [], fichesAmazon = [], offresHisto = [], offresTableAbsente = false, offresFiltre = 'perdues', offresPage = 1, offresCle = null;
 let planningFba = null, planningDate = null;
 
@@ -21,7 +25,9 @@ async function loadOffres() {
     ]);
     if (o.error) { offresTableAbsente = true; offresAmazon = []; fichesAmazon = []; offresHisto = []; return; }
     offresTableAbsente = false;
-    offresAmazon = o.data || []; fichesAmazon = f.data || []; offresHisto = h.data || [];
+    // Toutes les places de marché relevées ; la page Offres montre un pays à la fois (France par défaut)
+    offresToutes = o.data || []; fichesAmazon = f.data || []; offresHisto = h.data || [];
+    offresAmazon = offresToutes.filter(x => (x.marketplace || MP_OFFRES.FR) === offresPaysCourant);
     if (typeof chargerImagesProduits === 'function') { chargerImagesProduits(); ajouterVignettes(); }
 }
 
@@ -92,6 +98,11 @@ function displayOffres() {
     const c = document.getElementById('offres-container');
     if (!c) return;
     if (offresTableAbsente) { c.innerHTML = '<div class="empty-state"><h3>Tables absentes</h3><p>Exécutez migration-offres.sql dans Supabase.</p></div>'; return; }
+    const zp = document.getElementById('offres-pays');
+    if (zp) zp.innerHTML = Object.entries({ FR: 'France', DE: 'Allemagne', IT: 'Italie', ES: 'Espagne' }).map(([k, nom]) => {
+        const n = offresToutes.filter(x => (x.marketplace || MP_OFFRES.FR) === MP_OFFRES[k]).length;
+        return `<button type="button" class="pastille-pays" aria-pressed="${offresPaysCourant === MP_OFFRES[k]}" onclick="setOffresPays('${k}')">${nom} · ${n}</button>`;
+    }).join('') + (offresPaysCourant !== MP_OFFRES.FR ? '<span class="kpi-sous" style="align-self:center;">Plancher calculé avec les frais France : indicatif.</span>' : '');
     const toutes = lignesOffres();
     const modifiees = fichesAmazon.filter(f => f.change_at && !f.vu);
     const n = (f) => toutes.filter(f).length;
