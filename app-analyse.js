@@ -149,13 +149,16 @@ function reassortGoPage(p) { reassortPage = p; displayReassort(); }
 
 function calculerReassort() {
     const { groupes, cleVente } = indexReferences();
-    const d7 = ilYA(7), d14 = ilYA(14), d30 = ilYA(30), d90 = ilYA(90);
+    const d7 = ilYA(7), d14 = ilYA(14), d30 = ilYA(30), d90 = ilYA(90), d180 = ilYA(180);
     const st = new Map();
-    const get = (cle) => { if (!st.has(cle)) st.set(cle, { v7: 0, v14: 0, v30: 0, v90: 0, r90: 0, derniere: '', enCommande: 0, dernierAchat: null }); return st.get(cle); };
+    const vide = () => ({ v7: 0, v14: 0, v30: 0, v90: 0, v180: 0, r90: 0, derniere: '', enCommande: 0, dernierAchat: null, benef90: 0, qBenef90: 0 });
+    const get = (cle) => { if (!st.has(cle)) st.set(cle, vide()); return st.get(cle); };
     ventes.forEach(v => {
         const cle = cleVente(v); if (!cle) return;
         const d = String(v.date_vente || '').slice(0, 10), q = v.quantite || 1, s = get(cle);
         if (d > s.derniere) s.derniere = d;
+        if (d >= d180) s.v180 += q;
+        if (d >= d90 && v.prix_achat_unitaire > 0) { s.benef90 += typeof beneficeNet === 'function' ? beneficeNet(v) : (v.benefice || 0); s.qBenef90 += q; }
         if (d >= d90) s.v90 += q;
         if (d >= d30) s.v30 += q;
         if (d >= d14) s.v14 += q;
@@ -181,17 +184,29 @@ function calculerReassort() {
     });
     const lignes = [];
     groupes.forEach((g, cle) => {
-        const s = st.get(cle) || { v7: 0, v14: 0, v30: 0, v90: 0, r90: 0, derniere: '', enCommande: 0, dernierAchat: null };
-        if (g.stock <= 0 && s.v90 <= 0) return;
+        const s = st.get(cle) || vide();
+        if (g.stock <= 0 && s.v180 <= 0) return;
         const vitesse = s.v30 > 0 ? s.v30 / 30 : s.v90 / 90;            // unités par jour
         const jours = vitesse > 0 ? g.stock / vitesse : Infinity;
-        const ecoulement = (s.v30 + g.stock) > 0 ? s.v30 / (s.v30 + g.stock) : 0;
+        const str = (v) => (v + g.stock) > 0 ? v / (v + g.stock) : 0;   // taux d'écoulement
+        const ecoulement = str(s.v30), ecoulement90 = str(s.v90), ecoulement180 = str(s.v180);
         let statut = 'ok';
         if (g.stock <= 0 && vitesse > 0) statut = 'rupture';
         else if (vitesse > 0 && jours < reassortCouverture) statut = 'a_racheter';
         else if (g.stock > 0 && s.v90 === 0) statut = 'dormant';
+        else if (vitesse > 0 && jours > Math.max(120, reassortCouverture * 3)) statut = 'surstock';
         const suggestion = vitesse > 0 ? Math.max(0, Math.ceil(vitesse * reassortCouverture - g.stock - s.enCommande)) : 0;
-        lignes.push({ ...g, ...s, vitesse, jours, ecoulement, statut, suggestion });
+        // Prix d'achat de référence : dernier achat, sinon prix de la fiche ; bénéfice par unité sur 90 jours (après TVA)
+        const prixRef = s.dernierAchat && s.dernierAchat.prix_ttc > 0 ? s.dernierAchat.prix_ttc : (g.prixAchat || 0);
+        const benefU = s.qBenef90 > 0 ? s.benef90 / s.qBenef90 : null;
+        const valeurCommande = suggestion * prixRef;
+        const beneficeAttendu = benefU !== null ? suggestion * benefU : null;
+        // Ventes perdues : en rupture, jours écoulés depuis la dernière vente × rythme habituel (30 jours au plus)
+        const joursRupture = statut === 'rupture' && s.derniere ? Math.min(30, Math.max(0, Math.round((Date.now() - new Date(s.derniere + 'T12:00:00').getTime()) / 86400000))) : 0;
+        const vitesseHab = s.v90 / 90 || vitesse;
+        const perduesU = Math.round(joursRupture * vitesseHab);
+        const perduesBenef = benefU !== null ? perduesU * benefU : null;
+        lignes.push({ ...g, ...s, vitesse, jours, ecoulement, ecoulement90, ecoulement180, statut, suggestion, prixRef, benefU, valeurCommande, beneficeAttendu, joursRupture, perduesU, perduesBenef });
     });
     return lignes;
 }
@@ -202,13 +217,30 @@ function displayReassort() {
     const toutes = calculerReassort();
     const n = (s) => toutes.filter(l => l.statut === s).length;
     const p = document.getElementById('reassort-pastilles');
-    if (p) p.innerHTML = pastillesHtml([['a_racheter', 'À racheter', n('a_racheter') + n('rupture')], ['rupture', 'En rupture', n('rupture')], ['dormant', 'Sans vente depuis 90 j', n('dormant')], ['ok', 'Stock suffisant', n('ok')], ['tous', 'Tout', toutes.length]], reassortFiltre, 'setReassortFiltre');
+    if (p) p.innerHTML = pastillesHtml([['a_racheter', 'À racheter', n('a_racheter') + n('rupture')], ['rupture', 'En rupture', n('rupture')], ['urgent', 'Moins de 7 jours', toutes.filter(l => l.jours < 7 && l.stock > 0).length], ['surstock', 'Surstock', n('surstock')], ['dormant', 'Sans vente depuis 90 j', n('dormant')], ['ok', 'Stock suffisant', n('ok')], ['tous', 'Tout', toutes.length]], reassortFiltre, 'setReassortFiltre');
+    // Indicateurs façon « CoverDays »
+    const kp = document.getElementById('reassort-kpis');
+    if (kp) {
+        const aCmd = toutes.filter(l => l.suggestion > 0);
+        const sum = (l, k) => l.reduce((s, x) => s + (x[k] || 0), 0);
+        const K = (lib, v, aide) => `<div class="kpi-mini"><strong>${v}</strong><span>${lib}</span>${aide ? `<small>${aide}</small>` : ''}</div>`;
+        kp.innerHTML = K('références actives', toutes.filter(l => l.stock > 0).length)
+            + K('en rupture', n('rupture'))
+            + K('moins de 7 jours', toutes.filter(l => l.jours < 7 && l.stock > 0).length)
+            + K('moins de 30 jours', toutes.filter(l => l.jours >= 7 && l.jours < 30 && l.stock > 0).length)
+            + K('30 jours et plus', toutes.filter(l => l.jours >= 30 && l.stock > 0).length)
+            + K('à commander', fmtEur(sum(aCmd, 'valeurCommande')), `${aCmd.length} réf. pour ${reassortCouverture} jours`)
+            + K('bénéfice attendu', fmtEur(sum(aCmd.filter(l => l.beneficeAttendu !== null), 'beneficeAttendu')), 'sur ces commandes, après TVA')
+            + K('perdu en rupture', fmtEur(sum(toutes.filter(l => l.perduesBenef !== null), 'perduesBenef')), `${sum(toutes, 'perduesU')} vente(s) manquée(s), 30 j max`)
+            + K('surstock', fmtEur(toutes.filter(l => l.statut === 'surstock').reduce((s, l) => s + l.stock * (l.prixRef || 0), 0)), `${n('surstock')} réf., plus de ${Math.max(120, reassortCouverture * 3)} jours de stock`);
+    }
     const sel = document.getElementById('reassort-couverture');
     if (sel && String(sel.value) !== String(reassortCouverture)) sel.value = String(reassortCouverture);
 
     const q = (document.getElementById('reassort-search')?.value || '').trim().toLowerCase();
     let liste = toutes;
     if (reassortFiltre === 'a_racheter') liste = liste.filter(l => l.statut === 'a_racheter' || l.statut === 'rupture');
+    else if (reassortFiltre === 'urgent') liste = liste.filter(l => l.jours < 7 && l.stock > 0);
     else if (reassortFiltre !== 'tous') liste = liste.filter(l => l.statut === reassortFiltre);
     if (q) liste = liste.filter(l => (l.nom || '').toLowerCase().includes(q) || (l.ean || '').includes(q) || (l.asin || '').toLowerCase().includes(q));
     const tri = document.getElementById('reassort-tri')?.value || 'urgence';
@@ -218,6 +250,8 @@ function displayReassort() {
         stock: (a, b) => b.stock - a.stock,
         derniere: (a, b) => String(b.derniere).localeCompare(String(a.derniere)),
         suggestion: (a, b) => b.suggestion - a.suggestion,
+        valeur: (a, b) => (b.valeurCommande || 0) - (a.valeurCommande || 0),
+        perdu: (a, b) => (b.perduesBenef || 0) - (a.perduesBenef || 0),
     };
     liste.sort(tris[tri] || tris.urgence);
     const cle = [reassortFiltre, q, tri, reassortCouverture].join('|');
@@ -231,8 +265,8 @@ function displayReassort() {
     if (!liste.length) { c.innerHTML = '<div class="empty-state"><h3>Rien dans ce filtre</h3></div>'; return; }
     const { tranche, page, barre } = paginer(liste, reassortPage, 50, 'reassortGoPage');
     reassortPage = page;
-    const pillStatut = { a_racheter: '<span class="pill pill-warn">À racheter</span>', rupture: '<span class="pill pill-danger">Rupture</span>', dormant: '<span class="pill pill-neutre">Dormant</span>', ok: '<span class="pill pill-ok">OK</span>' };
-    let h = `<div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th class="num">Stock</th><th class="num">7 j</th><th class="num">14 j</th><th class="num">30 j</th><th class="num">90 j</th><th class="num" title="Unités remboursées aux clients sur 90 jours">Remb.</th><th class="num" title="Ventes 30 j ÷ (ventes 30 j + stock)">Écoul.</th><th class="num">Jours de stock</th><th>Statut</th><th class="num" title="Pour tenir ${reassortCouverture} jours, déduction faite du stock et des achats non reçus">À commander</th><th>Liens</th></tr></thead><tbody>`;
+    const pillStatut = { a_racheter: '<span class="pill pill-warn">À racheter</span>', rupture: '<span class="pill pill-danger">Rupture</span>', dormant: '<span class="pill pill-neutre">Dormant</span>', surstock: '<span class="pill pill-info">Surstock</span>', ok: '<span class="pill pill-ok">OK</span>' };
+    let h = `<div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th class="num">Stock</th><th class="num">7 j</th><th class="num">14 j</th><th class="num">30 j</th><th class="num">90 j</th><th class="num" title="Unités remboursées aux clients sur 90 jours">Remb.</th><th class="num" title="Taux d'écoulement : ventes ÷ (ventes + stock), sur 30 / 90 / 180 jours">Écoul. 30/90/180</th><th class="num">Jours de stock</th><th>Statut</th><th class="num" title="Pour tenir ${reassortCouverture} jours, déduction faite du stock et des achats non reçus">À commander</th><th>Liens</th></tr></thead><tbody>`;
     tranche.forEach(l => {
         const da = l.dernierAchat;
         const jours = l.jours === Infinity ? '–' : (l.jours < 1 ? '< 1' : Math.round(l.jours));
@@ -242,10 +276,10 @@ function displayReassort() {
             <td class="num" data-l="Stock"><strong>${l.stock}</strong><div class="sous-prix">${l.fba ? 'FBA ' + l.fba + ' ' : ''}${l.fbm ? 'FBM ' + l.fbm + ' ' : ''}${l.entrepot ? 'Ent. ' + l.entrepot : ''}</div></td>
             <td class="num" data-l="7 j">${l.v7}</td><td class="num" data-l="14 j">${l.v14}</td><td class="num" data-l="30 j"><strong>${l.v30}</strong></td><td class="num" data-l="90 j">${l.v90}</td>
             <td class="num" data-l="Remb.">${l.r90 || '–'}</td>
-            <td class="num" data-l="Écoul.">${Math.round(l.ecoulement * 100)} %</td>
+            <td class="num" data-l="Écoul.">${Math.round(l.ecoulement * 100)} %<div class="sous-prix">${Math.round(l.ecoulement90 * 100)} % · ${Math.round(l.ecoulement180 * 100)} %</div></td>
             <td class="num" data-l="Jours">${jours}</td>
             <td>${pillStatut[l.statut]}</td>
-            <td class="num" data-l="À commander"><strong>${l.suggestion || '–'}</strong>${l.enCommande ? `<div class="sous-prix">${l.enCommande} déjà en commande</div>` : ''}</td>
+            <td class="num" data-l="À commander"><strong>${l.suggestion || '–'}</strong>${l.suggestion && l.valeurCommande ? `<div class="sous-prix">${fmtEur(l.valeurCommande)}${l.beneficeAttendu !== null ? ` · <span style="color:${l.beneficeAttendu >= 0 ? 'var(--success)' : 'var(--danger)'};">${l.beneficeAttendu >= 0 ? '+' : ''}${fmtEur(l.beneficeAttendu)}</span>` : ''}</div>` : ''}${l.enCommande ? `<div class="sous-prix">${l.enCommande} déjà en commande</div>` : ''}${l.perduesU ? `<div class="sous-prix" style="color:var(--danger);">${l.perduesU} vente(s) perdue(s)${l.perduesBenef ? ' · ' + fmtEur(l.perduesBenef) : ''}</div>` : ''}</td>
             <td class="c-actions"><div class="achat-actions">${liensProduit(l.asin, true)}</div></td>
         </tr>`;
     });
@@ -709,9 +743,11 @@ function chiffresVentes(debut, fin) {
     const chif = vs.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const caC = chif.reduce((s, v) => s + (v.prix_total || 0), 0);
     const coutC = chif.reduce((s, v) => s + (v.prix_achat_unitaire || 0) * (v.quantite || 1), 0);
-    const netC = chif.reduce((s, v) => s + (v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - (v.frais || 0), 0);
+    const tvaV = (v) => typeof tvaVente === 'function' ? tvaVente(v) : 0;
+    const benefV = (v) => typeof beneficeNet === 'function' ? beneficeNet(v) : (v.benefice || 0);
+    const netC = chif.reduce((s, v) => s + (v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - (v.frais || 0) - tvaV(v), 0);
     return {
-        ca: vs.reduce((s, v) => s + (v.prix_total || 0), 0), benefice: vs.reduce((s, v) => s + (v.benefice || 0), 0),
+        ca: vs.reduce((s, v) => s + (v.prix_total || 0), 0), benefice: vs.reduce((s, v) => s + benefV(v), 0), tva: vs.reduce((s, v) => s + tvaV(v), 0),
         nb: vs.length, unites: vs.reduce((s, v) => s + (v.quantite || 0), 0), retours: rs.reduce((s, r) => s + (r.quantite || 0), 0),
         remb: rs.reduce((s, r) => s + (Number(r.total) || 0), 0),
         marge: caC > 0 ? netC / caC : NaN, roi: coutC > 0 ? netC / coutC : NaN, sansCout: vs.filter(v => !(v.prix_achat_unitaire > 0)).length,
@@ -748,6 +784,7 @@ function majTendancesEtResultat() {
     el('dash-ca-sous', `${actu.nb.toLocaleString('fr-FR')} ventes · ${actu.unites.toLocaleString('fr-FR')} unités`);
     el('dash-benef-sous', `${actu.retours} unité(s) remboursée(s) aux clients`);
     majBlocsAccueil();
+    if (typeof afficherBilan30 === 'function') afficherBilan30();
 
     // Résultat après retours et charges
     const zone = document.getElementById('dash-resultat');
@@ -762,7 +799,7 @@ function majTendancesEtResultat() {
         const resultat = actu.benefice + actu.remb + recup + rfba + fraisAmz - ch.ponctuel - ch.abonnements;
         const L = (lib, v, aide) => { if (Math.abs(v) < 0.005) v = 0; return `<div class="resultat-ligne"><span>${lib}${aide ? `<small>${aide}</small>` : ''}</span><span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${fmtEur(v)}</span></div>`; };
         zone.innerHTML = `<h3>Résultat après retours et charges</h3>
-            ${L('Bénéfice des ventes', actu.benefice)}
+            ${L('Bénéfice des ventes', actu.benefice, actu.tva ? `après ${fmtEur(actu.tva)} de TVA à reverser` : '')}
             ${devOk ? L('Perte réelle sur retours', actu.remb + recup, `${fmtEur(actu.remb)} repris par Amazon, ${fmtEur(recup)} récupérés (revenus en stock Amazon, reventes) ; les remboursements FBA sont dans leur ligne`) : L('Remboursements clients', actu.remb, 'montant net débité par Amazon ; les produits revenus en stock ne sont pas recomptés')}
             ${opsTableAbsente ? '<div class="resultat-ligne"><span>Remboursements FBA et frais Amazon hors ventes<small>exécutez migration-amazon-v2.sql pour les compter</small></span><span>–</span></div>' : L('Remboursements FBA', rfba, 'stock perdu ou abîmé payé par Amazon') + L('Frais Amazon hors ventes', fraisAmz, 'transport entrant, stockage, abonnement, étiquettes…')}
             ${L('Fournitures', -ch.ponctuel)}
@@ -811,7 +848,7 @@ function majBlocsAccueil() {
         vs.forEach(v => {
             let k = v.canal || 'Autre';
             if (String(v.canal || '').startsWith('Amazon')) { const p = paysDeMarketplace(v.marketplace); k = 'Amazon ' + (p ? (nomsPays[p] || p) : '· pays inconnu'); }
-            g[k] = g[k] || { n: 0, ca: 0, benef: 0 }; g[k].n += 1; g[k].ca += v.prix_total || 0; g[k].benef += v.benefice || 0;
+            g[k] = g[k] || { n: 0, ca: 0, benef: 0 }; g[k].n += 1; g[k].ca += v.prix_total || 0; g[k].benef += typeof beneficeNet === 'function' ? beneficeNet(v) : (v.benefice || 0);
         });
         const lignes = Object.entries(g).sort((a, b) => b[1].ca - a[1].ca);
         const max = lignes.length ? lignes[0][1].ca : 1;
@@ -828,8 +865,18 @@ function majBlocsAccueil() {
         const dern = ventes.slice().sort((a, b) => String(b.date_vente || '').localeCompare(String(a.date_vente || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')) || (b.id || 0) - (a.id || 0)).slice(0, 10);
         const pays = (v) => { if (!String(v.canal || '').startsWith('Amazon')) return v.canal || ''; const p = typeof paysDeMarketplace === 'function' ? paysDeMarketplace(v.marketplace) : ''; return 'Amazon' + (p ? ' ' + p : ''); };
         const quand = (d) => { const j = String(d || '').slice(0, 10); if (!j) return ''; if (j === isoJour(new Date())) return 'aujourd\'hui'; if (j === ilYA(1)) return 'hier'; return new Date(j + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); };
+        // Stock Amazon restant par ASIN (toutes fiches confondues)
+        const asinDe = new Map(products.map(p => [p.id, String(p.asin || '').toUpperCase()]));
+        const stockAsin = new Map();
+        products.filter(p => !p.vendu && p.asin).forEach(p => { const a = String(p.asin).toUpperCase(); stockAsin.set(a, (stockAsin.get(a) || 0) + (p.qte_fba || 0) + (p.qte_fbm || 0)); });
+        const pc = (x) => isFinite(x) ? Math.round(x * 100) + ' %' : '';
         zd.innerHTML = `<div class="accueil-bloc-titre"><h3>Dernières ventes</h3><span class="kpi-sous">les 10 plus récentes</span></div>`
-            + (dern.length ? dern.map(v => `<div class="liste-ligne derniere-vente" onclick="openVenteDetail(${v.id})" title="${escapeHtml(v.produit_nom || '')}"><span class="lib">${(v.quantite || 1) > 1 ? `<strong>${v.quantite}×</strong> ` : ''}${escapeHtml(v.produit_nom || 'Produit non identifié')}<span class="kpi-sous">${escapeHtml(pays(v))} · ${quand(v.date_vente)}</span></span><span class="chiffre"><strong>${fmtEur(v.prix_total)}</strong><div class="kpi-sous" style="color:${(v.benefice || 0) >= 0 ? 'var(--success)' : 'var(--danger)'};">${(v.prix_achat_unitaire || 0) > 0 ? ((v.benefice || 0) >= 0 ? '+' : '') + fmtEur(v.benefice) : 'coût inconnu'}</div></span></div>`).join('')
+            + (dern.length ? dern.map(v => {
+                const b = typeof beneficeNet === 'function' ? beneficeNet(v) : (v.benefice || 0), cout = (v.prix_achat_unitaire || 0) * (v.quantite || 1);
+                const a = asinDe.get(v.produit_id), st = a ? stockAsin.get(a) || 0 : null;
+                const ratio = cout > 0 ? `ROI ${pc(b / cout)} · marge ${pc(v.prix_total > 0 ? b / v.prix_total : NaN)}` : '';
+                return `<div class="liste-ligne derniere-vente" onclick="openVenteDetail(${v.id})" title="${escapeHtml(v.produit_nom || '')}"><span class="lib">${(v.quantite || 1) > 1 ? `<strong>${v.quantite}×</strong> ` : ''}${escapeHtml(v.produit_nom || 'Produit non identifié')}<span class="kpi-sous">${escapeHtml(pays(v))} · ${quand(v.date_vente)}${st !== null ? ` · <span style="color:${st === 0 ? 'var(--danger)' : st <= 3 ? '#b36b00' : 'inherit'};">stock ${st}</span>` : ''}</span></span><span class="chiffre"><strong>${fmtEur(v.prix_total)}</strong><div class="kpi-sous" style="color:${b >= 0 ? 'var(--success)' : 'var(--danger)'};">${cout > 0 ? (b >= 0 ? '+' : '') + fmtEur(b) : 'coût inconnu'}</div>${ratio ? `<div class="kpi-sous">${ratio}</div>` : ''}</span></div>`;
+            }).join('')
                 : '<p class="kpi-sous">Aucune vente.</p>');
     }
 }

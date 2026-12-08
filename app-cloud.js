@@ -422,6 +422,7 @@ function switchTab(tabName) {
     if (tabName === 'retours') displayRetours();
     if (tabName === 'vinted-lbc' && typeof displayVinted === 'function') displayVinted();
     if (tabName === 'tva' && typeof displayTva === 'function') displayTva();
+    if (tabName === 'tva' && typeof displayReglagesRenta === 'function') displayReglagesRenta();
     if (tabName === 'reassort') displayReassort();
     if (tabName === 'entrepot') displayEntrepot();
     if (tabName !== 'entrepot' && typeof arreterCameraRangement === 'function') arreterCameraRangement();
@@ -1994,6 +1995,7 @@ function openProductModal(id) {
             </div>
             <div style="text-align:center;font-size:18px;font-weight:700;margin:10px 0 20px;">Total : ${total} unités</div>
             ${typeof blocStockageFiche === 'function' ? `<div style="margin-bottom:15px;">${blocStockageFiche(p)}</div>` : ''}
+            ${typeof blocRentaFiche === 'function' ? blocRentaFiche(p) : ''}
             <div class="detail-item" style="margin-bottom:15px;"><div class="detail-label">Canaux de vente</div><div class="detail-value">${canaux.length ? canaux.join(', ') : 'Aucun'}</div></div>
             ${p.notes ? `<div class="detail-item" style="margin-bottom:15px;"><div class="detail-label">Notes</div><div class="detail-value">${escapeHtml(p.notes)}</div></div>` : ''}
         </div>
@@ -3688,11 +3690,11 @@ function updateDashboard() {
 
     // CA et bénéfice depuis la vraie table ventes, sur la période choisie
     el('dash-ca-realise', fmtEur(vp.reduce((s,v) => s + (v.prix_total || 0), 0)));
-    el('dash-benefice', fmtEur(vp.reduce((s,v) => s + (v.benefice || 0), 0)));
+    el('dash-benefice', fmtEur(vp.reduce((s,v) => s + (typeof beneficeNet === 'function' ? beneficeNet(v) : (v.benefice || 0)), 0)));
     // Marge nette pondérée : (CA − achats − frais) / CA, sur les ventes dont le prix d'achat est connu.
     const ventesChiffrees = vp.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const caChiffre = ventesChiffrees.reduce((s,v) => s + (v.prix_total || 0), 0);
-    const netChiffre = ventesChiffrees.reduce((s,v) => s + (v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - (v.frais || 0), 0);
+    const netChiffre = ventesChiffrees.reduce((s,v) => s + (v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - (v.frais || 0) - (typeof tvaVente === 'function' ? tvaVente(v) : 0), 0);
     el('dash-marge-moyenne', (caChiffre > 0 ? (netChiffre / caChiffre * 100) : 0).toFixed(1).replace('.', ',') + ' %');
 
     // Sub-stats

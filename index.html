@@ -1179,6 +1179,16 @@
         .liste-ligne .chiffre.second { color: var(--text-2); min-width: 90px; }
         .canal-barre { height: 4px; border-radius: 2px; background: var(--brand); opacity: .55; margin-top: 4px; }
         .accueil-grille.trois { grid-template-columns: 0.9fr 1.3fr 1fr; }
+        .kpis-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 0 0 12px; }
+        .kpi-mini { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; }
+        .kpi-mini strong { font-size: 17px; color: var(--text-1); } .kpi-mini span { font-size: 12px; color: var(--text-2); } .kpi-mini small { font-size: 11px; color: var(--text-2); }
+        .decomp { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 15px; background: var(--bg-subtle); }
+        .decomp-titre { font-weight: 700; margin-bottom: 6px; }
+        .decomp-ligne { display: flex; justify-content: space-between; padding: 3px 0; font-size: 13.5px; }
+        .decomp-ligne.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 6px; }
+        .decomp-ligne.pos strong { color: var(--success); } .decomp-ligne.neg strong { color: var(--danger); }
+        .decomp-kpis { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
+        .decomp-kpis b { color: var(--text-1); }
         .accueil-bloc.compact { padding: 12px 14px; }
         .accueil-bloc.compact .accueil-bloc-titre { margin-bottom: 6px; }
         .accueil-bloc.compact h3 { font-size: 14.5px; }
@@ -1381,6 +1391,10 @@
                         <div class="accueil-bloc compact" id="dash-canaux"></div>
                         <div class="accueil-bloc compact" id="dash-dernieres"></div>
                         <div id="dash-resultat" class="accueil-bloc resultat"></div>
+                    </div>
+                    <div class="accueil-grille">
+                        <div id="dash-bilan30" class="accueil-bloc resultat"></div>
+                        <div id="dash-buybox" class="accueil-bloc compact"></div>
                     </div>
                 </div>
 
@@ -1983,12 +1997,13 @@
                             <button class="scan-button export" onclick="exportReassort()">Exporter</button>
                         </div>
                     </div>
+                    <div class="kpis-mini" id="reassort-kpis"></div>
                     <div id="reassort-pastilles" class="pastilles" role="group" aria-label="Filtrer le réassort"></div>
                     <div class="search-filters"><div class="search-row">
                         <input type="text" class="search-input" id="reassort-search" placeholder="Rechercher un produit, EAN, ASIN…" oninput="displayReassort()">
                         <select class="search-input" id="reassort-tri" onchange="displayReassort()" style="max-width:240px;">
                             <option value="urgence">Le plus urgent d'abord</option><option value="v30">Plus vendus sur 30 jours</option><option value="suggestion">Plus grosse quantité à commander</option><option value="stock">Plus de stock</option><option value="derniere">Vente la plus récente</option>
-                        </select>
+                        <option value="valeur">Valeur à commander</option><option value="perdu">Ventes perdues</option></select>
                     </div></div>
                     <div id="reassort-container"></div>
                 </div>
@@ -2067,6 +2082,7 @@
 
                 <!-- ══════ TVA ══════ -->
                 <div id="tva" class="tab-content">
+                    <div class="accueil-bloc" id="reglages-renta" style="margin-bottom:14px;"></div>
                     <div class="section-header">
                         <div><h2>TVA à reverser par pays</h2><div class="resume-ligne" id="tva-resume"></div></div>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -2623,20 +2639,21 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
-    <script src="config.js?v=20261208-7"></script>
-    <script src="app-cloud.js?v=20261208-7"></script>
-    <script src="app-devises.js?v=20261208-7"></script>
-    <script src="app-analyse.js?v=20261208-7"></script>
-    <script src="app-entrepot.js?v=20261208-7"></script>
-    <script src="app-retours.js?v=20261208-7"></script>
-    <script src="app-tva.js?v=20261208-7"></script>
-    <script src="app-recalage.js?v=20261208-7"></script>
-    <script src="app-vinted.js?v=20261208-7"></script>
-    <script src="app-stockage.js?v=20261208-7"></script>
-    <script src="app-synchro.js?v=20261208-7"></script>
-    <script src="app-pilotage.js?v=20261208-7"></script>
-    <script src="app-recuperer.js?v=20261208-7"></script>
-    <script src="auth.js?v=20261208-7"></script>
+    <script src="config.js?v=20261208-8"></script>
+    <script src="app-cloud.js?v=20261208-8"></script>
+    <script src="app-devises.js?v=20261208-8"></script>
+    <script src="app-analyse.js?v=20261208-8"></script>
+    <script src="app-entrepot.js?v=20261208-8"></script>
+    <script src="app-retours.js?v=20261208-8"></script>
+    <script src="app-tva.js?v=20261208-8"></script>
+    <script src="app-recalage.js?v=20261208-8"></script>
+    <script src="app-vinted.js?v=20261208-8"></script>
+    <script src="app-stockage.js?v=20261208-8"></script>
+    <script src="app-synchro.js?v=20261208-8"></script>
+    <script src="app-pilotage.js?v=20261208-8"></script>
+    <script src="app-recuperer.js?v=20261208-8"></script>
+    <script src="app-rentabilite.js?v=20261208-8"></script>
+    <script src="auth.js?v=20261208-8"></script>
     <script>
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("sw.js").then(reg => {
