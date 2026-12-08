@@ -50,9 +50,16 @@ function rendreMenu() {
 }
 
 // ───────── Nouveautés de la version ─────────
-const VERSION_SR = '5.0';
+const VERSION_SR = '5.0.1';
 function nouveautesVues() { try { return localStorage.getItem('sr-nouveautes-vues') === VERSION_SR; } catch (e) { return true; } }
 const NOUVEAUTES_SR = [
+    ['Nouveau en 5.0.1 : une interface pensée pour le téléphone', [
+        'Nouvelle barre du bas : Accueil, Ventes, Scanner, Stock et Argent',
+        'Bouton Scanner : un menu pour choisir entre scan avant achat, scanner un produit, réceptionner un achat, ranger en entrepôt ou faire l\'inventaire',
+        'Tableau de bord plus lisible : options rangées derrière le bouton ⋯, pays sur une ligne qui défile, points sous les tuiles pour savoir où on est',
+        '« À faire maintenant » affiché juste sous les tuiles',
+        'Ventes, achats, retours et autres tableaux affichés en cartes : plus besoin de faire glisser sur le côté',
+        'Boutons, menus et champs plus grands, faciles à toucher avec le pouce ; l\'écran ne zoome plus tout seul quand on tape']],
     ['Une interface plus claire', [
         'Nouveau tableau de bord : aujourd\'hui, hier, ce mois, prévision du mois et mois dernier, avec filtre par pays et détail d\'un jour en cliquant sur le graphique',
         '« À faire aujourd\'hui » : une carte par action, avec le bouton qui y mène',
@@ -89,7 +96,7 @@ function ouvrirNouveautes() {
     }
     m.innerHTML = `<div class="modal-content wide nouveautes" role="dialog" aria-labelledby="nouveautes-titre">
         <span class="close-modal" onclick="fermerNouveautes()" aria-label="Fermer">&times;</span>
-        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026</span></h2>
+        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec toutes les nouveautés de la 5.0</span></h2>
         ${NOUVEAUTES_SR.map(([t, l]) => `<h3>${escapeHtml(t)}</h3><ul>${l.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`).join('')}
         <div style="text-align:right;margin-top:14px;"><button type="button" class="scan-button" onclick="fermerNouveautes()">C'est noté</button></div>
     </div>`;
