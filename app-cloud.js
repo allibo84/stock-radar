@@ -2971,6 +2971,7 @@ function calculerHistoFrais() {
     const g = { prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 };
     for (const v of ventes) {
         if (!v.produit_id || !(v.prix_total > 0) || !(v.frais > 0) || !String(v.notes || '').includes('frais réels') || String(v.date_vente || '') < depuis) continue;
+        if (v.frais > v.prix_total * 0.9) continue;      // frais aberrants (devise mal convertie, petite commande) : ne servent pas de modèle
         const h = parProduit.get(v.produit_id) || { prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 };
         const q = v.quantite || 1;
         for (const o of [h, g]) {
@@ -2991,11 +2992,12 @@ function estimerFraisVente(produitId, asin, marketplace, prixTotal, qte, fraisPc
     const arrondi = (x) => parseFloat(Math.max(0, x).toFixed(2));
     const h = produitId && estimFraisHisto.get(produitId);
     // Frais réels complets (avec la part FBA) déjà payés sur ce produit : la meilleure référence
-    if (h && h.qteF > 0) { const m = modeleFrais(h); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'produit' }; }
+    const plausible = (f) => f <= prixTotal * 0.8;      // au-delà, on préfère la source suivante
+    if (h && h.qteF > 0) { const m = modeleFrais(h), f = arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)); if (plausible(f)) return { frais: f, source: 'produit' }; }
     const a = asin && (estimFraisApi.get(String(asin).toUpperCase() + '|' + (MARCHES_FRAIS[marketplace] ? marketplace : 'amazon.fr')));
-    if (a && a.prix > 0) return { frais: arrondi(prixTotal * Math.max(0, a.total - a.fba) / a.prix + (fba ? a.fba * qte : 0)), source: 'amazon' };
+    if (a && a.prix > 0) { const f = arrondi(prixTotal * Math.max(0, a.total - a.fba) / a.prix + (fba ? a.fba * qte : 0)); if (plausible(f)) return { frais: f, source: 'amazon' }; }
     // Anciens rapports de transactions sans la part FBA : seulement à défaut du barème Amazon
-    if (h && h.prix > 0) { const m = modeleFrais(h); return { frais: arrondi(prixTotal * m.comm), source: 'produit' }; }
+    if (h && h.prix > 0) { const m = modeleFrais(h), f = arrondi(prixTotal * m.comm); if (plausible(f)) return { frais: f, source: 'produit' }; }
     if (estimFraisGlobal) { const m = modeleFrais(estimFraisGlobal); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'moyenne' }; }
     return { frais: arrondi(prixTotal * (fraisPct || 0) / 100), source: 'pourcentage' };
 }
