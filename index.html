@@ -1137,6 +1137,22 @@
         .atraiter-item .afaire-btn { min-height: 34px; padding: 0 12px; font-size: 13px; }
         body.dark-theme .atraiter-item.warn { background: #3d2d10; border-color: #5c3d0a; }
         body.dark-theme .atraiter-item.danger { background: #3a1916; border-color: #5a1f1a; }
+        /* Réduit (par défaut) : une seule ligne, en plus petit */
+        .atraiter-nb { min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bg-subtle); border: 1px solid var(--border); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+        .atraiter-nb:empty { display: none; }
+        .atraiter-fleche { flex: 0 0 auto; align-self: flex-start; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-1); cursor: pointer; }
+        .atraiter-fleche svg { width: 18px; height: 18px; transition: transform .2s; }
+        .atraiter-fleche[aria-expanded="true"] svg { transform: rotate(180deg); }
+        .atraiter-fleche:hover { box-shadow: var(--shadow); }
+        .atraiter.replie { padding: 6px 10px; }
+        .atraiter.replie .atraiter-titre { font-size: 13.5px; }
+        .atraiter.replie .atraiter-titre svg { width: 16px; height: 16px; }
+        .atraiter.replie .atraiter-liste { gap: 6px; max-height: 32px; overflow: hidden; }
+        .atraiter.replie .atraiter-item { gap: 6px; padding: 2px 3px 2px 8px; }
+        .atraiter.replie .atraiter-item strong { font-size: 13px; }
+        .atraiter.replie .atraiter-item .atraiter-txt { font-size: 12px; max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .atraiter.replie .atraiter-item .afaire-btn { min-height: 26px; padding: 0 9px; font-size: 12px; }
+        .atraiter.replie .atraiter-fleche { width: 28px; height: 28px; align-self: center; }
         .accueil-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
         .kpi-carte { display: flex; align-items: flex-start; gap: 14px; text-align: left; padding: 18px; }
         .kpi-carte .stat-number { font-size: 27px; margin: 2px 0 4px; }
@@ -1168,6 +1184,9 @@
             .atraiter-titre { border-right: none; padding-right: 0; }
             .atraiter-item { justify-content: space-between; }
             .atraiter-item .atraiter-txt { max-width: none; flex: 1 1 auto; }
+            .atraiter { position: relative; }
+            .atraiter-fleche { position: absolute; top: 6px; right: 8px; }
+            .atraiter.replie .atraiter-liste { max-height: 32px; }
             .kpi-carte .stat-number { font-size: 22px; }
             .kpi-ico { width: 36px; height: 36px; }
         }
@@ -1326,9 +1345,10 @@
                             <button type="button" class="scan-button" onclick="switchTab('nouveau-produit')">Nouveau produit</button>
                         </div>
                     </div>
-                    <div class="atraiter">
-                        <div class="atraiter-titre"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 21h4"/></svg><span>À traiter</span></div>
+                    <div class="atraiter replie" id="atraiter">
+                        <div class="atraiter-titre"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 21h4"/></svg><span>À traiter</span><span class="atraiter-nb" id="atraiter-nb"></span></div>
                         <div id="dash-alerts" class="atraiter-liste"></div>
+                        <button type="button" class="atraiter-fleche" id="atraiter-fleche" aria-controls="dash-alerts" aria-expanded="false" title="Tout afficher" onclick="basculerATraiter()"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
                     </div>
                     <div class="accueil-kpis">
                         <div class="stat-card kpi-carte"><span class="kpi-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg></span><div><div class="stat-label">Chiffre d'affaires</div><div class="stat-number" id="dash-ca-realise">0€</div><div class="kpi-sous" id="dash-ca-sous"></div></div></div>
@@ -2588,20 +2608,20 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
-    <script src="config.js?v=20261208-2"></script>
-    <script src="app-cloud.js?v=20261208-2"></script>
-    <script src="app-devises.js?v=20261208-2"></script>
-    <script src="app-analyse.js?v=20261208-2"></script>
-    <script src="app-entrepot.js?v=20261208-2"></script>
-    <script src="app-retours.js?v=20261208-2"></script>
-    <script src="app-tva.js?v=20261208-2"></script>
-    <script src="app-recalage.js?v=20261208-2"></script>
-    <script src="app-vinted.js?v=20261208-2"></script>
-    <script src="app-stockage.js?v=20261208-2"></script>
-    <script src="app-synchro.js?v=20261208-2"></script>
-    <script src="app-pilotage.js?v=20261208-2"></script>
-    <script src="app-recuperer.js?v=20261208-2"></script>
-    <script src="auth.js?v=20261208-2"></script>
+    <script src="config.js?v=20261208-3"></script>
+    <script src="app-cloud.js?v=20261208-3"></script>
+    <script src="app-devises.js?v=20261208-3"></script>
+    <script src="app-analyse.js?v=20261208-3"></script>
+    <script src="app-entrepot.js?v=20261208-3"></script>
+    <script src="app-retours.js?v=20261208-3"></script>
+    <script src="app-tva.js?v=20261208-3"></script>
+    <script src="app-recalage.js?v=20261208-3"></script>
+    <script src="app-vinted.js?v=20261208-3"></script>
+    <script src="app-stockage.js?v=20261208-3"></script>
+    <script src="app-synchro.js?v=20261208-3"></script>
+    <script src="app-pilotage.js?v=20261208-3"></script>
+    <script src="app-recuperer.js?v=20261208-3"></script>
+    <script src="auth.js?v=20261208-3"></script>
     <script>
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("sw.js").then(reg => {

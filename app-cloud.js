@@ -64,6 +64,24 @@ let charts = {};
 let achatsFiltersInit = false, grossisteData = null;
 let realtimeChannel = null;
 
+// Bandeau « À traiter » de l'accueil : réduit à une ligne par défaut, la flèche l'ouvre en entier
+function basculerATraiter() {
+    const b = document.getElementById('atraiter');
+    if (!b) return;
+    b.classList.toggle('replie');
+    majFlecheATraiter();
+}
+function majFlecheATraiter() {
+    const b = document.getElementById('atraiter'), f = document.getElementById('atraiter-fleche'), l = document.getElementById('dash-alerts');
+    if (!b || !f || !l) return;
+    const replie = b.classList.contains('replie');
+    f.setAttribute('aria-expanded', String(!replie));
+    f.title = replie ? 'Tout afficher' : 'Réduire';
+    // Pas de flèche si tout tient déjà sur une ligne
+    requestAnimationFrame(() => { f.style.visibility = (!replie || l.scrollHeight > l.clientHeight + 2) ? 'visible' : 'hidden'; });
+}
+window.addEventListener('resize', () => majFlecheATraiter());
+
 // ═══════ DATA LOADING ═══════
 async function loadAllData() {
     try {
@@ -3649,6 +3667,9 @@ function updateDashboard() {
         if (typeof lignesAFairePilotage === 'function') lignesAFairePilotage(ligne);
         if (typeof lignesAFaireRecuperer === 'function') lignesAFaireRecuperer(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
+        const nbAT = document.getElementById('atraiter-nb');
+        if (nbAT) nbAT.textContent = lignes.length || '';
+        majFlecheATraiter();
     }
 
     if (typeof majTendancesEtResultat === 'function') majTendancesEtResultat();
