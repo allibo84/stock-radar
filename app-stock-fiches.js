@@ -42,8 +42,18 @@ function filtreACorriger(vue) {
 
 // Rentabilité à l'unité au prix actuel (mon prix Amazon relevé, sinon le prix de revente de la fiche)
 function rentaUnitaire(p) {
+    // Prix : mon prix relevé sur Amazon, sinon le prix de la Buy Box, sinon la dernière vente, sinon la fiche
     const o = offreDe(p.asin);
-    const prix = (o && o.mon_prix > 0) ? Number(o.mon_prix) : (p.prix_revente || 0);
+    let prix = 0, origine = '';
+    if (o && o.mon_prix > 0) { prix = Number(o.mon_prix); origine = 'au prix affiché sur Amazon'; }
+    else if (o && o.buybox_prix > 0) { prix = Number(o.buybox_prix); origine = 'au prix de la Buy Box'; }
+    else {
+        const a = String(p.asin || '').toUpperCase();
+        const ids = new Set(a ? products.filter(x => String(x.asin || '').toUpperCase() === a).map(x => x.id) : [p.id]);
+        const der = ventes.filter(v => ids.has(v.produit_id) && v.prix_total > 0 && String(v.canal || '').startsWith('Amazon')).sort((x, y) => String(y.date_vente).localeCompare(String(x.date_vente)))[0];
+        if (der) { prix = der.prix_total / (der.quantite || 1); origine = 'au prix de la dernière vente'; }
+        else if (p.prix_revente > 0) { prix = p.prix_revente; origine = 'au prix de revente de la fiche'; }
+    }
     const cout = p.prix_achat || 0;
     if (!(prix > 0)) return { prix: 0 };
     const fba = (p.qte_fba || 0) > 0 || !!p.amazon_fba;
@@ -51,7 +61,7 @@ function rentaUnitaire(p) {
     const pseudo = { canal: fba ? 'Amazon FBA' : 'Amazon FBM', marketplace: 'amazon.fr', prix_total: prix, prix_achat_unitaire: cout, quantite: 1, frais: f.frais };
     const tva = typeof tvaVente === 'function' ? tvaVente(pseudo) : 0;
     const benef = prix - cout - f.frais - tva;
-    return { prix, cout, frais: f.frais, source: f.source, tva, benef, roi: cout > 0 ? benef / cout : NaN, marge: benef / prix, prixAmazon: !!(o && o.mon_prix > 0) };
+    return { prix, cout, frais: f.frais, source: f.source, tva, benef, roi: cout > 0 ? benef / cout : NaN, marge: benef / prix, origine };
 }
 
 function ficheStockHtml(p) {
@@ -91,7 +101,7 @@ function ficheStockHtml(p) {
             <div class="fiche-titre">Rentabilité à l'unité</div>
             ${r.prix > 0 ? `<div class="fiche-gros"><div><span>Prix</span><strong>${fmtEur(r.prix)}</strong></div><div><span>Bénéfice</span><strong class="${r.benef >= 0 ? 'pos' : 'neg'}">${r.cout > 0 ? (r.benef >= 0 ? '+' : '') + fmtEur(r.benef) : '?'}</strong></div></div>
             <dl class="fiche-dl"><dt>Coût d'achat</dt><dd>${r.cout > 0 ? fmtEur(r.cout) : '<span class="neg">manquant</span>'}</dd><dt>Frais Amazon</dt><dd>${fmtEur(r.frais)}</dd>${typeof tvaDansBenefice === 'function' && tvaDansBenefice() ? `<dt>TVA à reverser</dt><dd>${fmtEur(r.tva)}</dd>` : ''}<dt>ROI · marge</dt><dd><strong>${pc(r.roi)} · ${pc(r.marge)}</strong></dd></dl>
-            <div class="fiche-sous">${r.prixAmazon ? 'au prix affiché sur Amazon' : 'au prix de revente de la fiche'}</div>`
+            <div class="fiche-sous">${r.origine}</div>`
             : '<div class="fiche-sous">Pas de prix de vente connu.</div>'}
         </div>
         <div class="fiche-bloc">

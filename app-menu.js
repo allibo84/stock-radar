@@ -69,6 +69,7 @@ function majBadgesMenu() {
     });
 }
 rendreMenu();
+majMenuActif(document.querySelector('.tab-content.active')?.id || 'dashboard');
 
 // ───────── Recherche globale (Ctrl K) ─────────
 let rechercheSel = 0, rechercheItems = [];
