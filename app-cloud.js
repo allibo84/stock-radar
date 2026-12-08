@@ -2968,22 +2968,30 @@ function displayAmazonPreview() {
 let estimFraisHisto = null, estimFraisGlobal = null;
 const estimFraisApi = new Map();
 const MARCHES_FRAIS = { 'amazon.fr': 'A13V1IB3VIYZZH', 'amazon.de': 'A1PA6795UKMFR9', 'amazon.es': 'A1RKKUPIHCS9HS', 'amazon.it': 'APJ6JRA9NG5V4', 'amazon.nl': 'A1805IZSGTT6HS', 'amazon.com.be': 'AMEN7PMS3EDWL', 'amazon.ie': 'A28R8C7NBKEWEA' };
+// Avec le Pan-européen, les frais FBA dépendent du pays (stock expédié depuis l'entrepôt local, ou
+// via le réseau européen) : le modèle est d'abord cherché pour le même produit dans le même pays.
+let estimFraisHistoPays = null;
 function calculerHistoFrais() {
     const depuis = dateLocaleISO(new Date(Date.now() - 180 * 86400000));
-    const parProduit = new Map();
-    const g = { prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 };
+    const parProduit = new Map(), parProduitPays = new Map();
+    const vide = () => ({ prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 });
+    const g = vide();
     for (const v of ventes) {
         if (!v.produit_id || !(v.prix_total > 0) || !(v.frais > 0) || !String(v.notes || '').includes('frais réels') || String(v.date_vente || '') < depuis) continue;
         if (v.frais > v.prix_total * 0.9) continue;      // frais aberrants (devise mal convertie, petite commande) : ne servent pas de modèle
-        const h = parProduit.get(v.produit_id) || { prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 };
+        const h = parProduit.get(v.produit_id) || vide();
+        const cp = v.produit_id + '|' + String(v.marketplace || '').toLowerCase();
+        const hp = parProduitPays.get(cp) || vide();
         const q = v.quantite || 1;
-        for (const o of [h, g]) {
+        for (const o of [h, hp, g]) {
             o.prix += v.prix_total; o.frais += v.frais;
             if (v.frais_fba > 0) { o.prixF += v.prix_total; o.fraisF += v.frais; o.fba += v.frais_fba; o.qteF += q; }
         }
         parProduit.set(v.produit_id, h);
+        parProduitPays.set(cp, hp);
     }
     estimFraisHisto = parProduit;
+    estimFraisHistoPays = parProduitPays;
     estimFraisGlobal = g.prix > 0 ? g : null;
 }
 // Commission (part du prix) et frais FBA par unité tirés d'un historique
@@ -2994,11 +3002,17 @@ function estimerFraisVente(produitId, asin, marketplace, prixTotal, qte, fraisPc
     if (!estimFraisHisto) calculerHistoFrais();
     const arrondi = (x) => parseFloat(Math.max(0, x).toFixed(2));
     const h = produitId && estimFraisHisto.get(produitId);
-    // Frais réels complets (avec la part FBA) déjà payés sur ce produit : la meilleure référence
+    const hp = produitId && estimFraisHistoPays ? estimFraisHistoPays.get(produitId + '|' + String(marketplace || '').toLowerCase()) : null;
     const plausible = (f) => f <= prixTotal * 0.8;      // au-delà, on préfère la source suivante
-    if (h && h.qteF > 0) { const m = modeleFrais(h), f = arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)); if (plausible(f)) return { frais: f, source: 'produit' }; }
+    // 1. Même produit, même pays (frais réels complets)
+    if (hp && hp.qteF > 0) { const m = modeleFrais(hp), f = arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)); if (plausible(f)) return { frais: f, source: 'produit-pays' }; }
+    // 2. Barème Amazon du pays de la vente (Pan-européen : frais de l'entrepôt local)
     const a = asin && (estimFraisApi.get(String(asin).toUpperCase() + '|' + (MARCHES_FRAIS[marketplace] ? marketplace : 'amazon.fr')));
+    if (a && a.prix > 0 && MARCHES_FRAIS[marketplace]) { const f = arrondi(prixTotal * Math.max(0, a.total - a.fba) / a.prix + (fba ? a.fba * qte : 0)); if (plausible(f)) return { frais: f, source: 'amazon' }; }
+    // 3. Même produit, tous pays
+    if (h && h.qteF > 0) { const m = modeleFrais(h), f = arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)); if (plausible(f)) return { frais: f, source: 'produit' }; }
     if (a && a.prix > 0) { const f = arrondi(prixTotal * Math.max(0, a.total - a.fba) / a.prix + (fba ? a.fba * qte : 0)); if (plausible(f)) return { frais: f, source: 'amazon' }; }
+
     // Anciens rapports de transactions sans la part FBA : seulement à défaut du barème Amazon
     if (h && h.prix > 0) { const m = modeleFrais(h), f = arrondi(prixTotal * m.comm); if (plausible(f)) return { frais: f, source: 'produit' }; }
     if (estimFraisGlobal) { const m = modeleFrais(estimFraisGlobal); return { frais: arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)), source: 'moyenne' }; }
@@ -3010,7 +3024,7 @@ async function preparerEstimationsFrais(lignes) {
     const aDemander = new Map();
     for (const l of lignes) {
         const asin = String(l.asin || '').toUpperCase();
-        if (!/^B0[A-Z0-9]{8}$/.test(asin) || (l.produit && (estimFraisHisto.get(l.produit.id)?.qteF || 0) > 0)) continue;
+        if (!/^B0[A-Z0-9]{8}$/.test(asin) || (l.produit && (estimFraisHistoPays?.get(l.produit.id + '|' + String(l.marketplace || '').toLowerCase())?.qteF || 0) > 0)) continue;
         const mk = MARCHES_FRAIS[l.marketplace] ? l.marketplace : 'amazon.fr';
         const cle = asin + '|' + mk;
         if (estimFraisApi.has(cle) || aDemander.has(cle)) continue;

@@ -32,3 +32,7 @@ SELECT cron.unschedule(jobname) FROM cron.job WHERE jobname IN ('spapi-collecter
 SELECT cron.schedule('spapi-commandes-35', '35 * * * *', $$SELECT public.spapi_appel_cron('demander_commandes')$$);
 SELECT cron.schedule('spapi-commandes-05', '5 1-23/2 * * *', $$SELECT public.spapi_appel_cron('demander_commandes')$$);
 SELECT cron.schedule('spapi-collecter', '15,45 * * * *', $$SELECT public.spapi_appel_cron('collecter')$$);
+
+-- Suivi des offres (Buy Box) et des fiches : un lot de 60 ASIN toutes les 30 minutes (hh:20 et hh:50)
+SELECT cron.unschedule(jobname) FROM cron.job WHERE jobname = 'spapi-offres';
+SELECT cron.schedule('spapi-offres', '20,50 * * * *', $$SELECT public.spapi_appel_cron('suivi_offres')$$);

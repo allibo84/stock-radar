@@ -441,7 +441,9 @@ async function suiviOffres(token: string, taille = 60) {
       const j = await sp(token, `/catalog/2022-04-01/items/${a}?marketplaceIds=${FR}&includedData=summaries,images`);
       const titre = (j.summaries || [])[0]?.itemName || '';
       const imgs = ((j.images || [])[0]?.images || []);
-      const image = (imgs.find((x: any) => x.variant === 'MAIN') || imgs[0] || {}).link || '';
+      // Amazon renvoie l'image principale en plusieurs tailles : on garde toujours la plus grande
+      const principales = imgs.filter((x: any) => x.variant === 'MAIN').sort((a: any, b: any) => (b.width || 0) - (a.width || 0));
+      const image = (principales[0] || imgs[0] || {}).link || '';
       const av: any = ficheDe.get(a);
       const ligne: any = { user_id: USER_AB84, asin: a, marketplace: FR, titre, image, maj: new Date().toISOString() };
       if (av && ((av.titre && titre && av.titre !== titre) || (av.image && image && av.image !== image))) {
