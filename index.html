@@ -1258,6 +1258,18 @@
     
         .sante-bloc { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
         .sante-bloc summary { cursor: pointer; font-size: 15px; display: flex; gap: 10px; align-items: center; }
+        /* Images des produits */
+        .vig-bloc { display:flex; gap:10px; align-items:flex-start; min-width:0; }
+        span.vig-bloc { align-items:center; }
+        .vig-texte { min-width:0; flex:1; }
+        .vignette-produit { width:40px; height:40px; flex:0 0 auto; object-fit:contain; background:#fff; border:1px solid var(--border, #e5e7eb); border-radius:6px; padding:2px; cursor:zoom-in; }
+        .derniere-vente .vignette-produit { width:34px; height:34px; }
+        .fiche-image { float:right; width:120px; height:120px; object-fit:contain; background:#fff; border:1px solid var(--border, #e5e7eb); border-radius:10px; padding:4px; margin:0 0 10px 14px; cursor:zoom-in; }
+        #image-agrandie { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:10000; display:flex; align-items:center; justify-content:center; padding:20px; cursor:zoom-out; }
+        .image-agrandie-boite { background:#fff; border-radius:12px; padding:16px; max-width:min(520px, 94vw); cursor:default; }
+        .image-agrandie-boite img { display:block; width:100%; max-height:70vh; object-fit:contain; }
+        .image-agrandie-pied { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-top:10px; font-size:13px; flex-wrap:wrap; }
+        @media (max-width: 600px) { .fiche-image { width:90px; height:90px; } }
     </style>
 </head>
 <body>
@@ -2656,9 +2668,9 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-12"></script>
+    <script src="app-cloud.js?v=20261208-13"></script>
     <script src="app-devises.js?v=20261208-11"></script>
-    <script src="app-analyse.js?v=20261208-11"></script>
+    <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-11"></script>
     <script src="app-retours.js?v=20261208-11"></script>
     <script src="app-tva.js?v=20261208-11"></script>
@@ -2669,7 +2681,8 @@
     <script src="app-pilotage.js?v=20261208-11"></script>
     <script src="app-recuperer.js?v=20261208-11"></script>
     <script src="app-rentabilite.js?v=20261208-11"></script>
-    <script src="app-offres.js?v=20261208-11"></script>
+    <script src="app-offres.js?v=20261208-12"></script>
+    <script src="app-images.js?v=20261208-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {

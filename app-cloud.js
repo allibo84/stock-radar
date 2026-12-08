@@ -1975,7 +1975,9 @@ function openProductModal(id) {
         marge = `<span class="marge-indicator ${m>=30?'marge-high':m>=10?'marge-medium':'marge-low'}">${m.toFixed(1)}%</span>`;
     }
 
+    const grandeImage = (p.asin && typeof imageAsin === 'function') ? imageAsin(p.asin, 400) : '';
     body.innerHTML = `
+        ${grandeImage ? `<img class="fiche-image" src="${escapeHtml(grandeImage)}" alt="" onclick="agrandirImage('${escapeHtml(String(p.asin).toUpperCase())}')" onerror="this.remove()">` : ''}
         <h2 style="margin-bottom:5px;">${escapeHtml(p.nom)}</h2>
         <p style="color:var(--text-secondary);margin-bottom:${p.asin ? 10 : 20}px;">EAN : ${codeCopiable(p.ean, 'EAN')}${p.asin ? ' &nbsp; ASIN : ' + codeCopiable(p.asin, 'ASIN') : ''} · ${typeBadge}${(p.prix_achat || 0) > 0 ? '' : ' ' + badgeSansCout()}</p>
         ${p.asin ? `<div style="display:flex;gap:8px;margin-bottom:18px;"><button type="button" class="scan-button export" onclick="openAmazon('${escapeHtml(p.asin)}')">Page Amazon</button><button type="button" class="scan-button export" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" class="scan-button export" onclick="openSellerAmp('${escapeHtml(p.asin)}')">SellerAmp</button></div>` : ''}

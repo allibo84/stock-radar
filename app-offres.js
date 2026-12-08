@@ -22,6 +22,7 @@ async function loadOffres() {
     if (o.error) { offresTableAbsente = true; offresAmazon = []; fichesAmazon = []; offresHisto = []; return; }
     offresTableAbsente = false;
     offresAmazon = o.data || []; fichesAmazon = f.data || []; offresHisto = h.data || [];
+    if (typeof chargerImagesProduits === 'function') { chargerImagesProduits(); ajouterVignettes(); }
 }
 
 // Part du temps où j'ai eu la Buy Box sur les 7 derniers jours (l'historique ne note que les changements)
