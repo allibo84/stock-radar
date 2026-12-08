@@ -75,10 +75,11 @@ function majFlecheATraiter() {
     const b = document.getElementById('atraiter'), f = document.getElementById('atraiter-fleche'), l = document.getElementById('dash-alerts');
     if (!b || !f || !l) return;
     const replie = b.classList.contains('replie');
+    const n = l.querySelectorAll('.atraiter-item').length;
     f.setAttribute('aria-expanded', String(!replie));
-    f.title = replie ? 'Tout afficher' : 'Réduire';
-    // Pas de flèche si tout tient déjà sur une ligne
-    requestAnimationFrame(() => { f.style.visibility = (!replie || l.scrollHeight > l.clientHeight + 2) ? 'visible' : 'hidden'; });
+    // Les 5 premières actions sont toujours visibles ; le bouton montre les autres
+    f.textContent = replie ? `Tout voir (${n})` : 'Réduire';
+    f.style.display = n > 5 ? '' : 'none';
 }
 window.addEventListener('resize', () => majFlecheATraiter());
 
@@ -3707,8 +3708,9 @@ function dansPeriode(d) {
     d = String(d || '').slice(0, 10);
     return d >= b.debut && d <= b.fin;
 }
-function ventesPeriode() { return dashPeriode === 'tout' ? ventes : ventes.filter(v => dansPeriode(v.date_vente)); }
-function retoursPeriode() { return dashPeriode === 'tout' ? retours : retours.filter(r => dansPeriode(r.date_retour)); }
+// Le filtre pays de l'accueil (app-accueil.js) s'applique aussi aux blocs qui suivent la période choisie
+function ventesPeriode() { const f = typeof filtreMarcheVente === 'function' ? filtreMarcheVente : () => true; return ventes.filter(v => f(v) && (dashPeriode === 'tout' || dansPeriode(v.date_vente))); }
+function retoursPeriode() { const f = typeof filtreMarcheRetour === 'function' ? filtreMarcheRetour : () => true; return retours.filter(r => f(r) && (dashPeriode === 'tout' || dansPeriode(r.date_retour))); }
 function fmtEur(n) { return (n || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
 
 function updateDashboard() {
@@ -3751,8 +3753,9 @@ function updateDashboard() {
     const alertsDiv = document.getElementById('dash-alerts');
     if (alertsDiv) {
         const lignes = [];
+        // Une carte par action : le nombre, ce qu'il faut faire, le détail, le bouton qui y mène
         const ligne = (nb, ton, titre, detail, bouton, action, principal) => lignes.push(
-            `<div class="atraiter-item ${ton}" title="${String(detail).replace(/"/g, '&quot;')}"><strong>${nb}</strong><span class="atraiter-txt">${titre.charAt(0).toLowerCase() + titre.slice(1)}</span><button type="button" class="afaire-btn${principal ? ' principal' : ''}" onclick="${action}">${bouton}</button></div>`);
+            `<div class="atraiter-item ${ton}"><span class="afaire-nb">${nb}</span><span class="afaire-texte"><strong>${titre}</strong>${detail ? `<span>${escapeHtml(String(detail))}</span>` : ''}</span><button type="button" class="afaire-btn${principal ? ' principal' : ''}" onclick="${action}">${bouton}</button></div>`);
 
         if (enAttente.length > 0) {
             const montantAttente = enAttente.reduce((s,a) => s + ((a.prix_ttc||0)*achatReste(a)), 0);   // seulement ce qui reste à recevoir
@@ -3799,6 +3802,7 @@ function updateDashboard() {
     }
 
     if (typeof majTendancesEtResultat === 'function') majTendancesEtResultat();
+    if (typeof majAccueil === 'function') majAccueil();
     createCharts();
 }
 
@@ -5521,7 +5525,7 @@ document.addEventListener('keydown', (e) => {
                 break;
             case 'k':
                 e.preventDefault();
-                switchTab('stock');
+                if (typeof ouvrirRecherche === 'function') ouvrirRecherche(); else switchTab('stock');
                 break;
             case 'e':
                 e.preventDefault();
