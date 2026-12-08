@@ -2,7 +2,7 @@
 // STOCK RADAR — Impression des étiquettes produits FBA (FNSKU)
 // Les codes FNSKU viennent du rapport d'inventaire FBA (table etiquettes_fba, remplie par la synchro).
 // L'étiquette suit la règle d'Amazon : code-barres Code 128 du FNSKU, FNSKU en clair, titre, état.
-// Formats : planches A4 (21, 24, 30, 40 ou 44 étiquettes) ou rouleau 50 × 25 mm (imprimante thermique).
+// Formats : Brother QL-700 62 × 29 mm (par défaut), planches A4 (21 à 44 étiquettes) ou rouleau 50 × 25 mm.
 // ═══════════════════════════════════════════════════════════════════
 
 let etiquettesFba = null;          // [{ sku, asin, fnsku, titre, etat }]
@@ -41,14 +41,15 @@ function code128Svg(texte) {
 }
 
 const FORMATS_ETIQ = {
+    ql62x29: { nom: 'Brother QL-700 · 62 × 29 mm (DK-11209)', rouleau: true, l: 62, h: 29 },
     a4_21: { nom: 'Planche A4 · 21 étiquettes (3 × 7)', cols: 3, rangs: 7 },
     a4_24: { nom: 'Planche A4 · 24 étiquettes (3 × 8)', cols: 3, rangs: 8 },
     a4_30: { nom: 'Planche A4 · 30 étiquettes (3 × 10)', cols: 3, rangs: 10 },
     a4_40: { nom: 'Planche A4 · 40 étiquettes (4 × 10)', cols: 4, rangs: 10 },
     a4_44: { nom: 'Planche A4 · 44 étiquettes (4 × 11)', cols: 4, rangs: 11 },
-    rouleau: { nom: 'Rouleau 50 × 25 mm (imprimante thermique)', rouleau: true },
+    rouleau: { nom: 'Rouleau 50 × 25 mm (autre imprimante thermique)', rouleau: true, l: 50, h: 25 },
 };
-function formatEtiq() { try { return localStorage.getItem('sr-etiq-format') || 'a4_24'; } catch (e) { return 'a4_24'; } }
+function formatEtiq() { try { const v = localStorage.getItem('sr-etiq-format'); return FORMATS_ETIQ[v] ? v : 'ql62x29'; } catch (e) { return 'ql62x29'; } }
 
 // ───────── Fenêtre de choix ─────────
 async function ouvrirEtiquettes(produitIds) {
@@ -85,7 +86,7 @@ async function ouvrirEtiquettes(produitIds) {
             <label>Format <select id="etiq-format" class="search-input" onchange="try{localStorage.setItem('sr-etiq-format',this.value)}catch(e){}">${opts}</select></label>
             <label title="Pour réutiliser une planche déjà entamée">Commencer à l'étiquette n° <input type="number" id="etiq-debut" class="search-input" min="1" max="44" value="1" style="width:80px;"></label>
         </div>
-        <div class="kpi-sous" style="margin:8px 0 12px;">À l'impression, choisissez « Taille réelle » (100 %), sans mise à l'échelle.</div>
+        <div class="kpi-sous" style="margin:8px 0 12px;">À l'impression, choisissez « Taille réelle » (100 %), sans mise à l'échelle. Avec la QL-700, prenez le papier « 62 mm x 29 mm » dans les réglages de l'imprimante.</div>
         <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="scan-button export" onclick="document.getElementById('etiq-voile').remove()">Annuler</button><button type="button" class="scan-button" onclick="imprimerEtiquettes()">Imprimer</button></div>
     </div>`;
 }
@@ -101,13 +102,14 @@ function imprimerEtiquettes() {
         for (let k = 0; k < n; k++) etiq.push(s);
     });
     if (!etiq.length) return toastError('Étiquettes', 'Aucune étiquette à imprimer.');
-    const fk = document.getElementById('etiq-format')?.value || 'a4_24', f = FORMATS_ETIQ[fk];
+    const fk = document.getElementById('etiq-format')?.value || 'ql62x29', f = FORMATS_ETIQ[fk];
     const debut = Math.max(1, parseInt(document.getElementById('etiq-debut')?.value) || 1);
     const e = (t) => escapeHtml(t);
     const une = (s) => `<div class="etq">${code128Svg(s.fnsku)}<div class="fn">${e(s.fnsku)}</div><div class="ti">${e(s.titre || '')}</div><div class="et">${e(s.etat || 'Neuf')}</div></div>`;
     let corps, css;
     if (f.rouleau) {
-        css = `@page{size:50mm 25mm;margin:0}body{margin:0}.etq{width:50mm;height:25mm;page-break-after:always;padding:1.5mm 2mm;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden}.cb{width:100%;height:10mm}`;
+        // Une étiquette par page, à la taille exacte du rouleau (QL-700 : 62 × 29 mm)
+        css = `@page{size:${f.l}mm ${f.h}mm;margin:0}body{margin:0}.etq{width:${f.l}mm;height:${f.h}mm;page-break-after:always;padding:1.5mm 2.5mm;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden}.cb{width:100%;height:${f.h >= 29 ? 12 : 10}mm}`;
         corps = etiq.map(une).join('');
     } else {
         const w = 210 / f.cols, h = 297 / f.rangs, parPage = f.cols * f.rangs;
