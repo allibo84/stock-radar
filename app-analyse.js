@@ -816,9 +816,21 @@ function majBlocsAccueil() {
         const lignes = Object.entries(g).sort((a, b) => b[1].ca - a[1].ca);
         const max = lignes.length ? lignes[0][1].ca : 1;
         const libPeriode = { jour: 'aujourd\'hui', '14': '14 derniers jours', mois: 'ce mois-ci', mois_dernier: 'le mois dernier', '30': '30 derniers jours', '90': '90 derniers jours', annee: 'cette année', tout: 'depuis le début' }[dashPeriode];
+        // Version compacte : « Amazon France » devient « France », ventes et bénéfice sur la même ligne
+        const court = (k) => k.replace(/^Amazon\s+(?!·)/, '');
         zc.innerHTML = `<div class="accueil-bloc-titre"><h3>Canaux de vente</h3><span class="kpi-sous">${libPeriode}</span></div>`
-            + (lignes.length ? lignes.map(([k, x]) => `<div class="liste-ligne"><span class="lib">${escapeHtml(k)}<div class="canal-barre" style="width:${Math.max(2, x.ca / max * 100)}%;"></div></span><span class="chiffre second">${x.n.toLocaleString('fr-FR')} ventes</span><span class="chiffre" style="min-width:100px;"><strong>${fmtEur(x.ca)}</strong><div class="kpi-sous" style="color:${x.benef >= 0 ? 'var(--success)' : 'var(--danger)'};">${x.benef >= 0 ? '+' : ''}${fmtEur(x.benef)}</div></span></div>`).join('')
+            + (lignes.length ? lignes.map(([k, x]) => `<div class="liste-ligne" title="${escapeHtml(k)} : ${x.n} vente(s)"><span class="lib">${escapeHtml(court(k))} <span class="kpi-sous">· ${x.n.toLocaleString('fr-FR')}</span><div class="canal-barre" style="width:${Math.max(2, x.ca / max * 100)}%;"></div></span><span class="chiffre"><strong>${fmtEur(x.ca)}</strong><div class="kpi-sous" style="color:${x.benef >= 0 ? 'var(--success)' : 'var(--danger)'};">${x.benef >= 0 ? '+' : ''}${fmtEur(x.benef)}</div></span></div>`).join('')
                 : '<p class="kpi-sous">Aucune vente sur la période.</p>');
+    }
+    // 10 dernières ventes, toutes périodes confondues ; un clic ouvre le détail du bénéfice
+    const zd = document.getElementById('dash-dernieres');
+    if (zd) {
+        const dern = ventes.slice().sort((a, b) => String(b.date_vente || '').localeCompare(String(a.date_vente || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')) || (b.id || 0) - (a.id || 0)).slice(0, 10);
+        const pays = (v) => { if (!String(v.canal || '').startsWith('Amazon')) return v.canal || ''; const p = typeof paysDeMarketplace === 'function' ? paysDeMarketplace(v.marketplace) : ''; return 'Amazon' + (p ? ' ' + p : ''); };
+        const quand = (d) => { const j = String(d || '').slice(0, 10); if (!j) return ''; if (j === isoJour(new Date())) return 'aujourd\'hui'; if (j === ilYA(1)) return 'hier'; return new Date(j + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); };
+        zd.innerHTML = `<div class="accueil-bloc-titre"><h3>Dernières ventes</h3><span class="kpi-sous">les 10 plus récentes</span></div>`
+            + (dern.length ? dern.map(v => `<div class="liste-ligne derniere-vente" onclick="openVenteDetail(${v.id})" title="${escapeHtml(v.produit_nom || '')}"><span class="lib">${(v.quantite || 1) > 1 ? `<strong>${v.quantite}×</strong> ` : ''}${escapeHtml(v.produit_nom || 'Produit non identifié')}<span class="kpi-sous">${escapeHtml(pays(v))} · ${quand(v.date_vente)}</span></span><span class="chiffre"><strong>${fmtEur(v.prix_total)}</strong><div class="kpi-sous" style="color:${(v.benefice || 0) >= 0 ? 'var(--success)' : 'var(--danger)'};">${(v.prix_achat_unitaire || 0) > 0 ? ((v.benefice || 0) >= 0 ? '+' : '') + fmtEur(v.benefice) : 'coût inconnu'}</div></span></div>`).join('')
+                : '<p class="kpi-sous">Aucune vente.</p>');
     }
 }
 
