@@ -468,31 +468,33 @@ async function suiviOffres(token: string, taille = 60) {
 async function imagesManquantes(token: string, n = 30) {
   const prods = await sbTout(`produits?select=asin&user_id=eq.${USER_AB84}`);
   const asins = [...new Set(prods.map((p: any) => String(p.asin || '').trim().toUpperCase()).filter(a => /^B0[A-Z0-9]{8}$/.test(a)))];
-  const fiches = await sbTout(`fiches_amazon?select=asin,image,maj&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
+  const fiches = await sbTout(`fiches_amazon?select=asin,titre,image,maj&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
   const ficheDe = new Map(fiches.map((x: any) => [x.asin, x]));
   const ilYa7j = new Date(Date.now() - 7 * 864e5).toISOString();
-  const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && String(f.maj || '') < ilYa7j); });
+  const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && (!f.titre || String(f.maj || '') < ilYa7j)); });
   const lot = manquants.slice(0, n);
   const lignes: any[] = [], erreurs: string[] = [];
   const marches = [FR, 'A1PA6795UKMFR9', 'APJ6JRA9NG5V4', 'A1RKKUPIHCS9HS'];
   for (const a of lot) {
     let titre = '', image = '';
     try {
-      const j = await sp(token, `/catalog/2022-04-01/items/${a}?marketplaceIds=${marches.join(',')}&includedData=summaries,images`);
+      const url = `/catalog/2022-04-01/items/${a}?marketplaceIds=${marches.join(',')}&includedData=summaries,images`;
+      // Quota dépassé : on attend un peu et on retente une fois
+      const j = await sp(token, url).catch(async (e) => { if (!/ 429 /.test((e as Error).message)) throw e; await pause(3000); return sp(token, url); });
       const groupes = (j.images || []).filter((g: any) => (g.images || []).length).sort((x: any, y: any) => (y.marketplaceId === FR ? 1 : 0) - (x.marketplaceId === FR ? 1 : 0));
       const imgs = groupes[0]?.images || [];
       const principales = imgs.filter((x: any) => x.variant === 'MAIN').sort((x: any, y: any) => (y.width || 0) - (x.width || 0));
       image = (principales[0] || imgs[0] || {}).link || '';
       const res = (j.summaries || []).sort((x: any, y: any) => (y.marketplaceId === FR ? 1 : 0) - (x.marketplaceId === FR ? 1 : 0));
       titre = res[0]?.itemName || '';
-    } catch (e) { if (erreurs.length < 5) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 120)); }
+    } catch (e) { if (erreurs.length < 5) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 120)); await pause(550); continue; }   // en erreur : rien d'enregistré, retenté plus tard
     lignes.push({ user_id: USER_AB84, asin: a, marketplace: FR, titre: titre || '', image, maj: new Date().toISOString() });
     await pause(550);
   }
   // Une fiche déjà connue sans image ne reçoit que l'image et la date (le titre suivi reste intact)
   const nouvelles = lignes.filter(l => !ficheDe.has(l.asin)), connues = lignes.filter(l => ficheDe.has(l.asin));
   if (nouvelles.length) await sbEcrire('POST', 'fiches_amazon?on_conflict=user_id,asin,marketplace', nouvelles, 'resolution=merge-duplicates,return=minimal');
-  for (const l of connues) await sbEcrire('PATCH', `fiches_amazon?user_id=eq.${USER_AB84}&marketplace=eq.${FR}&asin=eq.${l.asin}`, { image: l.image, maj: l.maj }, 'return=minimal');
+  for (const l of connues) await sbEcrire('PATCH', `fiches_amazon?user_id=eq.${USER_AB84}&marketplace=eq.${FR}&asin=eq.${l.asin}`, { image: l.image, maj: l.maj, ...((ficheDe.get(l.asin) as any)?.titre ? {} : { titre: l.titre }) }, 'return=minimal');
   return { asins: asins.length, manquants: manquants.length, traites: lot.length, avec_image: lignes.filter(l => l.image).length, restants: Math.max(0, manquants.length - lot.length), erreurs };
 }
 
