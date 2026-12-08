@@ -2967,7 +2967,7 @@ function displayAmazonPreview() {
 //  4. en dernier recours, le pourcentage réglé dans Import Amazon.
 let estimFraisHisto = null, estimFraisGlobal = null;
 const estimFraisApi = new Map();
-const MARCHES_FRAIS = { 'amazon.fr': 'A13V1IB3VIYZZH', 'amazon.de': 'A1PA6795UKMFR9', 'amazon.es': 'A1RKKUPIHCS9HS', 'amazon.it': 'APJ6JRA9NG5V4', 'amazon.nl': 'A1805IZSGTT6HS', 'amazon.com.be': 'AMEN7PMS3EDWL', 'amazon.ie': 'A28R8C7NBKEWEA' };
+const MARCHES_FRAIS = { 'amazon.fr': 'A13V1IB3VIYZZH', 'amazon.de': 'A1PA6795UKMFR9', 'amazon.es': 'A1RKKUPIHCS9HS', 'amazon.it': 'APJ6JRA9NG5V4', 'amazon.nl': 'A1805IZSGTT6HS', 'amazon.com.be': 'AMEN7PMS3EDWL', 'amazon.ie': 'A28R8C7NBKEWEA', 'amazon.pl': 'A1C3SOZRARQ6R3', 'amazon.se': 'A2NODRKZP88ZB9', 'amazon.co.uk': 'A1F83G8C2ARO7P' };
 // Avec le Pan-européen, les frais FBA dépendent du pays (stock expédié depuis l'entrepôt local, ou
 // via le réseau européen) : le modèle est d'abord cherché pour le même produit dans le même pays.
 let estimFraisHistoPays = null;
@@ -3021,6 +3021,7 @@ function estimerFraisVente(produitId, asin, marketplace, prixTotal, qte, fraisPc
 // Avant un import : demande à Amazon le barème des ASIN jamais vendus avec des frais réels
 async function preparerEstimationsFrais(lignes) {
     calculerHistoFrais();
+    if (typeof chargerTauxBce === 'function') await chargerTauxBce().catch(() => null);
     const aDemander = new Map();
     for (const l of lignes) {
         const asin = String(l.asin || '').toUpperCase();
@@ -3028,7 +3029,11 @@ async function preparerEstimationsFrais(lignes) {
         const mk = MARCHES_FRAIS[l.marketplace] ? l.marketplace : 'amazon.fr';
         const cle = asin + '|' + mk;
         if (estimFraisApi.has(cle) || aDemander.has(cle)) continue;
-        aDemander.set(cle, { asin, marketplace: mk, marketplaceId: MARCHES_FRAIS[mk], prix: parseFloat((l.prixUnit || 0).toFixed(2)) });
+        // Prix envoyé dans la devise du pays (zł, couronnes, livres) : le barème Amazon local s'applique
+        const devise = deviseDeMarketplace(mk) || 'EUR';
+        const k = devise === 'EUR' ? 1 : unitesParEuro(devise);
+        if (!k) continue;
+        aDemander.set(cle, { asin, marketplace: mk, marketplaceId: MARCHES_FRAIS[mk], devise, taux: k, prix: parseFloat(((l.prixUnit || 0) * k).toFixed(2)) });
     }
     if (!aDemander.size) return;
     try {
@@ -3036,7 +3041,12 @@ async function preparerEstimationsFrais(lignes) {
         for (let i = 0; i < liste.length; i += 60) {      // 60 ASIN par appel au serveur
             const { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste.slice(i, i + 60) } });
             if (error || !Array.isArray(data?.estimations)) break;
-            data.estimations.forEach(e => { if (e && e.total > 0) estimFraisApi.set(e.asin + '|' + e.marketplace, e); });
+            // Résultat ramené en euros : le calcul des frais de vente reste en euros
+            data.estimations.forEach(e => {
+                if (!(e && e.total > 0)) return;
+                const k = (aDemander.get(e.asin + '|' + e.marketplace) || {}).taux || 1;
+                estimFraisApi.set(e.asin + '|' + e.marketplace, { ...e, prix: e.prix / k, total: e.total / k, fba: (e.fba || 0) / k, devise: 'EUR' });
+            });
         }
     } catch (e) { console.warn('Estimation des frais Amazon:', e); }
 }

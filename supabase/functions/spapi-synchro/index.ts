@@ -283,14 +283,14 @@ async function estimerFrais(token: string, articles: any[]) {
   const liste = (articles || []).filter(a => /^B0[A-Z0-9]{8}$/.test(String(a.asin || '')) && a.prix > 0 && a.marketplaceId).slice(0, 60);
   for (let i = 0; i < liste.length; i += 20) {
     const lot = liste.slice(i, i + 20);
-    const corps = lot.map((a, k) => ({ IdType: 'ASIN', IdValue: a.asin, FeesEstimateRequest: { MarketplaceId: a.marketplaceId, IsAmazonFulfilled: true, Identifier: 'sr' + (i + k), PriceToEstimateFees: { ListingPrice: { CurrencyCode: 'EUR', Amount: a.prix } } } }));
+    const corps = lot.map((a, k) => ({ IdType: 'ASIN', IdValue: a.asin, FeesEstimateRequest: { MarketplaceId: a.marketplaceId, IsAmazonFulfilled: true, Identifier: 'sr' + (i + k), PriceToEstimateFees: { ListingPrice: { CurrencyCode: a.devise || 'EUR', Amount: a.prix } } } }));
     const j = await sp(token, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(corps) });
     (Array.isArray(j) ? j : []).forEach((r: any, k: number) => {
       const a = lot[k];
       const est = r?.FeesEstimate;
       if (r?.Status !== 'Success' || !est) return;
       const fba = (est.FeeDetailList || []).filter((f: any) => /FBA/i.test(f.FeeType || '')).reduce((s: number, f: any) => s + (f.FinalFee?.Amount || 0), 0);
-      res.push({ asin: a.asin, marketplace: a.marketplace, prix: a.prix, total: est.TotalFeesEstimate?.Amount || 0, fba });
+      res.push({ asin: a.asin, marketplace: a.marketplace, prix: a.prix, devise: a.devise || 'EUR', total: est.TotalFeesEstimate?.Amount || 0, fba });
     });
     if (i + 20 < liste.length) await pause(2100);
   }
