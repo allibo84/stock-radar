@@ -182,7 +182,7 @@ function blocArgentAmazon() {
     const ouverts = g.filter(x => x.statut === 'Open');
     const enCours = ouverts.reduce((s, x) => s + eur(x.montant, x.devise, x.debut), 0);
     const verses = g.filter(x => x.statut === 'Closed' && x.date_virement).sort((a, b) => String(b.date_virement).localeCompare(String(a.date_virement)));
-    const echecs = verses.filter(x => /fail/i.test(x.virement_statut));
+    const echecs = virementsEchoues().sort((a, b) => String(b.date_virement).localeCompare(String(a.date_virement)));
     const prochain = ouverts.map(x => x.debut).sort()[0];
     const dateF = (d) => d ? new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '?';
     const serv = new Map();
@@ -193,10 +193,10 @@ function blocArgentAmazon() {
         <div class="kpis-mini" style="margin-top:8px;">
             <div class="kpi-mini"><span>En cours (pas encore versé)</span><strong>${fmtEur(enCours)}</strong><span class="kpi-sous">${ouverts.length} période(s) ouverte(s) depuis le ${dateF(prochain)}</span></div>
             <div class="kpi-mini"><span>Dernier virement</span><strong>${verses[0] ? fmtEur(eur(verses[0].montant, verses[0].devise, verses[0].date_virement)) : '–'}</strong><span class="kpi-sous">${verses[0] ? dateF(verses[0].date_virement) + ' · ' + (/succe/i.test(verses[0].virement_statut) ? 'reçu' : escapeHtml(verses[0].virement_statut || '?')) : ''}</span></div>
-            ${echecs.length ? `<div class="kpi-mini" style="border-color:var(--danger);"><span style="color:var(--danger);font-weight:700;">Virement échoué</span><strong style="color:var(--danger);">${fmtEur(echecs.reduce((s, x) => s + eur(x.montant, x.devise, x.date_virement), 0))}</strong><span class="kpi-sous">${echecs.map(x => dateF(x.date_virement)).join(', ')} : vérifiez votre compte bancaire dans Seller Central</span></div>` : ''}
+            ${echecs.length ? `<div class="kpi-mini" style="border-color:var(--danger);"><span style="color:var(--danger);font-weight:700;">Virement échoué</span><strong style="color:var(--danger);">${fmtEur(echecs.reduce((s, x) => s + eur(x.montant, x.devise, x.date_virement), 0))}</strong><span class="kpi-sous">${echecs.map(x => `${x.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} ${escapeHtml(x.devise)} (${dateF(x.date_virement)})`).join(' · ')}<br>Amazon les reporte sur le prochain virement : vérifiez le compte bancaire de chaque place de marché dans Seller Central</span></div>` : ''}
         </div>
         ${verses.length ? `<details style="margin-top:8px;"><summary class="kpi-sous" style="cursor:pointer;">Derniers virements (${verses.length})</summary><div class="products-table"><table class="achats-table"><thead><tr><th>Date</th><th>Période</th><th class="num">Montant</th><th>Statut</th></tr></thead><tbody>
-            ${verses.slice(0, 20).map(x => `<tr style="cursor:default;"><td>${dateF(x.date_virement)}</td><td>${dateF(x.debut)} → ${dateF(x.fin)}</td><td class="num">${x.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} ${escapeHtml(x.devise)}</td><td>${/succe/i.test(x.virement_statut) ? 'reçu' : /fail/i.test(x.virement_statut) ? '<strong style="color:var(--danger)">échoué</strong>' : escapeHtml(x.virement_statut || 'en cours')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+            ${verses.slice(0, 20).map(x => `<tr style="cursor:default;"><td>${dateF(x.date_virement)}</td><td>${dateF(x.debut)} → ${dateF(x.fin)}</td><td class="num">${x.montant.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} ${escapeHtml(x.devise)}</td><td>${/succe/i.test(x.virement_statut) ? 'reçu' + (x.solde_debut > 0 ? ` <span class="kpi-sous">(dont ${x.solde_debut.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} reportés)</span>` : '') : /fail/i.test(x.virement_statut) ? ({ regle: 'échoué, puis reversé', reporte: '<strong style="color:var(--danger)">échoué</strong> · reporté au prochain virement', echoue: '<strong style="color:var(--danger)">échoué deux fois</strong>' }[suiteEchec(x, g)] || '<strong style="color:var(--danger)">échoué</strong>') : escapeHtml(x.virement_statut || 'en cours')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
         ${f ? `<div class="fiche-titre" style="margin-top:14px;">Frais hors ventes et promotions · 35 derniers jours</div>
             ${[...serv.entries()].sort((a, b) => a[1] - b[1]).map(([k, v]) => `<div class="liste-ligne"><span class="lib">${escapeHtml(k)}</span><span class="chiffre"><strong style="color:${v < 0 ? 'var(--danger)' : 'var(--success)'}">${fmtEur(v)}</strong></span></div>`).join('')}
             <div class="liste-ligne"><span class="lib">Promotions accordées aux clients <span class="kpi-sous">(déduites du prix de chaque vente)</span></span><span class="chiffre"><strong>${fmtEur(promos)}</strong></span></div>
@@ -291,7 +291,16 @@ function afficherAmazonPlus(tab) {
     if (tab === 'scan-achat') setTimeout(() => document.getElementById('scan-achat-code')?.focus(), 50);
 }
 // Virement échoué → alerte dans « À faire »
+// Un virement échoué est reporté par Amazon en solde de départ de la période suivante (même devise) :
+// réglé si cette période a été versée, sinon encore en attente.
+function suiteEchec(x, g) {
+    const suite = g.filter(y => y.devise === x.devise && String(y.debut || '') >= String(x.fin || '').slice(0, 10) && Math.abs((Number(y.solde_debut) || 0) - x.montant) < 0.02)
+        .sort((a, b) => String(a.debut).localeCompare(String(b.debut)))[0];
+    if (!suite) return 'inconnu';
+    if (suite.statut === 'Open') return 'reporte';
+    return /succe/i.test(suite.virement_statut || '') ? 'regle' : 'echoue';
+}
 function virementsEchoues() {
     const g = rapportPret('tresorerie')?.donnees || [];
-    return g.filter(x => x.statut === 'Closed' && /fail/i.test(x.virement_statut || ''));
+    return g.filter(x => x.statut === 'Closed' && /fail/i.test(x.virement_statut || '') && suiteEchec(x, g) !== 'regle');
 }
