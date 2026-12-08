@@ -42,8 +42,63 @@ function rendreMenu() {
             <div class="menu-section-pages">
                 ${s.pages.map(([id, nom, badge]) => `<div class="menu-item" data-tab="${id}" role="button" tabindex="0"><span>${nom}</span>${badge ? `<span class="menu-badge" id="${badge}"></span>` : ''}</div>`).join('')}
             </div>
-        </div>`).join('');
+        </div>`).join('') + `
+        <button type="button" class="menu-maj" onclick="ouvrirNouveautes()">
+            <svg class="menu-svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 15.6 7.1 18.2l.9-5.5-4-3.9 5.5-.8z"/></svg>
+            <span>Mise à jour ${VERSION_SR}</span>${nouveautesVues() ? '' : '<span class="menu-nouveau" id="menu-nouveau">Nouveau</span>'}
+        </button>`;
 }
+
+// ───────── Nouveautés de la version ─────────
+const VERSION_SR = '5.0';
+function nouveautesVues() { try { return localStorage.getItem('sr-nouveautes-vues') === VERSION_SR; } catch (e) { return true; } }
+const NOUVEAUTES_SR = [
+    ['Une interface plus claire', [
+        'Nouveau tableau de bord : aujourd\'hui, hier, ce mois, prévision du mois et mois dernier, avec filtre par pays et détail d\'un jour en cliquant sur le graphique',
+        '« À faire aujourd\'hui » : une carte par action, avec le bouton qui y mène',
+        'Menu par sections (Pilotage, Ventes, Stock, Achats, Prix, Argent, Réglages) avec pastilles quand quelque chose attend',
+        'Recherche rapide (Ctrl + K) : un produit, une vente, un achat ou une page',
+        'Stock en fiches : stock, rentabilité à l\'unité et annonce de chaque produit',
+        'Filtres « À corriger » : rupture, plus de 90 jours, sans coût, vendus à perte, Buy Box perdue, ventes qui ralentissent',
+        'Photo Amazon de chaque produit, partout où il apparaît']],
+    ['Des chiffres plus justes', [
+        'Frais Amazon exacts pour chaque pays (Pologne, Suède, Royaume-Uni dans leur monnaie) : fini les ventes faussement négatives',
+        'TVA sur les frais Amazon récupérée par la société (réglable)',
+        'Promotions accordées aux clients déduites du prix de vente']],
+    ['Récupérer de l\'argent', [
+        'Grand livre Amazon reçu automatiquement : pertes et dommages à réclamer vérifiés tout seuls',
+        'Retours détaillés : raison, état de l\'article à l\'arrivée, taux de retour par produit ; un article revenu revendable est marqué réglé',
+        'Frais de stockage réels par produit, sur chaque fiche']],
+    ['Mieux acheter', [
+        'Scan avant achat : code-barres ou ASIN → Buy Box, classement, vendeurs, frais exacts, bénéfice, ROI et droit de vendre',
+        'Suivi du classement des ventes : on voit si un produit accélère ou ralentit']],
+    ['Mieux vendre', [
+        'Buy Box en Allemagne, Italie et Espagne, en plus de la France, dans Offres & Buy Box',
+        'Impression des étiquettes FBA depuis la fiche ou une sélection : Brother QL-700 62 × 29 mm (par défaut), planches A4 et rouleau']],
+    ['Argent et compta', [
+        'Trésorerie : ce qu\'Amazon doit encore verser, derniers virements, frais hors ventes (stockage, transport, abonnement…)',
+        'Alerte en cas de virement Amazon échoué',
+        'TVA par pays selon Amazon (s\'affichera dès que l\'autorisation « Fiscalité » sera ajoutée)']],
+];
+function ouvrirNouveautes() {
+    let m = document.getElementById('nouveautes-modal');
+    if (!m) {
+        m = document.createElement('div'); m.id = 'nouveautes-modal'; m.className = 'modal';
+        m.addEventListener('click', e => { if (e.target === m) fermerNouveautes(); });
+        document.body.appendChild(m);
+    }
+    m.innerHTML = `<div class="modal-content wide nouveautes" role="dialog" aria-labelledby="nouveautes-titre">
+        <span class="close-modal" onclick="fermerNouveautes()" aria-label="Fermer">&times;</span>
+        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026</span></h2>
+        ${NOUVEAUTES_SR.map(([t, l]) => `<h3>${escapeHtml(t)}</h3><ul>${l.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`).join('')}
+        <div style="text-align:right;margin-top:14px;"><button type="button" class="scan-button" onclick="fermerNouveautes()">C'est noté</button></div>
+    </div>`;
+    m.style.display = 'flex';
+    try { localStorage.setItem('sr-nouveautes-vues', VERSION_SR); } catch (e) {}
+    document.getElementById('menu-nouveau')?.remove();
+}
+function fermerNouveautes() { const m = document.getElementById('nouveautes-modal'); if (m) m.style.display = 'none'; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fermerNouveautes(); });
 function basculerSectionMenu(id) {
     const el = document.querySelector(`.menu-section[data-section="${id}"]`);
     if (!el) return;
