@@ -207,7 +207,9 @@ async function appliquerSynchroServeur() {
     } catch (e) { console.warn('Synchro serveur:', e); }
     finally { synchroApiEnCours = false; }
 }
-setInterval(() => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); }, 10 * 60 * 1000);
+// Les ventes arrivent du serveur toutes les 15 minutes : on regarde toutes les 3 minutes, et dès qu'on revient sur l'application
+setInterval(() => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); }, 3 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); });
 
 // ───────── « À faire » ─────────
 function lignesAFaireSynchro(ligne) {
