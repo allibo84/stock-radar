@@ -231,7 +231,7 @@ function concurrentsRetenus(o: any, r: any, guerre?: Set<string>) {
   return det.filter((x: any) => !x.m && x.v && !exclus.has(x.v) && !(guerre && guerre.has(x.v))
     && (x.f || r.face_fbm === 'suivre')
     && !(AMAZON_IDS.has(x.v) && r.face_amazon === 'laisser')
-    && !(Number(r.avis_min_pct) > 0 && x.n != null && !AMAZON_IDS.has(x.v) && x.n < Number(r.avis_min_pct))
+    && !(Number(r.avis_min_pct) > 0 && Number(x.a) > 0 && !AMAZON_IDS.has(x.v) && x.n < Number(r.avis_min_pct))
     && !(r.hors_europe === 'ignorer' && x.c && !EUROPE.has(String(x.c).toUpperCase())));
 }
 // Vendeurs en guerre des prix : au moins N baisses sur les X dernières heures
