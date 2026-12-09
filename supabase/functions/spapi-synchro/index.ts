@@ -443,7 +443,8 @@ async function suiviOffres(token: string, taille = 60) {
   {
       for (const p of brut) {
         const of = p.Offers || [];
-        const bb = of.find((o: any) => o.IsBuyBoxWinner);
+        // Amazon peut marquer plusieurs offres gagnantes (Buy Box partagée) : la mienne passe en premier
+        const bb = of.find((o: any) => o.IsBuyBoxWinner && (o.MyOffer || (monId && o.SellerId === monId))) || of.find((o: any) => o.IsBuyBoxWinner);
         const moiOffre = of.find((o: any) => o.MyOffer || (monId && o.SellerId === monId));
         const moi = moiOffre || (monPrix.has(p.ASIN) ? { ListingPrice: { Amount: monPrix.get(p.ASIN) } } : null);
         const fba = of.filter((o: any) => o.IsFulfilledByAmazon), fbm = of.filter((o: any) => !o.IsFulfilledByAmazon && !(o.MyOffer || (monId && o.SellerId === monId)));
