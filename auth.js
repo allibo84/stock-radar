@@ -21,6 +21,7 @@ async function checkAuth() {
         if (error) { showLogin(); return; }
         if (session) {
             currentUser = session.user;
+            if (!(await mfaOk())) return;
             await checkIfAdmin();
             showApp();
         } else {
@@ -131,6 +132,8 @@ function getEffectiveUserId() {
 }
 
 function showLogin() {
+    document.getElementById('mfa-box')?.remove();
+    document.querySelector('#login-container .login-box')?.style.removeProperty('display');
     document.getElementById('app-container').style.display = 'none';
     document.getElementById('login-container').style.display = 'flex';
 }
@@ -181,6 +184,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
         if (error) throw error;
         currentUser = data.user;
         viewingUserId = null;
+        if (!(await mfaOk())) return;
         await checkIfAdmin();
         // Créer/mettre à jour le profil utilisateur
         await ensureUserProfile();
@@ -207,6 +211,80 @@ async function logout() {
         allUsers = [];
         showLogin();
     }
+}
+
+// ═══════ Double authentification (code à 6 chiffres d'une appli : Google Authenticator, Microsoft Authenticator…) ═══════
+// Obligatoire pour tous les comptes : sans code valide, Stock Radar ne s'ouvre pas.
+async function mfaOk() {
+    try {
+        const { data, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (error) throw error;
+        if (data.currentLevel === 'aal2') return true;
+        const { data: f } = await sb.auth.mfa.listFactors();
+        const totp = (f?.totp || []).find(x => x.status === 'verified');
+        if (totp) afficherMfaCode(totp.id); else await afficherMfaInscription();
+    } catch (e) { console.error('Double authentification :', e); afficherMfaErreur(e.message || String(e)); }
+    return false;
+}
+function boiteMfa(html) {
+    const c = document.getElementById('login-container');
+    document.getElementById('app-container').style.display = 'none';
+    c.style.display = 'flex';
+    c.querySelector('.login-box').style.display = 'none';
+    document.getElementById('mfa-box')?.remove();
+    const b = document.createElement('div');
+    b.className = 'login-box'; b.id = 'mfa-box';
+    b.innerHTML = `<img src="logo.png" alt="Stock Radar" class="login-logo">${html}
+        <p style="margin:18px 0 0;font-size:12.5px;"><a href="#" onclick="event.preventDefault();annulerMfa()">Se déconnecter</a></p>`;
+    c.appendChild(b);
+    setTimeout(() => b.querySelector('input')?.focus(), 50);
+    return b;
+}
+function afficherMfaErreur(m) { boiteMfa(`<h2>Double authentification</h2><div class="login-error" style="display:block;">❌ ${escapeHtml(m)}</div>`); }
+async function annulerMfa() { try { await sb.auth.signOut(); } catch (e) {} currentUser = null; showLogin(); }
+function champCode(id) { return `<input type="text" id="${id}" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" required style="text-align:center;font-size:22px;letter-spacing:6px;">`; }
+function afficherMfaCode(factorId) {
+    const b = boiteMfa(`<h2>Code de sécurité</h2><p>Ouvrez votre application d'authentification et tapez le code « Stock Radar ».</p>
+        <div class="login-error" id="mfa-err"></div><form class="login-form" id="mfa-form">${champCode('mfa-code')}<button type="submit">Valider</button></form>`);
+    b.querySelector('#mfa-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await validerMfa(factorId, b.querySelector('#mfa-code').value);
+    });
+}
+async function afficherMfaInscription() {
+    // Une inscription restée à moitié (QR jamais validé) bloque la suivante : on la supprime
+    const { data: f } = await sb.auth.mfa.listFactors();
+    for (const x of (f?.all || []).filter(x => x.status !== 'verified')) { try { await sb.auth.mfa.unenroll({ factorId: x.id }); } catch (e) {} }
+    const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Stock Radar ' + new Date().toISOString().slice(0, 10) });
+    if (error) throw error;
+    const b = boiteMfa(`<h2>Activez la double authentification</h2>
+        <p style="margin-bottom:12px;">Pour protéger vos données et celles d'Amazon, Stock Radar demande maintenant un code en plus du mot de passe.</p>
+        <ol style="text-align:left;font-size:13.5px;line-height:1.5;margin:0 0 12px;padding-left:20px;">
+            <li>Installez <strong>Google Authenticator</strong> ou <strong>Microsoft Authenticator</strong> sur votre téléphone.</li>
+            <li>Dans l'appli, appuyez sur <strong>+</strong> puis <strong>Scanner un code QR</strong>.</li>
+            <li>Tapez le code à 6 chiffres qui s'affiche.</li></ol>
+        <img src="${data.totp.qr_code}" alt="Code QR à scanner" style="width:190px;height:190px;background:#fff;padding:8px;border-radius:10px;">
+        <details style="font-size:12px;margin:6px 0 12px;"><summary style="cursor:pointer;">Impossible de scanner ? Clé à saisir</summary><code style="word-break:break-all;user-select:all;">${escapeHtml(data.totp.secret)}</code></details>
+        <div class="login-error" id="mfa-err"></div><form class="login-form" id="mfa-form">${champCode('mfa-code')}<button type="submit">Activer</button></form>`);
+    b.querySelector('#mfa-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await validerMfa(data.id, b.querySelector('#mfa-code').value, true);
+    });
+}
+async function validerMfa(factorId, code, inscription) {
+    const err = document.getElementById('mfa-err');
+    code = String(code || '').replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) { err.textContent = '❌ Le code fait 6 chiffres'; err.style.display = 'block'; return; }
+    const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+    if (error) { err.textContent = '❌ Code incorrect ou expiré, réessayez'; err.style.display = 'block'; document.getElementById('mfa-code').select(); return; }
+    const { data: { session } } = await sb.auth.getSession();
+    currentUser = session?.user || currentUser;
+    document.getElementById('mfa-box')?.remove();
+    document.querySelector('#login-container .login-box')?.style.removeProperty('display');
+    await checkIfAdmin();
+    await ensureUserProfile();
+    showApp();
+    if (inscription && typeof toastSuccess === 'function') toastSuccess('Double authentification activée', "Gardez l'appli sur votre téléphone : le code sera demandé à chaque connexion.");
 }
 
 checkAuth();
