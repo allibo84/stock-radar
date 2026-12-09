@@ -284,7 +284,16 @@ function infosAmazonFiche(p) {
     const l = [];
     if (b) l.push(`Classement n° ${b.rang.toLocaleString('fr-FR')}${b.jours >= 5 && Math.abs(b.evo) > 0.2 ? ` <strong style="color:${b.evo > 0 ? 'var(--danger)' : 'var(--success)'}">${b.evo > 0 ? '↓ ralentit' : '↑ accélère'}</strong>` : ''}`);
     if (st && st.frais > 0) l.push(`stockage ${fmtEur(st.frais)}/mois${st.qte > 0 ? ` (${fmtEur(st.frais / st.qte)}/u)` : ''}`);
-    return l.length ? `<div class="fiche-sous">${l.join(' · ')}</div>` : '';
+    // Keepa (relevé chaque nuit) : ventes du marché, Buy Box moyenne 90 jours, Amazon vendeur
+    const k = rapportsPlus.keepa_stock?.donnees?.[a];
+    const lk = [];
+    if (k) {
+        const marche = k.mois || k.baisses30;
+        if (marche != null) lk.push(`marché ${k.mois ? k.mois + '+' : '≈ ' + marche} ventes/mois`);
+        if (k.bb90) lk.push(`Buy Box moy. 90 j ${fmtEur(k.bb90)}`);
+        if (k.amazon_vend) lk.push('<strong style="color:var(--danger)">Amazon vend aussi</strong>');
+    }
+    return (l.length ? `<div class="fiche-sous">${l.join(' · ')}</div>` : '') + (lk.length ? `<div class="fiche-sous" title="Keepa, relevé du ${escapeHtml(k.jour || '')}">${lk.join(' · ')}</div>` : '');
 }
 function afficherAmazonPlus(tab) {
     const mettre = (id, html) => { const z = document.getElementById(id); if (z) z.innerHTML = html; };

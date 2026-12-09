@@ -350,6 +350,27 @@ async function keepa(asins: string[]) {
   return out;
 }
 
+// Relevé Keepa quotidien des produits en stock (100 ASIN par appel) → rapports_plus 'keepa_stock'
+async function keepaStock() {
+  const asins = await asinsEnStock();
+  const anc = await sbTout(`rapports_plus?select=donnees&user_id=eq.${compte().user}&type=eq.keepa_stock`).catch(() => []);
+  const donnees: any = { ...((anc[0] && anc[0].donnees) || {}) };
+  let releves = 0, jetons: any = null, erreur = '';
+  for (let i = 0; i < asins.length; i += 100) {
+    const k: any = await keepa(asins.slice(i, i + 100));
+    if (k.erreur) { erreur = k.erreur; break; }
+    jetons = k._jetons;
+    const jourIso = new Date().toISOString().slice(0, 10);
+    for (const [a, v] of Object.entries(k)) if (a !== '_jetons') { donnees[a] = { ...(v as any), jour: jourIso }; releves++; }
+    if (jetons != null && jetons < 320 && i + 100 < asins.length) { erreur = 'jetons Keepa insuffisants, suite au prochain passage'; break; }
+  }
+  // Plus en stock : on ne garde pas leur relevé
+  const actifs = new Set(asins);
+  for (const a of Object.keys(donnees)) if (!actifs.has(a)) delete donnees[a];
+  await ranger('keepa_stock', { etat: 'pret', donnees, erreur });
+  return { en_stock: asins.length, releves, jetons_restants: jetons, erreur };
+}
+
 // ───────── Accès ─────────
 async function autorise(req: Request) {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -388,6 +409,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'argent') return json(await argent(t));
     if (action === 'bsr') return json(await bsr(t, Math.min(250, parseInt(u.searchParams.get('n') || '180') || 180)));
     if (action === 'offres_pays') return json(await offresPays(t));
+    if (action === 'keepa_stock') return json(await keepaStock());
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }
