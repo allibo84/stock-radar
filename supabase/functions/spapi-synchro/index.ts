@@ -398,6 +398,8 @@ async function collecter(token: string) {
   return res;
 }
 
+// Identifiants vendeur d'Amazon lui-même (FR, DE, IT, ES, UK)
+const AMAZON_IDS = new Set(['A1X6FK5RDHNB96', 'A3JWKAKR8XB7XF', 'A11IL2PNWYJU7H', 'A1AT7YVPFBWXBL', 'A3P5ROKL5A1OLE']);
 // ───────── Suivi des offres (Buy Box) et des fiches (titre, image), par lots de 60 ASIN ─────────
 // Les ASIN encore en stock sont relevés à tour de rôle (les plus anciens relevés d'abord).
 // L'historique n'enregistre qu'un changement (Buy Box, prix) et garde 90 jours.
@@ -444,10 +446,11 @@ async function suiviOffres(token: string, taille = 60) {
         const bb = of.find((o: any) => o.IsBuyBoxWinner);
         const moiOffre = of.find((o: any) => o.MyOffer || (monId && o.SellerId === monId));
         const moi = moiOffre || (monPrix.has(p.ASIN) ? { ListingPrice: { Amount: monPrix.get(p.ASIN) } } : null);
-        const fba = of.filter((o: any) => o.IsFulfilledByAmazon);
+        const fba = of.filter((o: any) => o.IsFulfilledByAmazon), fbm = of.filter((o: any) => !o.IsFulfilledByAmazon && !(o.MyOffer || (monId && o.SellerId === monId)));
         const nb = (p.Summary?.NumberOfOffers || []).reduce((s: number, x: any) => s + (x.OfferCount || 0), 0) || of.length;
         const bbPrix = bb ? prix(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null);
-        const ligne = { user_id: compte().user, asin: p.ASIN, marketplace: FR, maj: new Date().toISOString(), buybox_prix: bbPrix, buybox_moi: bb ? !!(bb.MyOffer || (monId && bb.SellerId === monId)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null, mon_prix: moi ? prix(moi) : null, nb_offres: nb, nb_fba: fba.length, prix_min_fba: fba.length ? Math.min(...fba.map(prix)) : null, prix_min: of.length ? Math.min(...of.map(prix)) : null };
+        const ligne = { user_id: compte().user, asin: p.ASIN, marketplace: FR, maj: new Date().toISOString(), buybox_prix: bbPrix, buybox_moi: bb ? !!(bb.MyOffer || (monId && bb.SellerId === monId)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null, mon_prix: moi ? prix(moi) : null, nb_offres: nb, nb_fba: fba.length, prix_min_fba: fba.length ? Math.min(...fba.map(prix)) : null, prix_min: of.length ? Math.min(...of.map(prix)) : null,
+          buybox_vendeur: bb?.SellerId || null, prix_min_fbm: fbm.length ? Math.min(...fbm.map(prix)) : null, amazon_present: of.some((o: any) => AMAZON_IDS.has(o.SellerId)) };
         offres.push(ligne);
         const av: any = parAsin.get(p.ASIN);
         if (!av || av.buybox_moi !== ligne.buybox_moi || Number(av.buybox_prix) !== Number(ligne.buybox_prix) || Number(av.mon_prix) !== Number(ligne.mon_prix))

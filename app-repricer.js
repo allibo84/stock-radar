@@ -28,6 +28,7 @@ async function loadRepricer() {
     repRegles = r1.data || [];
     repProduits = new Map((r2.data || []).map(x => [x.asin + '|' + x.marketplace, x]));
     repReglage = (r3.data || [])[0] || null;
+    await chargerStatsJour().catch(() => null);
     repJournal = r4.data || [];
     await chargerBb90();
     repCharge = true;
@@ -76,13 +77,19 @@ function modeleProfit(produit, asin) {
 }
 
 const arr2 = (x) => Math.round(x * 100) / 100;
+const REP_AMAZON = new Set(['A1X6FK5RDHNB96', 'A3JWKAKR8XB7XF', 'A11IL2PNWYJU7H', 'A1AT7YVPFBWXBL', 'A3P5ROKL5A1OLE']);
+// Prix qui donne un ROI, un profit ou une marge voulus
+function prixPourObjectif(m, type, val) {
+    if (type === 'roi') return m.prixPour(m.cout * val / 100);
+    if (type === 'marge') { const t = val / 100; return m.a > t ? m.b / (m.a - t) : null; }
+    return m.prixPour(val);
+}
+const LIB_OBJ = { roi: (v) => `ROI ${v} %`, profit: (v) => `profit ${fmtEur(v || 0)}`, marge: (v) => `marge ${v} %` };
 function bornesRegle(regle, m, asin) {
-    const val = Number(regle.min_val) || 0;
-    const plancher = arr2(m.prixPour(regle.min_type === 'roi' ? m.cout * val / 100 : val));
+    const plancher = arr2(prixPourObjectif(m, regle.min_type, Number(regle.min_val) || 0) || 0);
     let plafond = null, source = '';
     const vmax = Number(regle.max_val);
-    if (regle.max_type === 'roi' && vmax > 0) { plafond = m.prixPour(m.cout * vmax / 100); source = `ROI ${vmax} %`; }
-    else if (regle.max_type === 'profit' && vmax > 0) { plafond = m.prixPour(vmax); source = `profit ${fmtEur(vmax)}`; }
+    if (['roi', 'profit', 'marge'].includes(regle.max_type) && vmax > 0) { plafond = prixPourObjectif(m, regle.max_type, vmax); source = LIB_OBJ[regle.max_type](vmax); }
     else if (regle.max_type === 'fixe') { const pm = repProduits.get(asin + '|' + REP_FR)?.prix_max || vmax; if (pm > 0) { plafond = pm; source = 'prix fixe'; } }
     else if (regle.max_type === 'bb90') { const b = repBb90.get(asin); if (b) { plafond = b.prix; source = `Buy Box moy. (${b.source})`; } }
     if (!(plafond > 0)) { plafond = null; source = source || 'pas de maximum connu'; }
@@ -90,43 +97,96 @@ function bornesRegle(regle, m, asin) {
     return { plancher, plafond: plafond != null ? arr2(plafond) : null, source };
 }
 
-// Décision pour un produit : prix proposé et raison
+// ───────── Automatisations : la règle réellement appliquée ─────────
+// Sans vente depuis X jours, stock tombé à X unités, stock plus vieux que X jours → le produit passe sur une autre règle
+let repVentesAsin = null;
+function derniereVenteParAsin() {
+    if (repVentesAsin) return repVentesAsin;
+    const asinDe = new Map(products.map(p => [p.id, String(p.asin || '').toUpperCase()]));
+    repVentesAsin = new Map();
+    (typeof ventes !== 'undefined' ? ventes : []).forEach(v => { const a = asinDe.get(v.produit_id); if (!a) return; const d = new Date(v.date_vente || v.created_at).getTime(); if (d > (repVentesAsin.get(a) || 0)) repVentesAsin.set(a, d); });
+    return repVentesAsin;
+}
+function regleEffective(asin, g) {
+    let r = regleDe(asin), raison = '';
+    const jours = (t) => (Date.now() - t) / 864e5;
+    const cartes = products.filter(p => !p.vendu && String(p.asin || '').toUpperCase() === asin);
+    const recu = Math.max(0, ...cartes.map(p => new Date(p.date_ajout || 0).getTime()));
+    const plusVieux = Math.min(...cartes.map(p => new Date(p.date_ajout || Date.now()).getTime()));
+    const derVente = derniereVenteParAsin().get(asin) || 0;
+    for (let i = 0; i < 3 && r; i++) {
+        let suivante = null, pourquoi = '';
+        if (r.auto_stock_bas != null && r.auto_stock_regle && g.stock <= Number(r.auto_stock_bas)) { suivante = r.auto_stock_regle; pourquoi = `stock à ${g.stock} unité(s)`; }
+        else if (r.auto_sans_vente_jours > 0 && r.auto_sans_vente_regle && jours(Math.max(derVente, recu)) >= r.auto_sans_vente_jours) { suivante = r.auto_sans_vente_regle; pourquoi = `aucune vente depuis ${Math.floor(jours(Math.max(derVente, recu)))} j`; }
+        else if (r.auto_age_jours > 0 && r.auto_age_regle && isFinite(plusVieux) && jours(plusVieux) >= r.auto_age_jours) { suivante = r.auto_age_regle; pourquoi = `stock de ${Math.floor(jours(plusVieux))} j`; }
+        const n = suivante && repRegles.find(x => x.id === suivante);
+        if (!n || n.id === r.id) break;
+        raison = (raison ? raison + ' puis ' : '') + `${pourquoi} → « ${n.nom} »`;
+        r = n;
+    }
+    return { regle: r, auto: raison ? r : null, raisonAuto: raison };
+}
+
+// ───────── Décision (même logique que le serveur, spapi-plus) ─────────
+function dansLaNuitRep(r) {
+    if (!r.nuit_active) return false;
+    const h = Number(new Intl.DateTimeFormat('fr-FR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Paris' }).format(new Date()));
+    const d = Number(r.nuit_debut) || 0, f = Number(r.nuit_fin) || 0;
+    return d === f ? false : d < f ? h >= d && h < f : h >= d || h < f;
+}
+function deciderPrixRep(o, r, plancher, plafond) {
+    const mon = Number(o.mon_prix) || null, bb = Number(o.buybox_prix) || null;
+    const ecart = Number(r.ecart) || 0.01;
+    const sousBb = (p) => r.strategie !== 'dessous' ? p : r.ecart_type === 'pct' ? p * (1 - ecart / 100) : p - ecart;
+    const libEcart = r.ecart_type === 'pct' ? `${ecart} %` : fmtEur(ecart);
+    const hausse = (Number(r.hausse_pas_pct) || 3) / 100;
+    const exclus = new Set(String(r.vendeurs_exclus || '').split(/[\s,;]+/).filter(Boolean));
+    const bbV = String(o.buybox_vendeur || '');
+    let cible = null, raison = '';
+    if (o.buybox_moi) {
+        if (plafond && mon && mon < plafond) { cible = Math.min(plafond, mon * (1 + hausse)); raison = `vous avez la Buy Box : on remonte vers ${fmtEur(plafond)}`; }
+        else { cible = mon; raison = 'vous avez la Buy Box au bon prix'; }
+    } else if (bb && REP_AMAZON.has(bbV) && r.face_amazon === 'laisser') {
+        cible = mon; raison = 'Amazon a la Buy Box : la règle ne le concurrence pas';
+    } else if (bb && !exclus.has(bbV) && (o.buybox_fba !== false || r.face_fbm === 'suivre')) {
+        cible = sousBb(bb); raison = r.strategie === 'dessous' ? `Buy Box concurrente ${fmtEur(bb)} − ${libEcart}` : `alignement sur la Buy Box ${fmtEur(bb)}`;
+    } else if (!bb && mon && r.buybox_absente === 'baisser') {
+        cible = mon - 0.01; raison = 'pas de Buy Box affichée : baisse de 0,01 € jusqu\'à son retour';
+    } else if (o.prix_min_fba && (!mon || Math.abs(o.prix_min_fba - mon) > 0.005)) {
+        cible = sousBb(Number(o.prix_min_fba)); raison = bb ? `Buy Box ignorée (FBM ou vendeur exclu) : FBA le moins cher ${fmtEur(o.prix_min_fba)}` : `FBA le moins cher ${fmtEur(o.prix_min_fba)}`;
+    } else if (mon) {
+        cible = plafond && mon < plafond ? Math.min(plafond, mon * (1 + hausse)) : mon; raison = 'pas de concurrent FBA moins cher';
+    }
+    if (cible == null) return null;
+    let prix = cible, etat = 'ok';
+    if (prix < plancher) { prix = plancher; etat = 'plancher'; raison += ` · bloqué au plancher ${fmtEur(plancher)}`; }
+    if (plafond && prix > plafond) { prix = plafond; etat = 'plafond'; raison += ' · limité au maximum'; }
+    const bmax = Number(r.baisse_max_pct) || 10;
+    if (mon && prix < mon * (1 - bmax / 100)) { prix = Math.max(plancher, mon * (1 - bmax / 100)); raison += ` · baisse limitée à ${bmax} % par passage`; }
+    return { prix: arr2(prix), etat, raison };
+}
 function decisionRepricer(o, g) {
-    const regle = regleDe(o.asin);
-    const base = { asin: o.asin, o, g, regle, mon: Number(o.mon_prix) || null };
+    const eff = regleEffective(o.asin, g), regle = eff.regle;
+    const base = { asin: o.asin, o, g, regle, auto: eff.auto, raisonAuto: eff.raisonAuto, mon: Number(o.mon_prix) || null };
     if (!regle) return { ...base, etat: 'sans-regle', raison: 'aucune règle' };
     const m = modeleProfit(g.produit, o.asin);
     if (!m) return { ...base, etat: 'sans-cout', raison: "pas de prix d'achat" };
     if (!(g.stock > 0)) return { ...base, etat: 'sans-stock', raison: 'plus de stock' };
     const { plancher, plafond, source } = bornesRegle(regle, m, o.asin);
-    const mon = base.mon, bb = Number(o.buybox_prix) || null;
-    let cible = null, raison = '';
-    const sousBb = (p) => regle.strategie === 'dessous' ? p - (Number(regle.ecart) || 0.01) : p;
-    if (o.buybox_moi) {
-        // J'ai la Buy Box : on remonte doucement vers le maximum
-        if (plafond && mon && mon < plafond) { cible = Math.min(plafond, mon * (1 + (Number(regle.hausse_pas_pct) || 3) / 100)); raison = `vous avez la Buy Box : on remonte vers ${fmtEur(plafond)}`; }
-        else { cible = mon; raison = 'vous avez la Buy Box au bon prix'; }
-    } else if (bb && (o.buybox_fba !== false || !regle.ignorer_fbm)) {
-        cible = sousBb(bb); raison = regle.strategie === 'dessous' ? `Buy Box concurrente ${fmtEur(bb)} − ${fmtEur(Number(regle.ecart) || 0.01)}` : `alignement sur la Buy Box ${fmtEur(bb)}`;
-    } else if (o.prix_min_fba && (!mon || Math.abs(o.prix_min_fba - mon) > 0.005)) {
-        cible = sousBb(Number(o.prix_min_fba)); raison = `Buy Box en FBM ignorée : FBA le moins cher ${fmtEur(o.prix_min_fba)}`;
-    } else if (mon) {
-        cible = plafond && mon < plafond ? Math.min(plafond, mon * (1 + (Number(regle.hausse_pas_pct) || 3) / 100)) : mon;
-        raison = 'pas de concurrent FBA moins cher';
-    } else return { ...base, etat: 'sans-prix', raison: 'prix inconnu', plancher, plafond, source, m };
-    let prix = cible, etat = 'ok';
-    if (prix < plancher) { prix = plancher; etat = 'plancher'; raison += ` · bloqué au plancher ${fmtEur(plancher)}`; }
-    if (plafond && prix > plafond) { prix = plafond; raison += ' · limité au maximum'; }
-    // Baisse limitée par passage
-    const bmax = Number(regle.baisse_max_pct) || 10;
-    if (mon && prix < mon * (1 - bmax / 100)) { prix = Math.max(plancher, mon * (1 - bmax / 100)); raison += ` · baisse limitée à ${bmax} % par passage`; }
-    prix = arr2(prix);
-    const change = mon ? arr2(prix - mon) : null;
-    if (mon && Math.abs(prix - mon) < 0.01) etat = etat === 'plancher' ? 'plancher' : 'inchange';
-    return { ...base, etat, prix, change, plancher, plafond, source, raison, profit: m.profit(prix), roi: m.profit(prix) / m.cout, m };
+    let d;
+    if (dansLaNuitRep(regle) && plafond) d = { prix: plafond, etat: 'nuit', raison: `pause de nuit (${regle.nuit_debut} h – ${regle.nuit_fin} h) : prix au maximum` };
+    else d = deciderPrixRep(o, regle, plancher, plafond);
+    if (!d) return { ...base, etat: 'sans-prix', raison: 'prix inconnu', plancher, plafond, source, m };
+    if (eff.raisonAuto) d.raison = `automatisation : ${eff.raisonAuto} · ${d.raison}`;
+    const mon = base.mon;
+    const change = mon ? arr2(d.prix - mon) : null;
+    let etat = d.etat;
+    if (mon && Math.abs(d.prix - mon) < 0.005) etat = ['plancher', 'plafond', 'nuit'].includes(etat) ? etat : 'inchange';
+    return { ...base, etat, prix: d.prix, change, plancher, plafond, source, raison: d.raison, profit: m.profit(d.prix), roi: m.profit(d.prix) / m.cout, marge: m.profit(d.prix) / d.prix, m };
 }
 
 function lignesRepricer() {
+    repVentesAsin = null;
     const parAsin = new Map();
     products.filter(p => !p.vendu && p.asin).forEach(p => {
         const a = String(p.asin).toUpperCase();
@@ -139,6 +199,79 @@ function lignesRepricer() {
     return fr.map(o => decisionRepricer(o, parAsin.get(o.asin) || { asin: o.asin, nom: '', stock: 0, produit: null }));
 }
 
+// ───────── Pourquoi vous ne gagnez pas la Buy Box ─────────
+const GROUPES_BB = [
+    ['gagne', 'Vous avez la Buy Box', 'ok', 'Rien à faire.'],
+    ['aligne', 'Au même prix que la Buy Box', 'ok', 'Amazon partage la Buy Box entre les offres au même prix.'],
+    ['minimum', 'Votre plancher est au-dessus de la Buy Box', 'alerte', 'Le repricer ne descend pas sous le plancher. Revoyez le plancher ou le prix d\'achat de ces produits.'],
+    ['maximum', 'Votre maximum est sous la Buy Box', 'alerte', 'Le repricer ne monte pas au-dessus du maximum. Revoyez le maximum de la règle.'],
+    ['amazon', 'Amazon a la Buy Box et la règle ne le concurrence pas', 'info', 'Choisissez « Concurrencer Amazon » dans la règle si vous voulez la reprendre.'],
+    ['prefere', 'Moins cher, mais Amazon préfère une autre offre', 'info', 'Amazon regarde aussi le délai de livraison, Prime et la santé du compte : baisser le prix n\'y changera rien.'],
+    ['cache', 'Pas de Buy Box affichée', 'info', 'Amazon n\'affiche aucune Buy Box. Option « Buy Box absente : baisser de 0,01 € » dans la règle.'],
+    ['invisible', 'Votre offre n\'est pas visible', 'alerte', 'Amazon ne montre pas votre offre (stock en route, offre inactive) : vérifiez dans Seller Central.'],
+    ['chasse', 'Le repricer descend vers la Buy Box', 'info', 'Baisse limitée par passage : ces produits rejoignent la Buy Box d\'eux-mêmes.'],
+    ['autre', 'Autres cas', 'info', 'À regarder au cas par cas.'],
+];
+function groupeBuyBox(d) {
+    const o = d.o, bb = Number(o.buybox_prix) || null, mon = d.mon;
+    if (o.buybox_moi) return 'gagne';
+    if (!mon) return 'invisible';
+    if (!bb) return 'cache';
+    if (Math.abs(mon - bb) < 0.01) return 'aligne';
+    if (REP_AMAZON.has(String(o.buybox_vendeur || '')) && d.regle?.face_amazon === 'laisser') return 'amazon';
+    if (d.plancher != null && d.plancher > bb + 0.005) return 'minimum';
+    if (d.plafond != null && d.plafond < bb - 0.005) return 'maximum';
+    if (mon < bb - 0.005) return 'prefere';
+    if (mon > bb) return 'chasse';
+    return 'autre';
+}
+let repGroupeOuvert = null, repStatsJour = null;
+async function chargerStatsJour() {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    const debut = new Date(); debut.setHours(0, 0, 0, 0);
+    let q = sb.from('repricer_journal').select('ancien,nouveau,statut').gte('created_at', debut.toISOString()).limit(5000);
+    if (uid) q = q.eq('user_id', uid);
+    const { data } = await q;
+    const ok = (data || []).filter(x => x.statut === 'accepté');
+    repStatsJour = { total: ok.length, hausses: ok.filter(x => x.nouveau > x.ancien).length, baisses: ok.filter(x => x.nouveau < x.ancien).length, refus: (data || []).length - ok.length };
+}
+function blocTableauBordRepricer(toutes) {
+    const suivis = toutes.filter(d => d.etat !== 'sans-stock' && d.o);
+    const n = suivis.length || 1;
+    const pct = (x) => Math.round(x / n * 1000) / 10;
+    const auMin = suivis.filter(d => d.plancher != null && d.mon && Math.abs(d.mon - d.plancher) < 0.01).length;
+    const auMax = suivis.filter(d => d.plafond != null && d.mon && Math.abs(d.mon - d.plafond) < 0.01).length;
+    const groupes = new Map(GROUPES_BB.map(g => [g[0], []]));
+    suivis.forEach(d => groupes.get(groupeBuyBox(d)).push(d));
+    const gagne = groupes.get('gagne').length, aligne = groupes.get('aligne').length;
+    const peutGagner = n - groupes.get('minimum').length - groupes.get('maximum').length;
+    const st = repStatsJour || { total: 0, hausses: 0, baisses: 0, refus: 0 };
+    const cercle = (val, lib, p) => `<div class="rep-kpi"><div class="rep-kpi-val">${val}</div><div class="rep-kpi-lib">${lib}</div>${p != null ? `<div class="rep-kpi-pct">${p} %</div>` : ''}</div>`;
+    const barre = GROUPES_BB.filter(g => groupes.get(g[0]).length).map(g => `<span class="rep-barre-${g[2]}" style="flex:${groupes.get(g[0]).length}" title="${escapeHtml(g[1])} : ${groupes.get(g[0]).length}"></span>`).join('');
+    return `<div class="emp-panneau">
+        <h3 style="margin:0 0 4px;">Repricer aujourd'hui</h3>
+        <p class="kpi-sous" style="margin:0 0 10px;">${st.total} prix changé(s) aujourd'hui (${st.hausses} hausse(s), ${st.baisses} baisse(s))${st.refus ? ` · ${st.refus} refusé(s) par Amazon` : ''}.</p>
+        <div class="rep-kpis">
+            ${cercle(n, 'produits suivis', null)}
+            ${cercle(gagne, 'Buy Box gagnée', pct(gagne))}
+            ${cercle(aligne, 'au prix de la Buy Box', pct(aligne))}
+            ${cercle(auMin, 'au plancher', pct(auMin))}
+            ${cercle(auMax, 'au maximum', pct(auMax))}
+            ${cercle(peutGagner > 0 ? Math.round((gagne + aligne) / peutGagner * 100) + ' %' : '—', 'gagnés parmi ceux qui peuvent gagner', null)}
+        </div>
+        <h3 style="margin:16px 0 4px;">Pourquoi vous ne gagnez pas la Buy Box</h3>
+        <p class="kpi-sous" style="margin:0 0 8px;">Chaque produit est dans un seul groupe. Cliquez un groupe pour voir ses produits.</p>
+        <div class="rep-barre">${barre}</div>
+        <div class="rep-groupes">${GROUPES_BB.filter(g => groupes.get(g[0]).length).map(g => {
+            const l = groupes.get(g[0]), ouvert = repGroupeOuvert === g[0];
+            return `<div class="rep-groupe ${g[2]}${ouvert ? ' ouvert' : ''}">
+                <button type="button" class="rep-groupe-tete" aria-expanded="${ouvert}" onclick="repGroupeOuvert=${ouvert ? 'null' : `'${g[0]}'`};displayRepricer()"><span>${escapeHtml(g[1])}</span><strong>${l.length} · ${pct(l.length)} %</strong></button>
+                ${ouvert ? `<div class="kpi-sous" style="margin:6px 0;">${escapeHtml(g[3])}</div><ul class="rep-groupe-liste">${l.slice(0, 50).map(d => `<li><span>${escapeHtml(d.g.nom || d.asin)}</span><span class="sous-prix">${d.mon ? fmtEur(d.mon) : '—'} · Buy Box ${d.o.buybox_prix ? fmtEur(d.o.buybox_prix) : '—'} · plancher ${d.plancher != null ? fmtEur(d.plancher) : '—'}</span></li>`).join('')}</ul>` : ''}
+            </div>`;
+        }).join('')}</div>
+    </div>`;
+}
+
 // ───────── Affichage ─────────
 async function displayRepricer() {
     const z = document.getElementById('repricer-container');
@@ -148,9 +281,11 @@ async function displayRepricer() {
     const toutes = lignesRepricer();
     const n = (f) => toutes.filter(f).length;
     const FILTRES = [
-        ['changer', 'Prix à changer', d => d.etat === 'ok' && d.change != null && Math.abs(d.change) >= 0.01],
+        ['changer', 'Prix à changer', d => !String(d.etat).startsWith('sans') && d.change != null && Math.abs(d.change) >= 0.005],
         ['plancher', 'Bloqués au plancher', d => d.etat === 'plancher'],
-        ['inchange', 'Déjà au bon prix', d => d.etat === 'inchange'],
+        ['plafond', 'Au maximum', d => d.etat === 'plafond'],
+        ['auto', 'Automatisation', d => !!d.raisonAuto && d.etat !== 'sans-stock'],
+        ['inchange', 'Déjà au bon prix', d => ['inchange', 'nuit'].includes(d.etat)],
         ['probleme', 'À compléter', d => ['sans-cout', 'sans-prix', 'sans-regle'].includes(d.etat)],
         ['tous', 'Tous', d => d.etat !== 'sans-stock'],
     ];
@@ -162,6 +297,7 @@ async function displayRepricer() {
     const optsRegle = (sel) => repRegles.map(r => `<option value="${r.id}"${r.id === sel ? ' selected' : ''}>${escapeHtml(r.nom)}${r.par_defaut ? ' (défaut)' : ''}</option>`).join('');
     z.innerHTML = `
         ${blocInterrupteurRepricer()}
+        ${blocTableauBordRepricer(toutes)}
         <div class="emp-panneau"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><h3 style="margin:0;">Mes règles</h3><button type="button" class="scan-button" onclick="editerRegle()">+ Nouvelle règle</button></div>
             <div class="rep-regles">${repRegles.map(r => carteRegle(r, toutes)).join('') || '<p class="kpi-sous">Aucune règle : créez-en une.</p>'}</div></div>
         <div class="emp-panneau">
@@ -173,7 +309,7 @@ async function displayRepricer() {
             </div>
             <div class="products-table"><table class="achats-table rep-table"><thead><tr>
                 <th><input type="checkbox" aria-label="Tout cocher" onchange="cocherTousRepricer(this.checked)" ${liste.length && liste.every(d => repCoches.has(d.asin)) ? 'checked' : ''}></th>
-                <th>Produit</th><th class="num">Stock</th><th class="num">Mon prix</th><th class="num">Buy Box</th><th>Règle</th><th class="num">Plancher → max</th><th class="num">Prix proposé</th><th class="num">Profit · ROI</th><th>Pourquoi</th></tr></thead><tbody>
+                <th>Produit</th><th class="num">Stock</th><th class="num">Mon prix</th><th class="num">Buy Box</th><th>Règle</th><th class="num">Plancher → max</th><th class="num">Prix proposé</th><th class="num">Profit</th><th>Pourquoi</th></tr></thead><tbody>
                 ${liste.slice(0, 300).map(d => ligneRepricer(d, optsRegle)).join('') || '<tr><td colspan="10" class="kpi-sous" style="text-align:center;padding:20px;">Rien ici.</td></tr>'}
             </tbody></table></div>
             ${liste.length > 300 ? `<p class="kpi-sous">300 premiers produits affichés sur ${liste.length} : affinez avec la recherche.</p>` : ''}
@@ -184,14 +320,22 @@ async function displayRepricer() {
 }
 function carteRegle(r, toutes) {
     const nb = toutes.filter(d => d.regle && d.regle.id === r.id && d.etat !== 'sans-stock').length;
-    const min = r.min_type === 'roi' ? `ROI ${r.min_val} %` : `profit ${fmtEur(r.min_val)}`;
-    const max = { roi: `ROI ${r.max_val} %`, profit: `profit ${fmtEur(r.max_val || 0)}`, bb90: 'Buy Box moyenne 90 j', fixe: 'prix fixe par produit' }[r.max_type];
+    const min = (LIB_OBJ[r.min_type] || LIB_OBJ.profit)(r.min_val);
+    const max = r.max_type === 'bb90' ? 'Buy Box moyenne 90 j' : r.max_type === 'fixe' ? 'prix fixe par produit' : (LIB_OBJ[r.max_type] || LIB_OBJ.profit)(r.max_val);
+    const nomR = (id) => escapeHtml(repRegles.find(x => x.id === id)?.nom || '?');
+    const autos = [
+        r.auto_sans_vente_jours > 0 && r.auto_sans_vente_regle ? `sans vente ${r.auto_sans_vente_jours} j → ${nomR(r.auto_sans_vente_regle)}` : '',
+        r.auto_stock_bas != null && r.auto_stock_regle ? `stock ≤ ${r.auto_stock_bas} → ${nomR(r.auto_stock_regle)}` : '',
+        r.auto_age_jours > 0 && r.auto_age_regle ? `stock de ${r.auto_age_jours} j → ${nomR(r.auto_age_regle)}` : '',
+    ].filter(Boolean);
     return `<div class="rep-regle${r.par_defaut ? ' defaut' : ''}">
         <div class="rep-regle-tete"><strong>${escapeHtml(r.nom)}</strong>${r.par_defaut ? '<span class="fiche-statut ok">par défaut</span>' : ''}</div>
-        <div class="kpi-sous">${r.strategie === 'aligner' ? "S'aligne sur la Buy Box" : `${fmtEur(r.ecart)} sous la Buy Box`}${r.ignorer_fbm ? ' · ignore le FBM' : ''}</div>
+        <div class="kpi-sous">${r.strategie === 'aligner' ? "S'aligne sur la Buy Box" : `${r.ecart_type === 'pct' ? r.ecart + ' %' : fmtEur(r.ecart)} sous la Buy Box`} · FBM ${r.face_fbm === 'suivre' ? 'suivis' : 'ignorés'} · Amazon ${r.face_amazon === 'laisser' ? 'non concurrencé' : 'concurrencé'}</div>
         <div class="kpi-sous">Min : <strong>${min}</strong> · Max : <strong>${max}</strong></div>
-        <div class="kpi-sous">Baisse max ${r.baisse_max_pct} % · hausse ${r.hausse_pas_pct} % par passage · ${nb} produit(s)</div>
-        <div class="rep-regle-actions"><button type="button" class="scan-button export" onclick="editerRegle(${r.id})">Modifier</button>${r.par_defaut ? '' : `<button type="button" class="scan-button export" onclick="regleParDefaut(${r.id})">Par défaut</button><button type="button" class="scan-button export" onclick="supprimerRegle(${r.id})">Supprimer</button>`}</div>
+        <div class="kpi-sous">Baisse max ${r.baisse_max_pct} % · hausse ${r.hausse_pas_pct} % par passage${r.buybox_absente === 'baisser' ? ' · Buy Box absente : −0,01 €' : ''}${r.nuit_active ? ` · nuit ${r.nuit_debut} h – ${r.nuit_fin} h au maximum` : ''}</div>
+        ${autos.length ? `<div class="kpi-sous">Automatisations : ${autos.join(' · ')}</div>` : ''}
+        <div class="kpi-sous">${nb} produit(s)</div>
+        <div class="rep-regle-actions"><button type="button" class="scan-button export" onclick="editerRegle(${r.id})">Modifier</button><button type="button" class="scan-button export" onclick="dupliquerRegle(${r.id})">Dupliquer</button>${r.par_defaut ? '' : `<button type="button" class="scan-button export" onclick="regleParDefaut(${r.id})">Par défaut</button><button type="button" class="scan-button export" onclick="supprimerRegle(${r.id})">Supprimer</button>`}</div>
     </div>`;
 }
 function ligneRepricer(d, optsRegle) {
@@ -206,10 +350,10 @@ function ligneRepricer(d, optsRegle) {
         <td class="num">${d.g.stock || 0}</td>
         <td class="num">${d.mon ? fmtEur(d.mon) : '—'}</td>
         <td class="num">${bb}</td>
-        <td><select aria-label="Règle de ${escapeHtml(nom)}" onchange="attribuerRegle('${escapeHtml(o.asin)}', this.value)"><option value="">${escapeHtml(regleDefaut()?.nom || '—')} (défaut)</option>${optsRegle(affecte?.regle_id ?? null)}</select>${fixe}</td>
+        <td><select aria-label="Règle de ${escapeHtml(nom)}" onchange="attribuerRegle('${escapeHtml(o.asin)}', this.value)"><option value="">${escapeHtml(regleDefaut()?.nom || '—')} (défaut)</option>${optsRegle(affecte?.regle_id ?? null)}</select>${fixe}${d.auto ? `<div class="sous-prix">→ ${escapeHtml(d.auto.nom)} (automatisation)</div>` : ''}</td>
         <td class="num">${d.plancher != null ? fmtEur(d.plancher) : '—'} → ${d.plafond != null ? fmtEur(d.plafond) : '?'}${d.source ? `<div class="sous-prix">${escapeHtml(d.source)}</div>` : ''}</td>
         <td class="num">${prix}</td>
-        <td class="num">${d.profit != null ? `${fmtEur(d.profit)} · ${Math.round(d.roi * 100)} %` : '—'}</td>
+        <td class="num">${d.profit != null ? `${fmtEur(d.profit)}<div class="sous-prix">ROI ${Math.round(d.roi * 100)} % · marge ${Math.round(d.marge * 100)} %</div>` : '—'}</td>
         <td class="rep-raison">${escapeHtml(d.raison || '')}</td>
     </tr>`;
 }
@@ -254,10 +398,10 @@ function blocJournalRepricer() {
     if (!repJournal.length) return repricerActif() ? '<div class="emp-panneau"><h3 style="margin:0 0 6px;">Prix changés</h3><p class="kpi-sous">Aucun prix changé pour l\'instant.</p></div>' : '';
     const nom = (a) => (products.find(p => String(p.asin || '').toUpperCase() === a) || {}).nom || a;
     return `<div class="emp-panneau"><h3 style="margin:0 0 8px;">Prix changés</h3>
-        <div class="products-table"><table class="achats-table"><thead><tr><th>Quand</th><th>Produit</th><th class="num">Avant</th><th class="num">Après</th><th>Pourquoi</th><th>Amazon</th></tr></thead><tbody>
+        <div class="products-table"><table class="achats-table"><thead><tr><th>Quand</th><th>Produit</th><th class="num">Buy Box</th><th class="num">Avant</th><th class="num">Après</th><th>Pourquoi</th><th>Amazon</th></tr></thead><tbody>
         ${repJournal.slice(0, 40).map(j => `<tr style="cursor:default;"><td>${new Date(j.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td>
             <td class="c-prod"><div class="achat-nom">${escapeHtml(nom(j.asin))}</div><div class="sous-prix">${escapeHtml(j.asin)} · ${escapeHtml(j.sku || '')}</div></td>
-            <td class="num">${j.ancien != null ? fmtEur(j.ancien) : '—'}</td><td class="num"><strong>${j.nouveau != null ? fmtEur(j.nouveau) : '—'}</strong></td>
+            <td class="num">${j.buybox != null ? fmtEur(j.buybox) : '—'}</td><td class="num">${j.ancien != null ? fmtEur(j.ancien) : '—'}</td><td class="num"><strong>${j.nouveau != null ? fmtEur(j.nouveau) : '—'}</strong></td>
             <td class="rep-raison">${escapeHtml(j.raison || '')}</td>
             <td><span class="fiche-statut ${j.statut === 'accepté' ? 'ok' : 'alerte'}">${escapeHtml(j.statut || '')}</span>${j.message ? `<div class="sous-prix">${escapeHtml(j.message)}</div>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>`;
@@ -276,8 +420,9 @@ async function sauverBornesRepricer(toutes) {
             const ex = repProduits.get(d.asin + '|' + REP_FR);
             const plafond = d.plafond != null ? d.plafond : null;
             const recent = ex && ex.bornes_maj && Date.now() - new Date(ex.bornes_maj).getTime() < 12 * 36e5;
-            if (ex && recent && Number(ex.plancher) === d.plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond) continue;
-            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, plancher: d.plancher, plafond, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
+            const autoId = d.auto ? d.auto.id : null;
+            if (ex && recent && Number(ex.plancher) === d.plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond && (ex.regle_auto_id ?? null) === autoId) continue;
+            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, plancher: d.plancher, plafond, regle_auto_id: autoId, raison_auto: d.raisonAuto || null, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
         }
         for (let i = 0; i < lignes.length; i += 200) {
             const { data, error } = await sb.from('repricer_produits').upsert(lignes.slice(i, i + 200), { onConflict: 'user_id,asin,marketplace' }).select();
@@ -331,42 +476,81 @@ async function supprimerRegle(id) {
 }
 
 // ───────── Formulaire de règle ─────────
-function editerRegle(id) {
-    const r = repRegles.find(x => x.id === id) || { nom: '', strategie: 'aligner', ecart: 0.01, min_type: 'roi', min_val: 25, max_type: 'bb90', max_val: null, ignorer_fbm: true, baisse_max_pct: 10, hausse_pas_pct: 3 };
+const REGLE_VIDE = { nom: '', strategie: 'aligner', ecart: 0.01, ecart_type: 'euro', min_type: 'roi', min_val: 25, max_type: 'bb90', max_val: null, face_fbm: 'ignorer', face_amazon: 'suivre', buybox_absente: 'rien', baisse_max_pct: 10, hausse_pas_pct: 3, nuit_active: false, nuit_debut: 1, nuit_fin: 5, auto_sans_vente_jours: null, auto_sans_vente_regle: null, auto_stock_bas: null, auto_stock_regle: null, auto_age_jours: null, auto_age_regle: null, vendeurs_exclus: '' };
+function editerRegle(id, modele) {
+    const r = { ...REGLE_VIDE, ...(repRegles.find(x => x.id === id) || modele || {}) };
     let m = document.getElementById('rep-regle-modal');
     if (!m) { m = document.createElement('div'); m.id = 'rep-regle-modal'; m.className = 'modal'; m.addEventListener('click', e => { if (e.target === m) m.style.display = 'none'; }); document.body.appendChild(m); }
-    const sel = (v, x) => v === x ? ' selected' : '';
-    m.innerHTML = `<div class="modal-content" role="dialog" aria-labelledby="rep-titre" style="max-width:520px;">
+    const sel = (v, x) => String(v) === String(x) ? ' selected' : '';
+    const chk = (v, x) => String(v) === String(x) ? ' checked' : '';
+    const autres = repRegles.filter(x => x.id !== id);
+    const optsR = (v) => `<option value="">— aucune —</option>` + autres.map(x => `<option value="${x.id}"${sel(v, x.id)}>${escapeHtml(x.nom)}</option>`).join('');
+    const heures = (v) => Array.from({ length: 24 }, (_, h) => `<option value="${h}"${sel(v, h)}>${h} h</option>`).join('');
+    const objectifs = (v, avecMax) => `<option value="roi"${sel(v, 'roi')}>ROI (%)</option><option value="marge"${sel(v, 'marge')}>Marge (% du prix)</option><option value="profit"${sel(v, 'profit')}>Profit (€ par unité)</option>` + (avecMax ? `<option value="bb90"${sel(v, 'bb90')}>Buy Box moyenne 90 jours</option><option value="fixe"${sel(v, 'fixe')}>Prix fixe saisi par produit</option>` : '');
+    m.innerHTML = `<div class="modal-content" role="dialog" aria-labelledby="rep-titre" style="max-width:600px;">
         <span class="close-modal" onclick="document.getElementById('rep-regle-modal').style.display='none'" aria-label="Fermer">&times;</span>
         <h2 id="rep-titre">${id ? 'Modifier la règle' : 'Nouvelle règle'}</h2>
         <form id="rep-form" class="rep-form" onsubmit="event.preventDefault();enregistrerRegle(${id || 'null'})">
-            <label>Nom<input type="text" name="nom" required maxlength="60" value="${escapeHtml(r.nom)}" placeholder="Ex. ROI 30 à 50 %"></label>
+            <label>Nom<input type="text" name="nom" required maxlength="60" value="${escapeHtml(r.nom)}" placeholder="Ex. 25 % de marge"></label>
             <fieldset><legend>Face à un concurrent qui a la Buy Box</legend>
-                <label class="rep-choix"><input type="radio" name="strategie" value="aligner"${r.strategie === 'aligner' ? ' checked' : ''}> S'aligner au même prix</label>
-                <label class="rep-choix"><input type="radio" name="strategie" value="dessous"${r.strategie === 'dessous' ? ' checked' : ''}> Passer en dessous de <input type="number" name="ecart" step="0.01" min="0.01" max="5" value="${r.ecart}" style="width:80px;"> €</label>
-                <label class="rep-choix"><input type="checkbox" name="ignorer_fbm"${r.ignorer_fbm ? ' checked' : ''}> Ignorer les vendeurs FBM (sans Prime)</label>
+                <label class="rep-choix"><input type="radio" name="strategie" value="aligner"${chk(r.strategie, 'aligner')}> S'aligner au même prix</label>
+                <label class="rep-choix"><input type="radio" name="strategie" value="dessous"${chk(r.strategie, 'dessous')}> Passer en dessous de <input type="number" name="ecart" step="0.01" min="0.01" max="50" value="${r.ecart}" style="width:80px;"> <select name="ecart_type"><option value="euro"${sel(r.ecart_type, 'euro')}>€</option><option value="pct"${sel(r.ecart_type, 'pct')}>%</option></select></label>
+                <div class="rep-ligne"><label>Vendeurs FBM (sans Prime) <select name="face_fbm"><option value="ignorer"${sel(r.face_fbm, 'ignorer')}>les ignorer</option><option value="suivre"${sel(r.face_fbm, 'suivre')}>les suivre aussi</option></select></label></div>
+                <div class="rep-ligne"><label>Quand Amazon a la Buy Box <select name="face_amazon"><option value="suivre"${sel(r.face_amazon, 'suivre')}>le concurrencer</option><option value="laisser"${sel(r.face_amazon, 'laisser')}>ne pas bouger</option></select></label></div>
+                <label>Vendeurs à ignorer (identifiants vendeur, séparés par un espace ou une virgule)<input type="text" name="vendeurs_exclus" value="${escapeHtml(r.vendeurs_exclus || '')}" placeholder="A1B2C3D4E5F6G7"></label>
             </fieldset>
             <fieldset><legend>Ne jamais descendre sous</legend>
-                <div class="rep-ligne"><select name="min_type"><option value="roi"${sel(r.min_type, 'roi')}>ROI minimum (%)</option><option value="profit"${sel(r.min_type, 'profit')}>Profit minimum (€ par unité)</option></select><input type="number" name="min_val" step="0.01" required value="${r.min_val}" style="width:100px;"></div>
+                <div class="rep-ligne"><select name="min_type">${objectifs(r.min_type, false)}</select><input type="number" name="min_val" step="0.01" required value="${r.min_val}" style="width:100px;"></div>
             </fieldset>
             <fieldset><legend>Ne jamais monter au-dessus de</legend>
-                <div class="rep-ligne"><select name="max_type" onchange="this.form.max_val.style.display=['roi','profit'].includes(this.value)?'':'none'"><option value="bb90"${sel(r.max_type, 'bb90')}>Buy Box moyenne 90 jours</option><option value="roi"${sel(r.max_type, 'roi')}>ROI maximum (%)</option><option value="profit"${sel(r.max_type, 'profit')}>Profit maximum (€ par unité)</option><option value="fixe"${sel(r.max_type, 'fixe')}>Prix fixe saisi par produit</option></select><input type="number" name="max_val" step="0.01" value="${r.max_val ?? ''}" style="width:100px;${['roi', 'profit'].includes(r.max_type) ? '' : 'display:none;'}"></div>
+                <div class="rep-ligne"><select name="max_type" onchange="this.form.max_val.style.display=['roi','profit','marge'].includes(this.value)?'':'none'">${objectifs(r.max_type, true)}</select><input type="number" name="max_val" step="0.01" value="${r.max_val ?? ''}" style="width:100px;${['roi', 'profit', 'marge'].includes(r.max_type) ? '' : 'display:none;'}"></div>
+            </fieldset>
+            <fieldset><legend>Pas de Buy Box affichée</legend>
+                <label class="rep-choix"><input type="radio" name="buybox_absente" value="rien"${chk(r.buybox_absente, 'rien')}> Suivre le FBA le moins cher</label>
+                <label class="rep-choix"><input type="radio" name="buybox_absente" value="baisser"${chk(r.buybox_absente, 'baisser')}> Baisser de 0,01 € à chaque passage jusqu'à ce qu'elle réapparaisse (jamais sous le plancher)</label>
             </fieldset>
             <fieldset><legend>Vitesse</legend>
                 <div class="rep-ligne"><label>Baisse max par passage <input type="number" name="baisse_max_pct" min="1" max="50" step="1" value="${r.baisse_max_pct}" style="width:70px;"> %</label><label>Hausse par passage <input type="number" name="hausse_pas_pct" min="1" max="20" step="1" value="${r.hausse_pas_pct}" style="width:70px;"> %</label></div>
+            </fieldset>
+            <fieldset><legend>Pause de nuit</legend>
+                <label class="rep-choix"><input type="checkbox" name="nuit_active"${r.nuit_active ? ' checked' : ''}> La nuit, mettre le prix au maximum (les concurrents dorment, les acheteurs de nuit paient plus)</label>
+                <div class="rep-ligne"><label>De <select name="nuit_debut">${heures(r.nuit_debut)}</select></label><label>à <select name="nuit_fin">${heures(r.nuit_fin)}</select></label></div>
+                <p class="kpi-sous" style="margin:4px 0 0;">Le matin, le prix redescend d'un coup vers la Buy Box, sans la limite de baisse par passage.</p>
+            </fieldset>
+            <fieldset><legend>Automatisations : passer le produit sur une autre règle</legend>
+                <div class="rep-ligne"><label>Si aucune vente depuis <input type="number" name="auto_sans_vente_jours" min="1" max="365" value="${r.auto_sans_vente_jours ?? ''}" style="width:70px;"> jours</label><select name="auto_sans_vente_regle" aria-label="Règle si aucune vente">${optsR(r.auto_sans_vente_regle)}</select></div>
+                <div class="rep-ligne"><label>Si le stock tombe à <input type="number" name="auto_stock_bas" min="0" max="999" value="${r.auto_stock_bas ?? ''}" style="width:70px;"> unité(s)</label><select name="auto_stock_regle" aria-label="Règle si stock bas">${optsR(r.auto_stock_regle)}</select></div>
+                <div class="rep-ligne"><label>Si le stock a plus de <input type="number" name="auto_age_jours" min="1" max="999" value="${r.auto_age_jours ?? ''}" style="width:70px;"> jours</label><select name="auto_age_regle" aria-label="Règle si stock ancien">${optsR(r.auto_age_regle)}</select></div>
+                <p class="kpi-sous" style="margin:4px 0 0;">« Aucune vente » compte depuis la dernière vente ou la dernière réception. ${autres.length ? '' : 'Créez d\'abord une deuxième règle pour pouvoir la choisir ici.'}</p>
             </fieldset>
             <div style="text-align:right;margin-top:12px;"><button type="submit" class="scan-button">Enregistrer</button></div>
         </form></div>`;
     m.style.display = 'flex';
     m.querySelector('input[name=nom]').focus();
 }
+function dupliquerRegle(id) {
+    const r = repRegles.find(x => x.id === id);
+    if (!r) return;
+    const { id: _i, user_id: _u, created_at: _c, par_defaut: _p, ...copie } = r;
+    editerRegle(null, { ...copie, nom: (r.nom + ' (copie)').slice(0, 60) });
+}
 async function enregistrerRegle(id) {
     const f = document.getElementById('rep-form'), v = (n) => f.elements[n];
     const num = (n) => { const x = parseFloat(String(v(n).value).replace(',', '.')); return isFinite(x) ? x : null; };
-    const ligne = { nom: v('nom').value.trim(), strategie: f.querySelector('input[name=strategie]:checked')?.value || 'aligner', ecart: num('ecart') || 0.01, ignorer_fbm: v('ignorer_fbm').checked,
-        min_type: v('min_type').value, min_val: num('min_val') ?? 0, max_type: v('max_type').value, max_val: ['roi', 'profit'].includes(v('max_type').value) ? num('max_val') : null,
-        baisse_max_pct: num('baisse_max_pct') || 10, hausse_pas_pct: num('hausse_pas_pct') || 3 };
-    if (['roi', 'profit'].includes(ligne.max_type) && !(ligne.max_val > ligne.min_val)) return toastError('Règle', 'Le maximum doit être plus grand que le minimum.');
+    const ent = (n) => { const x = parseInt(v(n).value, 10); return isFinite(x) ? x : null; };
+    const radio = (n, def) => f.querySelector(`input[name=${n}]:checked`)?.value || def;
+    const ligne = { nom: v('nom').value.trim(), strategie: radio('strategie', 'aligner'), ecart: num('ecart') || 0.01, ecart_type: v('ecart_type').value,
+        face_fbm: v('face_fbm').value, face_amazon: v('face_amazon').value, ignorer_fbm: v('face_fbm').value === 'ignorer',
+        vendeurs_exclus: v('vendeurs_exclus').value.trim().toUpperCase(),
+        min_type: v('min_type').value, min_val: num('min_val') ?? 0, max_type: v('max_type').value, max_val: ['roi', 'profit', 'marge'].includes(v('max_type').value) ? num('max_val') : null,
+        buybox_absente: radio('buybox_absente', 'rien'), baisse_max_pct: num('baisse_max_pct') || 10, hausse_pas_pct: num('hausse_pas_pct') || 3,
+        nuit_active: v('nuit_active').checked, nuit_debut: ent('nuit_debut') ?? 1, nuit_fin: ent('nuit_fin') ?? 5,
+        auto_sans_vente_jours: ent('auto_sans_vente_jours'), auto_sans_vente_regle: ent('auto_sans_vente_regle'),
+        auto_stock_bas: ent('auto_stock_bas'), auto_stock_regle: ent('auto_stock_regle'),
+        auto_age_jours: ent('auto_age_jours'), auto_age_regle: ent('auto_age_regle') };
+    if (ligne.max_type === ligne.min_type && !(ligne.max_val > ligne.min_val)) return toastError('Règle', 'Le maximum doit être plus grand que le minimum.');
+    if (ligne.min_type === 'marge' && ligne.min_val >= 80) return toastError('Règle', 'Une marge minimum de 80 % ou plus est impossible à tenir.');
+    if (ligne.nuit_active && ligne.nuit_debut === ligne.nuit_fin) return toastError('Règle', 'Choisissez deux heures différentes pour la pause de nuit.');
     if (!id) { const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (uid) ligne.user_id = uid; if (!repRegles.length) ligne.par_defaut = true; }
     const { error } = id ? await sb.from('repricer_regles').update(ligne).eq('id', id) : await sb.from('repricer_regles').insert(ligne);
     if (error) return toastError('Règle', error.message);
