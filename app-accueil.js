@@ -91,11 +91,12 @@ function afficherTuiles() {
         const L = (lib, val, cls) => `<dt>${lib}</dt><dd${cls ? ` class="${cls}"` : ''}>${val}</dd>`;
         return `<button type="button" class="tuile-periode${i === 0 ? ' principale' : ''}" onclick="ouvrirDetailPeriode(${i})" aria-label="${escapeHtml(t.titre)} : détail par produit">
             <span class="tuile-tete"><strong>${t.titre}</strong><span>${escapeHtml(t.dates)}</span></span>
+            <span class="tuile-lib">Ventes</span>
+            <span class="tuile-net tuile-ca">${approx}${fmtE0(c.ca)}</span>
             <span class="tuile-lib">Bénéfice net</span>
             <span class="tuile-net ${c.net < 0 ? 'neg' : ''}">${approx}${fmtE0(c.net)}</span>
             ${evo}
             <dl>
-                ${L('Ventes', approx + fmtE0(c.ca), 'fort')}
                 ${L('Cmd · unités', approx + Math.round(c.commandes).toLocaleString('fr-FR') + ' · ' + Math.round(c.unites).toLocaleString('fr-FR'))}
                 ${L('Frais Amazon', approx + fmtE0(-c.frais))}
                 ${typeof tvaDansBenefice === 'function' && tvaDansBenefice() ? L('TVA à reverser', approx + fmtE0(-c.tva)) : ''}
