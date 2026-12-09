@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // STOCK RADAR — Menu par sections et recherche globale (Ctrl K)
 //  · Le menu liste directement chaque page, rangée par section (Pilotage, Ventes, Stock, Achats,
-//    Prix, Argent, Réglages). Une section se replie ; celle de la page ouverte reste ouverte.
+//    Prix, Repricer, Argent, Réglages). Une section se replie ; celle de la page ouverte reste ouverte.
 //  · Ctrl K (ou un clic dans la barre de recherche) ouvre une recherche qui trouve pages, actions,
 //    produits, ventes, achats et fournisseurs ; flèches pour choisir, Entrée pour ouvrir.
 // ═══════════════════════════════════════════════════════════════════
@@ -12,6 +12,7 @@ const ICONES_MENU = {
     stock: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
     achats: '<path d="M6 6h15l-1.5 9h-12z"/><path d="M6 6L5 3H2"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',
     prix: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L3 13V3h10l7.6 7.6a2 2 0 010 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    repricer: '<path d="M21 12a9 9 0 01-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0115.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/><path d="M14.5 9.5a3 3 0 100 5M9 11h4M9 13h4"/>',
     argent: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
     reglages: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
 };
@@ -20,7 +21,8 @@ const MENU_SECTIONS = [
     { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
     { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
     { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
-    { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres'], ['repricer', 'Repricer']] },
+    { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },
+    { id: 'repricer', titre: 'Repricer', pages: [['repricer', 'Repricer France', 'menu-badge-repricer']] },
     { id: 'argent', titre: 'Argent', pages: [['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA & rentabilité'], ['tresorerie', 'Trésorerie']] },
     { id: 'reglages', titre: 'Réglages', pages: [['import-amazon', 'Synchro Amazon'], ['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']] },
 ];
@@ -127,7 +129,8 @@ function majBadgesMenu() {
     const b = document.getElementById('menu-badge-offres'); if (b) b.textContent = bb || '';
     MENU_SECTIONS.forEach(s => {
         const t = s.pages.reduce((n, p) => n + (p[2] ? parseInt(document.getElementById(p[2])?.textContent) || 0 : 0), 0);
-        const e = document.getElementById('menu-badge-section-' + s.id); if (e) e.textContent = t || '';
+        const on = s.pages.some(p => p[2] && document.getElementById(p[2])?.textContent === 'ON');
+        const e = document.getElementById('menu-badge-section-' + s.id); if (e) e.textContent = t || (on ? 'ON' : '');
     });
 }
 rendreMenu();

@@ -32,6 +32,7 @@ async function loadRepricer() {
     await chargerBb90();
     repCharge = true;
     repChargeUid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    majBadgeRepricer();
 }
 
 // Buy Box moyenne 90 jours : Keepa quand il a été relevé, sinon notre propre historique des offres, sinon la Buy Box du moment
@@ -220,6 +221,11 @@ function cocherTousRepricer(ok) {
 
 // ───────── Interrupteur, journal et bornes pour le serveur ─────────
 const repricerActif = () => !!(repReglage && repReglage.actif);
+function majBadgeRepricer() {
+    const b = document.getElementById('menu-badge-repricer');
+    if (b) { b.textContent = repricerActif() ? 'ON' : ''; b.title = repricerActif() ? 'Repricer activé' : ''; }
+    if (typeof majBadgesMenu === 'function') majBadgesMenu();
+}
 function blocInterrupteurRepricer() {
     const on = repricerActif();
     const passage = repReglage && repReglage.dernier_passage ? `Dernier passage ${new Date(repReglage.dernier_passage).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} : ${escapeHtml(repReglage.dernier_resume || '')}` : 'Aucun passage pour l\'instant.';
@@ -240,6 +246,7 @@ async function basculerRepricer(on, el) {
     const { data, error } = await sb.from('repricer_reglages').upsert({ user_id: uid, actif: !!on, maj: new Date().toISOString() }, { onConflict: 'user_id' }).select().single();
     if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
     repReglage = data;
+    majBadgeRepricer();
     toastSuccess('Repricer', on ? 'Activé : premier passage dans les 30 minutes' : 'Désactivé : plus aucun prix ne sera changé');
     displayRepricer();
 }
