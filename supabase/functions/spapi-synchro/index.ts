@@ -450,7 +450,9 @@ async function suiviOffres(token: string, taille = 60) {
         const nb = (p.Summary?.NumberOfOffers || []).reduce((s: number, x: any) => s + (x.OfferCount || 0), 0) || of.length;
         const bbPrix = bb ? prix(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null);
         const ligne = { user_id: compte().user, asin: p.ASIN, marketplace: FR, maj: new Date().toISOString(), buybox_prix: bbPrix, buybox_moi: bb ? !!(bb.MyOffer || (monId && bb.SellerId === monId)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null, mon_prix: moi ? prix(moi) : null, nb_offres: nb, nb_fba: fba.length, prix_min_fba: fba.length ? Math.min(...fba.map(prix)) : null, prix_min: of.length ? Math.min(...of.map(prix)) : null,
-          buybox_vendeur: bb?.SellerId || null, prix_min_fbm: fbm.length ? Math.min(...fbm.map(prix)) : null, amazon_present: of.some((o: any) => AMAZON_IDS.has(o.SellerId)) };
+          buybox_vendeur: bb?.SellerId || null, prix_min_fbm: fbm.length ? Math.min(...fbm.map(prix)) : null, amazon_present: of.some((o: any) => AMAZON_IDS.has(o.SellerId)),
+          // Détail compact des offres pour le repricer : vendeur, prix, FBA, Buy Box, avis, pays d'expédition, la mienne
+          offres_detail: of.slice(0, 12).map((o: any) => ({ v: o.SellerId || '', p: Math.round(prix(o) * 100) / 100, f: !!o.IsFulfilledByAmazon, bb: !!o.IsBuyBoxWinner, n: o.SellerFeedbackRating?.SellerPositiveFeedbackRating ?? null, a: o.SellerFeedbackRating?.FeedbackCount ?? null, c: o.ShipsFrom?.Country || '', m: !!(o.MyOffer || (monId && o.SellerId === monId)) })) };
         offres.push(ligne);
         const av: any = parAsin.get(p.ASIN);
         if (!av || av.buybox_moi !== ligne.buybox_moi || Number(av.buybox_prix) !== Number(ligne.buybox_prix) || Number(av.mon_prix) !== Number(ligne.mon_prix))

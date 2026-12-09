@@ -3821,6 +3821,7 @@ function updateDashboard() {
         if (typeof lignesAFairePilotage === 'function') lignesAFairePilotage(ligne);
         if (typeof lignesAFaireRecuperer === 'function') lignesAFaireRecuperer(ligne);
         if (typeof lignesAFaireOffres === 'function') lignesAFaireOffres(ligne);
+        if (typeof lignesAFaireRepricer === 'function') lignesAFaireRepricer(ligne);
         alertsDiv.innerHTML = lignes.length ? lignes.join('') : '<span class="kpi-sous">Rien à traiter pour le moment.</span>';
         const nbAT = document.getElementById('atraiter-nb');
         if (nbAT) nbAT.textContent = lignes.length || '';

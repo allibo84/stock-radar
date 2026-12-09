@@ -29,6 +29,7 @@ async function loadRepricer() {
     repProduits = new Map((r2.data || []).map(x => [x.asin + '|' + x.marketplace, x]));
     repReglage = (r3.data || [])[0] || null;
     await chargerStatsJour().catch(() => null);
+    if (typeof chargerPlanning === 'function' && (typeof planningFba === 'undefined' || planningFba === null)) await chargerPlanning().catch(() => null);
     repJournal = r4.data || [];
     await chargerBb90();
     repCharge = true;
@@ -93,19 +94,41 @@ function bornesRegle(regle, m, asin) {
     else if (regle.max_type === 'fixe') { const pm = repProduits.get(asin + '|' + REP_FR)?.prix_max || vmax; if (pm > 0) { plafond = pm; source = 'prix fixe'; } }
     else if (regle.max_type === 'bb90') { const b = repBb90.get(asin); if (b) { plafond = b.prix; source = `Buy Box moy. (${b.source})`; } }
     if (!(plafond > 0)) { plafond = null; source = source || 'pas de maximum connu'; }
-    if (plafond != null && plafond < plancher) { plafond = plancher; source += ' · sous le plancher'; }
-    return { plancher, plafond: plafond != null ? arr2(plafond) : null, source };
+    const alerte = plafond != null && plafond < plancher - 0.005;
+    if (alerte) { plafond = plancher; source += ' · ⚠ maximum sous le plancher'; }
+    return { plancher, plafond: plafond != null ? arr2(plafond) : null, source, alerte };
 }
 
 // ───────── Automatisations : la règle réellement appliquée ─────────
 // Sans vente depuis X jours, stock tombé à X unités, stock plus vieux que X jours → le produit passe sur une autre règle
-let repVentesAsin = null;
+let repVentesAsin = null, repV30 = null;
 function derniereVenteParAsin() {
     if (repVentesAsin) return repVentesAsin;
     const asinDe = new Map(products.map(p => [p.id, String(p.asin || '').toUpperCase()]));
     repVentesAsin = new Map();
     (typeof ventes !== 'undefined' ? ventes : []).forEach(v => { const a = asinDe.get(v.produit_id); if (!a) return; const d = new Date(v.date_vente || v.created_at).getTime(); if (d > (repVentesAsin.get(a) || 0)) repVentesAsin.set(a, d); });
     return repVentesAsin;
+}
+// Rapport d'ancienneté FBA (chargé par app-offres.js) : unités par tranche d'âge et jours de stock, par ASIN
+let repPlanning = null;
+function planningAsin(asin) {
+    if (!repPlanning) {
+        repPlanning = new Map();
+        const n = (o, k) => parseInt(o[k]) || 0, col = (o, re) => Object.keys(o).filter(k => re.test(k)).reduce((s, k) => s + n(o, k), 0);
+        (typeof planningFba !== 'undefined' && planningFba ? planningFba : []).forEach(o => {
+            const a = String(o.asin || '').toUpperCase(); if (!a) return;
+            const x = repPlanning.get(a) || { t: [0, 0, 0, 0, 0], jours: null };
+            [/^inv-age-0-to-90/, /^inv-age-91-to-180/, /^inv-age-181-to-270/, /^inv-age-271-to-365/, /^inv-age-365-plus/].forEach((re, i) => x.t[i] += col(o, re));
+            const j = parseFloat(String(o['days-of-supply'] || '').replace(',', '.'));
+            if (isFinite(j)) x.jours = Math.max(x.jours || 0, Math.round(j));
+            repPlanning.set(a, x);
+        });
+    }
+    const x = repPlanning.get(asin);
+    if (!x) return null;
+    // Unités dont la tranche d'âge dépasse X jours (tranches Amazon : 90, 180, 270, 365)
+    const fins = [90, 180, 270, 365, Infinity];
+    return { jours: x.jours, vieux: (X) => x.t.reduce((s, q, i) => s + (fins[i] > X ? q : 0), 0) };
 }
 function regleEffective(asin, g) {
     let r = regleDe(asin), raison = '';
@@ -114,11 +137,14 @@ function regleEffective(asin, g) {
     const recu = Math.max(0, ...cartes.map(p => new Date(p.date_ajout || 0).getTime()));
     const plusVieux = Math.min(...cartes.map(p => new Date(p.date_ajout || Date.now()).getTime()));
     const derVente = derniereVenteParAsin().get(asin) || 0;
+    const plan = planningAsin(asin);
     for (let i = 0; i < 3 && r; i++) {
         let suivante = null, pourquoi = '';
         if (r.auto_stock_bas != null && r.auto_stock_regle && g.stock <= Number(r.auto_stock_bas)) { suivante = r.auto_stock_regle; pourquoi = `stock à ${g.stock} unité(s)`; }
         else if (r.auto_sans_vente_jours > 0 && r.auto_sans_vente_regle && jours(Math.max(derVente, recu)) >= r.auto_sans_vente_jours) { suivante = r.auto_sans_vente_regle; pourquoi = `aucune vente depuis ${Math.floor(jours(Math.max(derVente, recu)))} j`; }
         else if (r.auto_age_jours > 0 && r.auto_age_regle && isFinite(plusVieux) && jours(plusVieux) >= r.auto_age_jours) { suivante = r.auto_age_regle; pourquoi = `stock de ${Math.floor(jours(plusVieux))} j`; }
+        else if (r.auto_vieux_jours > 0 && r.auto_vieux_regle && plan && plan.vieux(r.auto_vieux_jours) > 0) { suivante = r.auto_vieux_regle; pourquoi = `${plan.vieux(r.auto_vieux_jours)} unité(s) de plus de ${r.auto_vieux_jours} j chez Amazon`; }
+        else if (r.auto_jours_stock > 0 && r.auto_jours_stock_regle && plan && plan.jours != null && plan.jours > r.auto_jours_stock) { suivante = r.auto_jours_stock_regle; pourquoi = `${plan.jours} jours de stock selon Amazon`; }
         const n = suivante && repRegles.find(x => x.id === suivante);
         if (!n || n.id === r.id) break;
         raison = (raison ? raison + ' puis ' : '') + `${pourquoi} → « ${n.nom} »`;
@@ -134,36 +160,95 @@ function dansLaNuitRep(r) {
     const d = Number(r.nuit_debut) || 0, f = Number(r.nuit_fin) || 0;
     return d === f ? false : d < f ? h >= d && h < f : h >= d || h < f;
 }
-function deciderPrixRep(o, r, plancher, plafond) {
-    const mon = Number(o.mon_prix) || null, bb = Number(o.buybox_prix) || null;
-    const ecart = Number(r.ecart) || 0.01;
-    const sousBb = (p) => r.strategie !== 'dessous' ? p : r.ecart_type === 'pct' ? p * (1 - ecart / 100) : p - ecart;
-    const libEcart = r.ecart_type === 'pct' ? `${ecart} %` : fmtEur(ecart);
-    const hausse = (Number(r.hausse_pas_pct) || 3) / 100;
-    const exclus = new Set(String(r.vendeurs_exclus || '').split(/[\s,;]+/).filter(Boolean));
-    const bbV = String(o.buybox_vendeur || '');
-    let cible = null, raison = '';
+// Copie conforme du serveur (spapi-plus) : mêmes concurrents retenus, même anti-guerre, même vitesse de vente
+const REP_EUROPE = new Set(['FR', 'DE', 'IT', 'ES', 'NL', 'BE', 'LU', 'AT', 'PL', 'SE', 'DK', 'FI', 'IE', 'PT', 'CZ', 'SK', 'SI', 'HU', 'RO', 'BG', 'GR', 'HR', 'EE', 'LV', 'LT', 'CY', 'MT', 'GB', 'UK', 'CH', 'NO']);
+// Concurrents retenus par la règle (détail des offres) : null si le détail n'est pas encore relevé
+function concurrentsRetenusRep(o, r, guerre) {
+  const det = Array.isArray(o.offres_detail) ? o.offres_detail : null;
+  if (!det) return null;
+  const exclus = new Set(String(r.vendeurs_exclus || '').toUpperCase().split(/[\s,;]+/).filter(Boolean));
+  return det.filter((x) => !x.m && x.v && !exclus.has(x.v) && !(guerre && guerre.has(x.v))
+    && (x.f || r.face_fbm === 'suivre')
+    && !(REP_AMAZON.has(x.v) && r.face_amazon === 'laisser')
+    && !(Number(r.avis_min_pct) > 0 && x.n != null && !REP_AMAZON.has(x.v) && x.n < Number(r.avis_min_pct))
+    && !(r.hors_europe === 'ignorer' && x.c && !REP_EUROPE.has(String(x.c).toUpperCase())));
+}
+// Vendeurs en guerre des prix : au moins N baisses sur les X dernières heures
+function vendeursEnGuerreRep(r, suivi) {
+  const g = new Set();
+  if (!r.anti_guerre || !suivi) return g;
+  const depuis = Date.now() - (Number(r.anti_guerre_heures) || 24) * 36e5, n = Number(r.anti_guerre_baisses) || 3;
+  for (const [v, x] of Object.entries(suivi)) if ((x.b || []).filter((t) => t >= depuis).length >= n) g.add(v);
+  return g;
+}
+function deciderPrixSrv(o, r, plancher, plafond, opt = {}) {
+  const mon = Number(o.mon_prix) || null, bb = Number(o.buybox_prix) || null;
+  const ecart = Number(r.ecart) || 0.01;
+  const sousBb = (p) => r.strategie !== 'dessous' ? p : r.ecart_type === 'pct' ? p * (1 - ecart / 100) : p - ecart;
+  const libEcart = r.ecart_type === 'pct' ? `${ecart} %` : `${ecart} €`;
+  const hausse = (Number(r.hausse_pas_pct) || 3) / 100;
+  const bbVendeur = String(o.buybox_vendeur || '');
+  let cible = null, raison = '';
+  if (r.strategie === 'velocite' && Number(r.velocite_cible) > 0) {
+    // Vitesse de vente : on vise X ventes sur 30 jours, sans regarder les concurrents
+    if (!mon) return null;
+    const v = opt.v30 || 0, c = Number(r.velocite_cible);
+    if (v > c * 1.2) { cible = mon * (1 + hausse); raison = `vitesse : ${v} ventes / 30 j pour ${c} visées, on monte`; }
+    else if (v < c * 0.8) { cible = mon * (1 - hausse); raison = `vitesse : ${v} ventes / 30 j pour ${c} visées, on baisse`; }
+    else { cible = mon; raison = `vitesse dans l'objectif (${v} ventes / 30 j)`; }
+  } else {
+    const retenus = concurrentsRetenusRep(o, r, opt.guerre);
+    const seul = retenus ? !retenus.length : !o.prix_min_fba || (mon != null && Math.abs(Number(o.prix_min_fba) - mon) < 0.005 && o.buybox_moi);
     if (o.buybox_moi) {
-        if (plafond && mon && mon < plafond) { cible = Math.min(plafond, mon * (1 + hausse)); raison = `vous avez la Buy Box : on remonte vers ${fmtEur(plafond)}`; }
-        else { cible = mon; raison = 'vous avez la Buy Box au bon prix'; }
-    } else if (bb && REP_AMAZON.has(bbV) && r.face_amazon === 'laisser') {
-        cible = mon; raison = 'Amazon a la Buy Box : la règle ne le concurrence pas';
-    } else if (bb && !exclus.has(bbV) && (o.buybox_fba !== false || r.face_fbm === 'suivre')) {
-        cible = sousBb(bb); raison = r.strategie === 'dessous' ? `Buy Box concurrente ${fmtEur(bb)} − ${libEcart}` : `alignement sur la Buy Box ${fmtEur(bb)}`;
+      if (plafond && mon && mon < plafond) {
+        if (seul && r.seul_max) { cible = plafond; raison = 'Buy Box à vous et aucun concurrent retenu : prix au maximum'; }
+        else { cible = Math.min(plafond, mon * (1 + hausse)); raison = 'Buy Box à vous : on remonte vers le maximum'; }
+      } else { cible = mon; raison = 'Buy Box à vous au bon prix'; }
+    } else if (bb && REP_AMAZON.has(bbVendeur) && r.face_amazon === 'laisser') {
+      cible = mon; raison = 'Amazon a la Buy Box : la règle ne le concurrence pas';
+    } else if (retenus) {
+      const bbO = o.offres_detail.find((x) => x.bb);
+      if (bbO && retenus.includes(bbO)) { cible = sousBb(bbO.p); raison = r.strategie === 'dessous' ? `Buy Box concurrente ${bbO.p} € − ${libEcart}` : `alignement sur la Buy Box ${bbO.p} €`; }
+      else if (!bb && mon && r.buybox_absente === 'baisser') { cible = mon - 0.01; raison = 'pas de Buy Box affichée : baisse de 0,01 € jusqu\'à son retour'; }
+      else if (retenus.length) { const m = Math.min(...retenus.map((x) => x.p)); cible = sousBb(m); raison = `concurrent retenu le moins cher ${m} €${bbO ? ' (vendeur de la Buy Box écarté par la règle)' : ''}`; }
+      else if (mon) {
+        if (r.seul_max && plafond) { cible = plafond; raison = 'aucun concurrent retenu (seul, en rupture ou écartés) : prix au maximum'; }
+        else { cible = plafond && mon < plafond ? Math.min(plafond, mon * (1 + hausse)) : mon; raison = 'aucun concurrent retenu : on remonte doucement'; }
+      }
+      if (opt.guerre && opt.guerre.size) raison += ` · ${opt.guerre.size} vendeur(s) en guerre des prix ignoré(s)`;
+    } else if (bb && (o.buybox_fba !== false || r.face_fbm === 'suivre')) {
+      cible = sousBb(bb); raison = r.strategie === 'dessous' ? `Buy Box concurrente ${bb} € − ${libEcart}` : `alignement sur la Buy Box ${bb} €`;
     } else if (!bb && mon && r.buybox_absente === 'baisser') {
-        cible = mon - 0.01; raison = 'pas de Buy Box affichée : baisse de 0,01 € jusqu\'à son retour';
-    } else if (o.prix_min_fba && (!mon || Math.abs(o.prix_min_fba - mon) > 0.005)) {
-        cible = sousBb(Number(o.prix_min_fba)); raison = bb ? `Buy Box ignorée (FBM ou vendeur exclu) : FBA le moins cher ${fmtEur(o.prix_min_fba)}` : `FBA le moins cher ${fmtEur(o.prix_min_fba)}`;
+      cible = mon - 0.01; raison = 'pas de Buy Box affichée : baisse de 0,01 € jusqu\'à son retour';
+    } else if (o.prix_min_fba && (!mon || Math.abs(Number(o.prix_min_fba) - mon) > 0.005)) {
+      cible = sousBb(Number(o.prix_min_fba)); raison = bb ? `Buy Box en FBM ignorée : FBA le moins cher ${o.prix_min_fba} €` : `FBA le moins cher ${o.prix_min_fba} €`;
     } else if (mon) {
-        cible = plafond && mon < plafond ? Math.min(plafond, mon * (1 + hausse)) : mon; raison = 'pas de concurrent FBA moins cher';
+      if (r.seul_max && plafond) { cible = plafond; raison = 'pas de concurrent FBA : prix au maximum'; }
+      else { cible = plafond && mon < plafond ? Math.min(plafond, mon * (1 + hausse)) : mon; raison = 'pas de concurrent FBA moins cher'; }
     }
-    if (cible == null) return null;
-    let prix = cible, etat = 'ok';
-    if (prix < plancher) { prix = plancher; etat = 'plancher'; raison += ` · bloqué au plancher ${fmtEur(plancher)}`; }
-    if (plafond && prix > plafond) { prix = plafond; etat = 'plafond'; raison += ' · limité au maximum'; }
-    const bmax = Number(r.baisse_max_pct) || 10;
-    if (mon && prix < mon * (1 - bmax / 100)) { prix = Math.max(plancher, mon * (1 - bmax / 100)); raison += ` · baisse limitée à ${bmax} % par passage`; }
-    return { prix: arr2(prix), etat, raison };
+  }
+  if (cible == null) return null;
+  let prix = cible;
+  if (prix < plancher) { prix = plancher; raison += ` · bloqué au plancher ${plancher} €`; }
+  if (plafond && prix > plafond) { prix = plafond; raison += ' · limité au maximum'; }
+  const bmax = (Number(r.baisse_max_pct) || 10) / 100;
+  if (!opt.retourNuit && mon && prix < mon * (1 - bmax)) { prix = Math.max(plancher, mon * (1 - bmax)); raison += ` · baisse limitée à ${Math.round(bmax * 100)} % par passage`; }
+  if (opt.retourNuit) raison = 'fin de la pause de nuit · ' + raison;
+  return { prix: arr2(prix), raison };
+}
+function deciderPrixRep(o, r, plancher, plafond, opt = {}) {
+    const d = deciderPrixSrv(o, r, plancher, plafond, opt);
+    if (!d) return null;
+    return { ...d, etat: d.raison.includes('bloqué au plancher') ? 'plancher' : d.raison.includes('limité au maximum') ? 'plafond' : 'ok' };
+}
+function ventes30Asin(asin) {
+    if (!repV30) {
+        repV30 = new Map();
+        const asinDe = new Map(products.map(p => [p.id, String(p.asin || '').toUpperCase()]));
+        const depuis = Date.now() - 30 * 864e5;
+        (typeof ventes !== 'undefined' ? ventes : []).forEach(v => { if (new Date(v.date_vente || v.created_at).getTime() < depuis) return; const a = asinDe.get(v.produit_id); if (a) repV30.set(a, (repV30.get(a) || 0) + (Number(v.quantite) || 1)); });
+    }
+    return repV30.get(asin) || 0;
 }
 function decisionRepricer(o, g) {
     const eff = regleEffective(o.asin, g), regle = eff.regle;
@@ -172,10 +257,14 @@ function decisionRepricer(o, g) {
     const m = modeleProfit(g.produit, o.asin);
     if (!m) return { ...base, etat: 'sans-cout', raison: "pas de prix d'achat" };
     if (!(g.stock > 0)) return { ...base, etat: 'sans-stock', raison: 'plus de stock' };
-    const { plancher, plafond, source } = bornesRegle(regle, m, o.asin);
+    const { plancher, plafond, source, alerte } = bornesRegle(regle, m, o.asin);
+    const aff = repProduits.get(o.asin + '|' + REP_FR);
+    const guerre = vendeursEnGuerreRep(regle, aff?.concurrents);
+    base.guerre = guerre; base.alerteBornes = alerte;
+    if (aff && aff.actif === false) return { ...base, etat: 'coupe', raison: 'repricer coupé sur ce produit', plancher, plafond, source, m, prix: base.mon, change: 0 };
     let d;
     if (dansLaNuitRep(regle) && plafond) d = { prix: plafond, etat: 'nuit', raison: `pause de nuit (${regle.nuit_debut} h – ${regle.nuit_fin} h) : prix au maximum` };
-    else d = deciderPrixRep(o, regle, plancher, plafond);
+    else d = deciderPrixRep(o, regle, plancher, plafond, { guerre, v30: ventes30Asin(o.asin) });
     if (!d) return { ...base, etat: 'sans-prix', raison: 'prix inconnu', plancher, plafond, source, m };
     if (eff.raisonAuto) d.raison = `automatisation : ${eff.raisonAuto} · ${d.raison}`;
     const mon = base.mon;
@@ -186,7 +275,7 @@ function decisionRepricer(o, g) {
 }
 
 function lignesRepricer() {
-    repVentesAsin = null;
+    repVentesAsin = null; repV30 = null; repPlanning = null;
     const parAsin = new Map();
     products.filter(p => !p.vendu && p.asin).forEach(p => {
         const a = String(p.asin).toUpperCase();
@@ -286,6 +375,8 @@ async function displayRepricer() {
         ['plafond', 'Au maximum', d => d.etat === 'plafond'],
         ['auto', 'Automatisation', d => !!d.raisonAuto && d.etat !== 'sans-stock'],
         ['inchange', 'Déjà au bon prix', d => ['inchange', 'nuit'].includes(d.etat)],
+        ['alerte', '⚠ Maximum sous le plancher', d => !!d.alerteBornes && d.etat !== 'sans-stock'],
+        ['coupe', 'Coupés', d => d.etat === 'coupe'],
         ['probleme', 'À compléter', d => ['sans-cout', 'sans-prix', 'sans-regle'].includes(d.etat)],
         ['tous', 'Tous', d => d.etat !== 'sans-stock'],
     ];
@@ -327,10 +418,13 @@ function carteRegle(r, toutes) {
         r.auto_sans_vente_jours > 0 && r.auto_sans_vente_regle ? `sans vente ${r.auto_sans_vente_jours} j → ${nomR(r.auto_sans_vente_regle)}` : '',
         r.auto_stock_bas != null && r.auto_stock_regle ? `stock ≤ ${r.auto_stock_bas} → ${nomR(r.auto_stock_regle)}` : '',
         r.auto_age_jours > 0 && r.auto_age_regle ? `stock de ${r.auto_age_jours} j → ${nomR(r.auto_age_regle)}` : '',
+        r.auto_vieux_jours > 0 && r.auto_vieux_regle ? `unités Amazon > ${r.auto_vieux_jours} j → ${nomR(r.auto_vieux_regle)}` : '',
+        r.auto_jours_stock > 0 && r.auto_jours_stock_regle ? `> ${r.auto_jours_stock} jours de stock → ${nomR(r.auto_jours_stock_regle)}` : '',
     ].filter(Boolean);
     return `<div class="rep-regle${r.par_defaut ? ' defaut' : ''}">
         <div class="rep-regle-tete"><strong>${escapeHtml(r.nom)}</strong>${r.par_defaut ? '<span class="fiche-statut ok">par défaut</span>' : ''}</div>
-        <div class="kpi-sous">${r.strategie === 'aligner' ? "S'aligne sur la Buy Box" : `${r.ecart_type === 'pct' ? r.ecart + ' %' : fmtEur(r.ecart)} sous la Buy Box`} · FBM ${r.face_fbm === 'suivre' ? 'suivis' : 'ignorés'} · Amazon ${r.face_amazon === 'laisser' ? 'non concurrencé' : 'concurrencé'}</div>
+        <div class="kpi-sous">${r.strategie === 'velocite' ? `Vitesse de vente : ${r.velocite_cible} ventes / 30 j visées` : r.strategie === 'aligner' ? "S'aligne sur la Buy Box" : `${r.ecart_type === 'pct' ? r.ecart + ' %' : fmtEur(r.ecart)} sous la Buy Box`} · FBM ${r.face_fbm === 'suivre' ? 'suivis' : 'ignorés'} · Amazon ${r.face_amazon === 'laisser' ? 'non concurrencé' : 'concurrencé'}</div>
+        ${[r.anti_guerre ? `anti-guerre (${r.anti_guerre_baisses} baisses en ${r.anti_guerre_heures} h)` : '', r.seul_max ? 'seul : maximum direct' : '', r.avis_min_pct ? `avis ≥ ${r.avis_min_pct} %` : '', r.hors_europe === 'ignorer' ? 'hors Europe ignorés' : ''].filter(Boolean).length ? `<div class="kpi-sous">${[r.anti_guerre ? `anti-guerre (${r.anti_guerre_baisses} baisses en ${r.anti_guerre_heures} h)` : '', r.seul_max ? 'seul : maximum direct' : '', r.avis_min_pct ? `avis ≥ ${r.avis_min_pct} %` : '', r.hors_europe === 'ignorer' ? 'hors Europe ignorés' : ''].filter(Boolean).join(' · ')}</div>` : ''}
         <div class="kpi-sous">Min : <strong>${min}</strong> · Max : <strong>${max}</strong></div>
         <div class="kpi-sous">Baisse max ${r.baisse_max_pct} % · hausse ${r.hausse_pas_pct} % par passage${r.buybox_absente === 'baisser' ? ' · Buy Box absente : −0,01 €' : ''}${r.nuit_active ? ` · nuit ${r.nuit_debut} h – ${r.nuit_fin} h au maximum` : ''}</div>
         ${autos.length ? `<div class="kpi-sous">Automatisations : ${autos.join(' · ')}</div>` : ''}
@@ -346,7 +440,9 @@ function ligneRepricer(d, optsRegle) {
     const fixe = d.regle?.max_type === 'fixe' ? `<input type="number" step="0.01" min="0" class="rep-prixmax" value="${affecte?.prix_max ?? ''}" placeholder="max €" aria-label="Prix maximum" onchange="enregistrerPrixMax('${escapeHtml(o.asin)}', this.value)">` : '';
     return `<tr style="cursor:default;" class="rep-${d.etat}">
         <td><input type="checkbox" aria-label="Cocher ${escapeHtml(nom)}" ${repCoches.has(o.asin) ? 'checked' : ''} onchange="cocherRepricer('${escapeHtml(o.asin)}', this.checked)"></td>
-        <td class="c-prod"><div class="achat-nom">${escapeHtml(nom)}</div><div class="sous-prix">${escapeHtml(o.asin)}</div></td>
+        <td class="c-prod"><div class="achat-nom">${escapeHtml(nom)}</div><div class="sous-prix">${escapeHtml(o.asin)}</div>
+            <label class="rep-mini-inter" title="Repricer sur ce produit"><input type="checkbox" ${affecte?.actif === false ? '' : 'checked'} onchange="basculerProduitRepricer('${escapeHtml(o.asin)}', this.checked)" aria-label="Repricer actif sur ${escapeHtml(nom)}"> ${affecte?.actif === false ? 'coupé' : 'actif'}</label>
+            ${d.guerre && d.guerre.size ? `<div class="sous-prix" style="color:var(--danger);">⚔ ${d.guerre.size} vendeur(s) en guerre des prix ignoré(s)</div>` : ''}${d.alerteBornes ? '<div class="sous-prix" style="color:var(--danger);">⚠ maximum sous le plancher</div>' : ''}</td>
         <td class="num">${d.g.stock || 0}</td>
         <td class="num">${d.mon ? fmtEur(d.mon) : '—'}</td>
         <td class="num">${bb}</td>
@@ -421,8 +517,8 @@ async function sauverBornesRepricer(toutes) {
             const plafond = d.plafond != null ? d.plafond : null;
             const recent = ex && ex.bornes_maj && Date.now() - new Date(ex.bornes_maj).getTime() < 12 * 36e5;
             const autoId = d.auto ? d.auto.id : null;
-            if (ex && recent && Number(ex.plancher) === d.plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond && (ex.regle_auto_id ?? null) === autoId) continue;
-            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, plancher: d.plancher, plafond, regle_auto_id: autoId, raison_auto: d.raisonAuto || null, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
+            if (ex && recent && Number(ex.plancher) === d.plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond && (ex.regle_auto_id ?? null) === autoId && !!ex.alerte_bornes === !!d.alerteBornes) continue;
+            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, actif: ex?.actif ?? true, plancher: d.plancher, plafond, regle_auto_id: autoId, raison_auto: d.raisonAuto || null, alerte_bornes: !!d.alerteBornes, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
         }
         for (let i = 0; i < lignes.length; i += 200) {
             const { data, error } = await sb.from('repricer_produits').upsert(lignes.slice(i, i + 200), { onConflict: 'user_id,asin,marketplace' }).select();
@@ -430,6 +526,14 @@ async function sauverBornesRepricer(toutes) {
             (data || []).forEach(x => repProduits.set(x.asin + '|' + x.marketplace, x));
         }
     } finally { repBornesEnCours = false; }
+}
+// « À faire » : produits dont le maximum est passé sous le plancher (coût ou frais qui ont changé)
+function lignesAFaireRepricer(ligne) {
+    try {
+        if (!repricerActif()) return;
+        const n = [...repProduits.values()].filter(x => x.alerte_bornes && x.actif !== false).length;
+        if (n) ligne(n, 'warn', `Repricer : maximum sous le plancher sur ${n} produit${n > 1 ? 's' : ''}`, 'Le prix reste bloqué au plancher : revoyez le maximum de la règle ou le prix d\'achat', 'Voir', "switchTab('repricer');repFiltre='alerte';displayRepricer()");
+    } catch (e) { console.warn('À faire (repricer):', e); }
 }
 // Au chargement de Stock Radar : si le repricer est activé, on rafraîchit ses bornes sans ouvrir la page
 async function repricerFond() {
@@ -442,7 +546,7 @@ async function repricerFond() {
 // ───────── Enregistrements ─────────
 async function sauverAffectation(asin, champs) {
     const ex = repProduits.get(asin + '|' + REP_FR);
-    const ligne = { asin, marketplace: REP_FR, maj: new Date().toISOString(), regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, ...champs };
+    const ligne = { asin, marketplace: REP_FR, maj: new Date().toISOString(), regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, actif: ex?.actif ?? true, ...champs };
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
     if (uid) ligne.user_id = uid;
     const { data, error } = await sb.from('repricer_produits').upsert(ligne, { onConflict: 'user_id,asin,marketplace' }).select().single();
@@ -450,6 +554,7 @@ async function sauverAffectation(asin, champs) {
     repProduits.set(asin + '|' + REP_FR, data);
     return true;
 }
+async function basculerProduitRepricer(asin, on) { if (await sauverAffectation(asin, { actif: !!on })) { toastInfo('Repricer', on ? 'Réactivé sur ce produit' : 'Coupé sur ce produit : son prix ne bougera plus'); displayRepricer(); } }
 async function attribuerRegle(asin, id) { if (await sauverAffectation(asin, { regle_id: id ? Number(id) : null })) displayRepricer(); }
 async function enregistrerPrixMax(asin, v) { const n = parseFloat(String(v).replace(',', '.')); if (await sauverAffectation(asin, { prix_max: n > 0 ? n : null })) displayRepricer(); }
 async function attribuerRegleLot() {
@@ -476,7 +581,7 @@ async function supprimerRegle(id) {
 }
 
 // ───────── Formulaire de règle ─────────
-const REGLE_VIDE = { nom: '', strategie: 'aligner', ecart: 0.01, ecart_type: 'euro', min_type: 'roi', min_val: 25, max_type: 'bb90', max_val: null, face_fbm: 'ignorer', face_amazon: 'suivre', buybox_absente: 'rien', baisse_max_pct: 10, hausse_pas_pct: 3, nuit_active: false, nuit_debut: 1, nuit_fin: 5, auto_sans_vente_jours: null, auto_sans_vente_regle: null, auto_stock_bas: null, auto_stock_regle: null, auto_age_jours: null, auto_age_regle: null, vendeurs_exclus: '' };
+const REGLE_VIDE = { nom: '', strategie: 'aligner', ecart: 0.01, ecart_type: 'euro', min_type: 'roi', min_val: 25, max_type: 'bb90', max_val: null, face_fbm: 'ignorer', face_amazon: 'suivre', buybox_absente: 'rien', baisse_max_pct: 10, hausse_pas_pct: 3, nuit_active: false, nuit_debut: 1, nuit_fin: 5, auto_sans_vente_jours: null, auto_sans_vente_regle: null, auto_stock_bas: null, auto_stock_regle: null, auto_age_jours: null, auto_age_regle: null, vendeurs_exclus: '', anti_guerre: false, anti_guerre_baisses: 3, anti_guerre_heures: 24, seul_max: false, avis_min_pct: null, hors_europe: 'suivre', velocite_cible: null, auto_jours_stock: null, auto_jours_stock_regle: null, auto_vieux_jours: null, auto_vieux_regle: null };
 function editerRegle(id, modele) {
     const r = { ...REGLE_VIDE, ...(repRegles.find(x => x.id === id) || modele || {}) };
     let m = document.getElementById('rep-regle-modal');
@@ -495,8 +600,14 @@ function editerRegle(id, modele) {
             <fieldset><legend>Face à un concurrent qui a la Buy Box</legend>
                 <label class="rep-choix"><input type="radio" name="strategie" value="aligner"${chk(r.strategie, 'aligner')}> S'aligner au même prix</label>
                 <label class="rep-choix"><input type="radio" name="strategie" value="dessous"${chk(r.strategie, 'dessous')}> Passer en dessous de <input type="number" name="ecart" step="0.01" min="0.01" max="50" value="${r.ecart}" style="width:80px;"> <select name="ecart_type"><option value="euro"${sel(r.ecart_type, 'euro')}>€</option><option value="pct"${sel(r.ecart_type, 'pct')}>%</option></select></label>
+                <label class="rep-choix"><input type="radio" name="strategie" value="velocite"${chk(r.strategie, 'velocite')}> Vitesse de vente (marque propre, seul vendeur) : viser <input type="number" name="velocite_cible" min="1" max="10000" value="${r.velocite_cible ?? ''}" style="width:80px;"> ventes sur 30 jours</label>
+                <p class="kpi-sous" style="margin:0 0 6px 26px;">Ignore les concurrents : le prix monte si vous vendez plus que l'objectif, baisse si vous vendez moins (un changement par jour au plus, du pas de « hausse par passage »).</p>
                 <div class="rep-ligne"><label>Vendeurs FBM (sans Prime) <select name="face_fbm"><option value="ignorer"${sel(r.face_fbm, 'ignorer')}>les ignorer</option><option value="suivre"${sel(r.face_fbm, 'suivre')}>les suivre aussi</option></select></label></div>
                 <div class="rep-ligne"><label>Quand Amazon a la Buy Box <select name="face_amazon"><option value="suivre"${sel(r.face_amazon, 'suivre')}>le concurrencer</option><option value="laisser"${sel(r.face_amazon, 'laisser')}>ne pas bouger</option></select></label></div>
+                <div class="rep-ligne"><label>Ignorer les vendeurs sous <input type="number" name="avis_min_pct" min="0" max="100" value="${r.avis_min_pct ?? ''}" style="width:70px;"> % d'avis positifs</label></div>
+                <div class="rep-ligne"><label>Vendeurs qui expédient hors d'Europe <select name="hors_europe"><option value="suivre"${sel(r.hors_europe, 'suivre')}>les suivre</option><option value="ignorer"${sel(r.hors_europe, 'ignorer')}>les ignorer</option></select></label></div>
+                <label class="rep-choix"><input type="checkbox" name="anti_guerre"${r.anti_guerre ? ' checked' : ''}> Anti-guerre des prix : ne plus suivre un vendeur qui a baissé <input type="number" name="anti_guerre_baisses" min="2" max="20" value="${r.anti_guerre_baisses}" style="width:60px;"> fois en <input type="number" name="anti_guerre_heures" min="1" max="72" value="${r.anti_guerre_heures}" style="width:60px;"> h</label>
+                <label class="rep-choix"><input type="checkbox" name="seul_max"${r.seul_max ? ' checked' : ''}> Seul vendeur ou concurrents en rupture : passer au maximum d'un coup (au lieu de monter par paliers)</label>
                 <label>Vendeurs à ignorer (identifiants vendeur, séparés par un espace ou une virgule)<input type="text" name="vendeurs_exclus" value="${escapeHtml(r.vendeurs_exclus || '')}" placeholder="A1B2C3D4E5F6G7"></label>
             </fieldset>
             <fieldset><legend>Ne jamais descendre sous</legend>
@@ -521,7 +632,9 @@ function editerRegle(id, modele) {
                 <div class="rep-ligne"><label>Si aucune vente depuis <input type="number" name="auto_sans_vente_jours" min="1" max="365" value="${r.auto_sans_vente_jours ?? ''}" style="width:70px;"> jours</label><select name="auto_sans_vente_regle" aria-label="Règle si aucune vente">${optsR(r.auto_sans_vente_regle)}</select></div>
                 <div class="rep-ligne"><label>Si le stock tombe à <input type="number" name="auto_stock_bas" min="0" max="999" value="${r.auto_stock_bas ?? ''}" style="width:70px;"> unité(s)</label><select name="auto_stock_regle" aria-label="Règle si stock bas">${optsR(r.auto_stock_regle)}</select></div>
                 <div class="rep-ligne"><label>Si le stock a plus de <input type="number" name="auto_age_jours" min="1" max="999" value="${r.auto_age_jours ?? ''}" style="width:70px;"> jours</label><select name="auto_age_regle" aria-label="Règle si stock ancien">${optsR(r.auto_age_regle)}</select></div>
-                <p class="kpi-sous" style="margin:4px 0 0;">« Aucune vente » compte depuis la dernière vente ou la dernière réception. ${autres.length ? '' : 'Créez d\'abord une deuxième règle pour pouvoir la choisir ici.'}</p>
+                <div class="rep-ligne"><label>Si Amazon a des unités de plus de <input type="number" name="auto_vieux_jours" min="30" max="999" value="${r.auto_vieux_jours ?? ''}" style="width:70px;"> jours (frais de stockage longue durée)</label><select name="auto_vieux_regle" aria-label="Règle si unités anciennes chez Amazon">${optsR(r.auto_vieux_regle)}</select></div>
+                <div class="rep-ligne"><label>Si Amazon compte plus de <input type="number" name="auto_jours_stock" min="1" max="999" value="${r.auto_jours_stock ?? ''}" style="width:70px;"> jours de stock</label><select name="auto_jours_stock_regle" aria-label="Règle si trop de jours de stock">${optsR(r.auto_jours_stock_regle)}</select></div>
+                <p class="kpi-sous" style="margin:4px 0 0;">Les deux dernières lignes utilisent le rapport d'ancienneté FBA reçu chaque matin. « Aucune vente » compte depuis la dernière vente ou la dernière réception. ${autres.length ? '' : 'Créez d\'abord une deuxième règle pour pouvoir la choisir ici.'}</p>
             </fieldset>
             <div style="text-align:right;margin-top:12px;"><button type="submit" class="scan-button">Enregistrer</button></div>
         </form></div>`;
@@ -547,7 +660,12 @@ async function enregistrerRegle(id) {
         nuit_active: v('nuit_active').checked, nuit_debut: ent('nuit_debut') ?? 1, nuit_fin: ent('nuit_fin') ?? 5,
         auto_sans_vente_jours: ent('auto_sans_vente_jours'), auto_sans_vente_regle: ent('auto_sans_vente_regle'),
         auto_stock_bas: ent('auto_stock_bas'), auto_stock_regle: ent('auto_stock_regle'),
-        auto_age_jours: ent('auto_age_jours'), auto_age_regle: ent('auto_age_regle') };
+        auto_age_jours: ent('auto_age_jours'), auto_age_regle: ent('auto_age_regle'),
+        velocite_cible: ent('velocite_cible'), avis_min_pct: ent('avis_min_pct'), hors_europe: v('hors_europe').value,
+        anti_guerre: v('anti_guerre').checked, anti_guerre_baisses: ent('anti_guerre_baisses') || 3, anti_guerre_heures: ent('anti_guerre_heures') || 24, seul_max: v('seul_max').checked,
+        auto_vieux_jours: ent('auto_vieux_jours'), auto_vieux_regle: ent('auto_vieux_regle'),
+        auto_jours_stock: ent('auto_jours_stock'), auto_jours_stock_regle: ent('auto_jours_stock_regle') };
+    if (ligne.strategie === 'velocite' && !(ligne.velocite_cible > 0)) return toastError('Règle', 'Indiquez le nombre de ventes visées sur 30 jours.');
     if (ligne.max_type === ligne.min_type && !(ligne.max_val > ligne.min_val)) return toastError('Règle', 'Le maximum doit être plus grand que le minimum.');
     if (ligne.min_type === 'marge' && ligne.min_val >= 80) return toastError('Règle', 'Une marge minimum de 80 % ou plus est impossible à tenir.');
     if (ligne.nuit_active && ligne.nuit_debut === ligne.nuit_fin) return toastError('Règle', 'Choisissez deux heures différentes pour la pause de nuit.');
