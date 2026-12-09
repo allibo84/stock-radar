@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// STOCK RADAR — Synchro Amazon par l'API SP-API (côté serveur)
+// STOCK RADAR — Synchro Amazon par l'API SP-API (côté serveur), pour chaque compte (?compte=ab84 | izzie)
 // Lit Amazon côté serveur et dépose les données dans synchro_attente ; Stock Radar les applique
 // avec sa logique habituelle (anti-doublons, recalage prudent) dès qu'il est ouvert.
 //   ?action=demander_auto (tâche planifiée) puis ?action=collecter quelques minutes plus tard
@@ -8,13 +8,20 @@
 //   ?action=demander  → demande à Amazon les rapports inventaire FBA + commandes 3 jours
 //   ?action=lire&inv=ID&cmd=ID → si prêts, les télécharge et renvoie la comparaison
 //   ?action=envois / ?action=finances → comparaison des envois FBA, résumé des frais et indemnisations
-// Accès : Stock Radar connecté (compte AB84 ou admin) ou le serveur lui-même.
+// Accès : Stock Radar connecté (le compte lui-même ou admin) ou le serveur lui-même.
 // Ne renvoie jamais de jeton, de clé ni de données d'acheteur.
 // ═══════════════════════════════════════════════════════════════════
+import { AsyncLocalStorage } from 'node:async_hooks';
+// Comptes Amazon gérés : chaque appel travaille pour un seul compte (?compte=ab84 par défaut, ?compte=izzie)
+const COMPTES: Record<string, { user: string; prefixe: string }> = {
+  ab84: { user: '868f9ca7-0e6f-42dd-9bf6-9fb23af458bf', prefixe: 'SPAPI_AB84' },
+  izzie: { user: 'cf065991-4f0f-43f4-b42c-7be41daac896', prefixe: 'SPAPI_IZZIE' },
+};
+const ctxCompte = new AsyncLocalStorage<{ user: string; prefixe: string; nom: string }>();
+const compte = () => ctxCompte.getStore() || { ...COMPTES.ab84, nom: 'ab84' };
 const API = 'https://sellingpartnerapi-eu.amazon.com';
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 const SB_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const USER_AB84 = '868f9ca7-0e6f-42dd-9bf6-9fb23af458bf';
 const FR = 'A13V1IB3VIYZZH';
 const MARCHES_EU = [FR, 'A1PA6795UKMFR9', 'A1RKKUPIHCS9HS', 'APJ6JRA9NG5V4', 'A1805IZSGTT6HS', 'AMEN7PMS3EDWL', 'A1C3SOZRARQ6R3', 'A2NODRKZP88ZB9', 'A28R8C7NBKEWEA', 'A1F83G8C2ARO7P'];
 
@@ -23,7 +30,7 @@ const env = (k: string) => (Deno.env.get(k) || '').trim();
 async function jetonAcces(): Promise<string> {
   const r = await fetch('https://api.amazon.com/auth/o2/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: env('SPAPI_AB84_REFRESH_TOKEN'), client_id: env('SPAPI_AB84_CLIENT_ID'), client_secret: env('SPAPI_AB84_CLIENT_SECRET') }),
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: env(compte().prefixe + '_REFRESH_TOKEN'), client_id: env(compte().prefixe + '_CLIENT_ID'), client_secret: env(compte().prefixe + '_CLIENT_SECRET') }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw new Error(`Connexion Amazon refusée (${r.status} ${j.error || ''})`);
@@ -58,7 +65,7 @@ async function lireRapport(token: string, id: string): Promise<{ etat: string; t
 }
 
 function tableau(texte: string) {
-  const L = texte.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  const L = texte.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
   const h = L[0].split('\t').map(x => x.trim().toLowerCase());
   return { entetes: h, lignes: L.slice(1).map(l => { const x = l.split('\t'); const o: Record<string, string> = {}; h.forEach((k, i) => o[k] = (x[i] || '').trim()); return o; }) };
 }
@@ -93,8 +100,8 @@ async function comparerInventaire(texte: string) {
   }
   Object.values(A).forEach((x: any) => x.amazon = x.vendable + x.transfert + x.recherche + x.entrant);
 
-  const produits = await sbTout(`produits?select=id,asin,ean,qte_fba,vendu&user_id=eq.${USER_AB84}`);
-  const alias = await sbTout(`alias_produits?select=code,ean&user_id=eq.${USER_AB84}`).catch(() => []);
+  const produits = await sbTout(`produits?select=id,asin,ean,qte_fba,vendu&user_id=eq.${compte().user}`);
+  const alias = await sbTout(`alias_produits?select=code,ean&user_id=eq.${compte().user}`).catch(() => []);
   const aliasMap = new Map(alias.map((x: any) => [String(x.code).toUpperCase(), x.ean]));
   const actifs = produits.filter((p: any) => !p.vendu);
   const fiches = (a: string) => { const l = actifs.filter((p: any) => String(p.asin || '').toUpperCase() === a); const e = !l.length ? aliasMap.get(a) : ''; return e ? actifs.filter((p: any) => p.ean === e) : l; };
@@ -129,7 +136,7 @@ async function comparerInventaire(texte: string) {
 async function comparerCommandes(texte: string) {
   const { lignes } = tableau(texte);
   const depuis = new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10);
-  const ventes = await sbTout(`ventes?select=amazon_order_id&user_id=eq.${USER_AB84}&date_vente=gte.${depuis}&amazon_order_id=neq.`);
+  const ventes = await sbTout(`ventes?select=amazon_order_id&user_id=eq.${compte().user}&date_vente=gte.${depuis}&amazon_order_id=neq.`);
   const connues = new Set(ventes.map((v: any) => String(v.amazon_order_id).split('|')[0]));
   const parStatut: Record<string, number> = {}, parPays: Record<string, number> = {};
   const manquantes: any[] = [];
@@ -183,7 +190,7 @@ const versStockRadar = (e: any) => ({ shipmentId: e.ShipmentId, shipmentName: e.
 
 async function comparerEnvois(token: string) {
   const envois = await lireEnvois(token);
-  const sr = await sbTout(`envois_fba?select=shipment_id,statut,qte_envoyee,qte_recue&user_id=eq.${USER_AB84}`);
+  const sr = await sbTout(`envois_fba?select=shipment_id,statut,qte_envoyee,qte_recue&user_id=eq.${compte().user}`);
   const srMap = new Map(sr.map((x: any) => [x.shipment_id, x]));
   const diff: any[] = [];
   let identiques = 0, absents = 0;
@@ -229,7 +236,7 @@ async function resumerFinances(token: string) {
   for (const a of ev.AdjustmentEventList || []) { const t = a.AdjustmentType || '?'; indem[t] = indem[t] || { nb: 0, montant: 0 }; indem[t].nb++; indem[t].montant += eur(a.AdjustmentAmount); }
   const arr = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]).sort((a: any, b: any) => a[1] - b[1]));
   const depuis = apres.slice(0, 10);
-  const ventes = await sbTout(`ventes?select=amazon_order_id&user_id=eq.${USER_AB84}&date_vente=gte.${new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)}&amazon_order_id=neq.`);
+  const ventes = await sbTout(`ventes?select=amazon_order_id&user_id=eq.${compte().user}&date_vente=gte.${new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)}&amazon_order_id=neq.`);
   const connues = new Set(ventes.map((v: any) => String(v.amazon_order_id).split('|')[0]));
   return {
     periode: `depuis le ${depuis}`, pages_lues: pages + 1, types_evenements: Object.fromEntries(Object.entries(ev).filter(([, v]) => v.length).map(([k, v]) => [k, v.length])),
@@ -320,21 +327,21 @@ function planningCompact(texte: string) {
   return [garder.join('\t'), ...lignes.map(o => garder.map(h => o[h] || '').join('\t'))].join('\n');
 }
 
-// complet = false : commandes seules (synchro rapide toutes les 30 minutes, entre deux synchros complètes)
+// complet = false : commandes seules (synchro rapide entre deux synchros complètes)
 async function demanderAuto(token: string, complet = true) {
   const debut = new Date(Date.now() - (complet ? 3 : 1) * 864e5).toISOString();
   const rapports: Record<string, string> = {}, erreurs: string[] = [];
   if (!complet) {
     try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
     rapports.leger = '1';
-    const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
+    const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: compte().user, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
     return { id: l.id, rapports, erreurs };
   }
   try { rapports.inv = await demanderRapport(token, 'GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA', [FR]); } catch (e) { erreurs.push('inventaire : ' + (e as Error).message); }
   try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
   try { rapports.remb = await demanderRapport(token, 'GET_FBA_REIMBURSEMENTS_DATA', [FR], new Date(Date.now() - 60 * 864e5).toISOString()); } catch (e) { erreurs.push('remboursements : ' + (e as Error).message); }
   if (new Date().getUTCHours() === 6) { try { rapports.plan = await demanderRapport(token, 'GET_FBA_INVENTORY_PLANNING_DATA', [FR]); } catch (e) { erreurs.push('ancienneté du stock : ' + (e as Error).message); } }
-  const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
+  const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: compte().user, etat: 'demande', rapports, erreur: erreurs.join(' ; ') }]);
   return { id: ligne.id, rapports, erreurs };
 }
 
@@ -346,7 +353,7 @@ async function enregistrerEtiquettes(texte: string) {
   for (const o of lignes) {
     const sku = o['sku'], fnsku = o['fnsku'];
     if (!sku || !fnsku) continue;
-    vus.set(sku, { user_id: USER_AB84, sku, fnsku, asin: (o['asin'] || '').toUpperCase(), titre: (o['product-name'] || '').slice(0, 200), etat: etat(o['condition'] || ''), maj: new Date().toISOString() });
+    vus.set(sku, { user_id: compte().user, sku, fnsku, asin: (o['asin'] || '').toUpperCase(), titre: (o['product-name'] || '').slice(0, 200), etat: etat(o['condition'] || ''), maj: new Date().toISOString() });
   }
   const tout = [...vus.values()];
   for (let i = 0; i < tout.length; i += 500) await sbEcrire('POST', 'etiquettes_fba?on_conflict=user_id,sku', tout.slice(i, i + 500), 'resolution=merge-duplicates,return=minimal');
@@ -356,7 +363,7 @@ async function enregistrerEtiquettes(texte: string) {
 // Récupère les rapports prêts, ajoute les envois, et met le tout en attente pour Stock Radar
 async function collecter(token: string) {
   const depuis = new Date(Date.now() - 6 * 36e5).toISOString();
-  const lignes = await sbTout(`synchro_attente?select=id,rapports,erreur,created_at&user_id=eq.${USER_AB84}&etat=eq.demande&order=created_at.asc`);
+  const lignes = await sbTout(`synchro_attente?select=id,rapports,erreur,created_at&user_id=eq.${compte().user}&etat=eq.demande&order=created_at.asc`);
   const res: any[] = [];
   for (const l of lignes) {
     if (l.created_at < depuis) { await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'abandonne', erreur: (l.erreur ? l.erreur + ' ; ' : '') + 'rapports jamais prêts' }); continue; }
@@ -381,7 +388,7 @@ async function collecter(token: string) {
       continue;
     }
     // Un envoi déjà clôturé des deux côtés ne bouge plus : inutile de relire son contenu
-    const clos = new Set((await sbTout(`envois_fba?select=shipment_id&user_id=eq.${USER_AB84}&statut=eq.CLOSED`)).map((x: any) => x.shipment_id));
+    const clos = new Set((await sbTout(`envois_fba?select=shipment_id&user_id=eq.${compte().user}&statut=eq.CLOSED`)).map((x: any) => x.shipment_id));
     try { donnees.envois = (await lireEnvois(token, (e) => !(e.ShipmentStatus === 'CLOSED' && clos.has(e.ShipmentId)))).map(versStockRadar); } catch (e) { erreurs.push('envois : ' + (e as Error).message); }
     try { donnees.frais = await fraisReels(token); } catch (e) { erreurs.push('frais : ' + (e as Error).message); }
     if (erreurs.length) donnees.erreurs = erreurs;
@@ -395,9 +402,9 @@ async function collecter(token: string) {
 // Les ASIN encore en stock sont relevés à tour de rôle (les plus anciens relevés d'abord).
 // L'historique n'enregistre qu'un changement (Buy Box, prix) et garde 90 jours.
 async function suiviOffres(token: string, taille = 60) {
-  const prods = await sbTout(`produits?select=asin,qte_fba,qte_fbm,vendu&user_id=eq.${USER_AB84}&vendu=eq.false`);
+  const prods = await sbTout(`produits?select=asin,qte_fba,qte_fbm,vendu&user_id=eq.${compte().user}&vendu=eq.false`);
   const asins = [...new Set(prods.filter((p: any) => /^B0[A-Z0-9]{8}$/.test(String(p.asin || '').toUpperCase()) && ((p.qte_fba || 0) + (p.qte_fbm || 0)) > 0).map((p: any) => String(p.asin).toUpperCase()))];
-  const connus = await sbTout(`offres_amazon?select=asin,maj,buybox_prix,buybox_moi,mon_prix,nb_offres&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
+  const connus = await sbTout(`offres_amazon?select=asin,maj,buybox_prix,buybox_moi,mon_prix,nb_offres&user_id=eq.${compte().user}&marketplace=eq.${FR}`);
   const parAsin = new Map(connus.map((x: any) => [x.asin, x]));
   const lot = asins.sort((a, b) => String(parAsin.get(a)?.maj || '').localeCompare(String(parAsin.get(b)?.maj || ''))).slice(0, taille);
   const offres: any[] = [], histo: any[] = [], erreurs: string[] = [];
@@ -440,17 +447,17 @@ async function suiviOffres(token: string, taille = 60) {
         const fba = of.filter((o: any) => o.IsFulfilledByAmazon);
         const nb = (p.Summary?.NumberOfOffers || []).reduce((s: number, x: any) => s + (x.OfferCount || 0), 0) || of.length;
         const bbPrix = bb ? prix(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null);
-        const ligne = { user_id: USER_AB84, asin: p.ASIN, marketplace: FR, maj: new Date().toISOString(), buybox_prix: bbPrix, buybox_moi: bb ? !!(bb.MyOffer || (monId && bb.SellerId === monId)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null, mon_prix: moi ? prix(moi) : null, nb_offres: nb, nb_fba: fba.length, prix_min_fba: fba.length ? Math.min(...fba.map(prix)) : null, prix_min: of.length ? Math.min(...of.map(prix)) : null };
+        const ligne = { user_id: compte().user, asin: p.ASIN, marketplace: FR, maj: new Date().toISOString(), buybox_prix: bbPrix, buybox_moi: bb ? !!(bb.MyOffer || (monId && bb.SellerId === monId)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null, mon_prix: moi ? prix(moi) : null, nb_offres: nb, nb_fba: fba.length, prix_min_fba: fba.length ? Math.min(...fba.map(prix)) : null, prix_min: of.length ? Math.min(...of.map(prix)) : null };
         offres.push(ligne);
         const av: any = parAsin.get(p.ASIN);
         if (!av || av.buybox_moi !== ligne.buybox_moi || Number(av.buybox_prix) !== Number(ligne.buybox_prix) || Number(av.mon_prix) !== Number(ligne.mon_prix))
-          histo.push({ user_id: USER_AB84, asin: p.ASIN, marketplace: FR, buybox_prix: ligne.buybox_prix, buybox_moi: ligne.buybox_moi, mon_prix: ligne.mon_prix, nb_offres: nb });
+          histo.push({ user_id: compte().user, asin: p.ASIN, marketplace: FR, buybox_prix: ligne.buybox_prix, buybox_moi: ligne.buybox_moi, mon_prix: ligne.mon_prix, nb_offres: nb });
       }
   }
   if (offres.length) await sbEcrire('POST', 'offres_amazon?on_conflict=user_id,asin,marketplace', offres, 'resolution=merge-duplicates,return=minimal');
   if (histo.length) await sbEcrire('POST', 'offres_historique', histo, 'return=minimal');
   // 2. Fiches : titre et image principale (2 appels par seconde au plus)
-  const fiches = await sbTout(`fiches_amazon?select=asin,titre,image&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
+  const fiches = await sbTout(`fiches_amazon?select=asin,titre,image&user_id=eq.${compte().user}&marketplace=eq.${FR}`);
   const ficheDe = new Map(fiches.map((x: any) => [x.asin, x]));
   const majFiches: any[] = [];
   let changements = 0;
@@ -463,7 +470,7 @@ async function suiviOffres(token: string, taille = 60) {
       const principales = imgs.filter((x: any) => x.variant === 'MAIN').sort((a: any, b: any) => (b.width || 0) - (a.width || 0));
       const image = (principales[0] || imgs[0] || {}).link || '';
       const av: any = ficheDe.get(a);
-      const ligne: any = { user_id: USER_AB84, asin: a, marketplace: FR, titre: titre || av?.titre || '', image: image || av?.image || '', maj: new Date().toISOString() };
+      const ligne: any = { user_id: compte().user, asin: a, marketplace: FR, titre: titre || av?.titre || '', image: image || av?.image || '', maj: new Date().toISOString() };
       if (av && ((av.titre && titre && av.titre !== titre) || (av.image && image && av.image !== image))) {
         ligne.titre_precedent = av.titre; ligne.image_precedente = av.image; ligne.change_at = new Date().toISOString(); ligne.vu = false; changements++;
       }
@@ -476,7 +483,7 @@ async function suiviOffres(token: string, taille = 60) {
   if (avec.length) await sbEcrire('POST', 'fiches_amazon?on_conflict=user_id,asin,marketplace', avec, 'resolution=merge-duplicates,return=minimal');
   if (sans.length) await sbEcrire('POST', 'fiches_amazon?on_conflict=user_id,asin,marketplace', sans, 'resolution=merge-duplicates,return=minimal');
   // 3. Ménage : historique de plus de 90 jours
-  await sbEcrire('DELETE', `offres_historique?user_id=eq.${USER_AB84}&releve_at=lt.${new Date(Date.now() - 90 * 864e5).toISOString()}`, undefined, 'return=minimal').catch(() => null);
+  await sbEcrire('DELETE', `offres_historique?user_id=eq.${compte().user}&releve_at=lt.${new Date(Date.now() - 90 * 864e5).toISOString()}`, undefined, 'return=minimal').catch(() => null);
   return { asins_suivis: asins.length, vendeur_identifie: !!monId, mes_prix: monPrix.size, releves: offres.length, changements_historique: histo.length, fiches: majFiches.length, fiches_modifiees: changements, erreurs };
 }
 
@@ -484,9 +491,9 @@ async function suiviOffres(token: string, taille = 60) {
 // Seule l'adresse de l'image est gardée (hébergée par Amazon), rien n'est stocké chez Supabase.
 // Un ASIN sans image est retenté au bout de 7 jours.
 async function imagesManquantes(token: string, n = 30, force = false) {
-  const prods = await sbTout(`produits?select=asin&user_id=eq.${USER_AB84}`);
+  const prods = await sbTout(`produits?select=asin&user_id=eq.${compte().user}`);
   const asins = [...new Set(prods.map((p: any) => String(p.asin || '').trim().toUpperCase()).filter(a => /^B0[A-Z0-9]{8}$/.test(a)))];
-  const fiches = await sbTout(`fiches_amazon?select=asin,titre,image,maj&user_id=eq.${USER_AB84}&marketplace=eq.${FR}`);
+  const fiches = await sbTout(`fiches_amazon?select=asin,titre,image,maj&user_id=eq.${compte().user}&marketplace=eq.${FR}`);
   const ficheDe = new Map(fiches.map((x: any) => [x.asin, x]));
   const ilYa7j = new Date(Date.now() - 7 * 864e5).toISOString();
   const manquants = asins.filter(a => { const f: any = ficheDe.get(a); return !f || (!f.image && (force || String(f.maj || '') < ilYa7j)); });
@@ -514,16 +521,16 @@ async function imagesManquantes(token: string, n = 30, force = false) {
       if (image) break;
     }
     if (quota) { await pause(1500); continue; }     // rien d'enregistré : retenté au prochain passage
-    lignes.push({ user_id: USER_AB84, asin: a, marketplace: FR, titre: titre || '', image, maj: new Date().toISOString() });
+    lignes.push({ user_id: compte().user, asin: a, marketplace: FR, titre: titre || '', image, maj: new Date().toISOString() });
   }
   // Une fiche déjà connue sans image ne reçoit que l'image et la date (le titre suivi reste intact)
   const nouvelles = lignes.filter(l => !ficheDe.has(l.asin)), connues = lignes.filter(l => ficheDe.has(l.asin));
   if (nouvelles.length) await sbEcrire('POST', 'fiches_amazon?on_conflict=user_id,asin,marketplace', nouvelles, 'resolution=merge-duplicates,return=minimal');
-  for (const l of connues) await sbEcrire('PATCH', `fiches_amazon?user_id=eq.${USER_AB84}&marketplace=eq.${FR}&asin=eq.${l.asin}`, { image: l.image, maj: l.maj, ...((ficheDe.get(l.asin) as any)?.titre ? {} : { titre: l.titre }) }, 'return=minimal');
+  for (const l of connues) await sbEcrire('PATCH', `fiches_amazon?user_id=eq.${compte().user}&marketplace=eq.${FR}&asin=eq.${l.asin}`, { image: l.image, maj: l.maj, ...((ficheDe.get(l.asin) as any)?.titre ? {} : { titre: l.titre }) }, 'return=minimal');
   return { asins: asins.length, manquants: manquants.length, traites: lot.length, avec_image: lignes.filter(l => l.image).length, restants: Math.max(0, manquants.length - lot.length), erreurs };
 }
 
-// ───────── Qui a le droit d'appeler : Stock Radar connecté en admin / AB84, ou le serveur ─────────
+// ───────── Qui a le droit d'appeler : le compte lui-même, l'admin, ou le serveur ─────────
 async function autorise(req: Request) {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (!jwt) return false;
@@ -539,7 +546,7 @@ async function autorise(req: Request) {
   if (!r.ok) return false;
   const u = await r.json();
   if (!u?.id) return false;
-  if (u.id === USER_AB84) return true;
+  if (u.id === compte().user) return true;
   const a = await sbTout(`app_admins?select=user_id&user_id=eq.${u.id}`).catch(() => []);
   return a.length > 0;
 }
@@ -547,7 +554,13 @@ async function autorise(req: Request) {
 const CORS = { 'Access-Control-Allow-Origin': 'https://allibo84.github.io', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o, null, 2), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
 
-Deno.serve(async (req) => {
+Deno.serve((req) => {
+  const nom = new URL(req.url).searchParams.get('compte') || 'ab84';
+  const c = COMPTES[nom];
+  if (!c) return json({ erreur: 'compte inconnu' }, 400);
+  return ctxCompte.run({ ...c, nom }, () => traiter(req));
+});
+async function traiter(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (!(await autorise(req))) return json({ erreur: 'non autorisé' }, 401);
   const u = new URL(req.url);
@@ -580,12 +593,12 @@ Deno.serve(async (req) => {
     if (action === 'images') return json(await imagesManquantes(token, Math.min(180, parseInt(u.searchParams.get('n') || '150') || 150), u.searchParams.get('force') === '1'));
     if (action === 'demander_planning') {
       const rapports: Record<string, string> = { plan: await demanderRapport(token, 'GET_FBA_INVENTORY_PLANNING_DATA', [FR]), leger: '1' };
-      const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'demande', rapports, erreur: '' }]);
+      const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: compte().user, etat: 'demande', rapports, erreur: '' }]);
       return json({ id: l.id, rapports });
     }
     if (action === 'collecter') return json(await collecter(token));
     if (action === 'etiquettes') {          // codes FNSKU depuis le dernier inventaire FBA reçu
-      const [l] = await sbTout(`synchro_attente?select=donnees->>inventaire&user_id=eq.${USER_AB84}&donnees->>inventaire=not.is.null&order=created_at.desc&limit=1`);
+      const [l] = await sbTout(`synchro_attente?select=donnees->>inventaire&user_id=eq.${compte().user}&donnees->>inventaire=not.is.null&order=created_at.desc&limit=1`);
       const t = l && (l.inventaire || Object.values(l)[0]);
       return json({ etiquettes: t ? await enregistrerEtiquettes(String(t)) : 0 });
     }
@@ -605,12 +618,11 @@ Deno.serve(async (req) => {
     }
     if (action === 'frais_rattrapage') {   // frais réels des 30 derniers jours, mis en attente pour Stock Radar
       const frais = await fraisReels(token, Math.min(30, parseInt(u.searchParams.get('jours') || '30') || 30));
-      const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: USER_AB84, etat: 'pret', rapports: {}, donnees: { frais }, erreur: '' }]);
+      const [ligne] = await sbEcrire('POST', 'synchro_attente', [{ user_id: compte().user, etat: 'pret', rapports: {}, donnees: { frais }, erreur: '' }]);
       return json({ id: ligne.id, frais: frais.length });
     }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) {
     return json({ erreur: (e as Error).message }, 500);
   }
-});
-
+}

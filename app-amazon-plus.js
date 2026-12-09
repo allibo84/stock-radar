@@ -233,7 +233,7 @@ async function lancerScanAchat() {
     const z = document.getElementById('scan-achat-resultat');
     if (!code || !z) return;
     z.innerHTML = '<p class="kpi-sous">Recherche chez Amazon…</p>';
-    const { data, error } = await sb.functions.invoke('spapi-plus?action=scan', { body: { code } });
+    const { data, error } = await sb.functions.invoke('spapi-plus?action=scan&compte=' + compteAmazon(), { body: { code } });
     let msg = data?.erreur || '';
     if (error && !msg) { try { msg = (await error.context?.json())?.erreur || error.message; } catch (e) { msg = error.message; } }
     if (/NOT_FOUND|not found/i.test(msg)) { scanResultat = { code, trouves: 0, produits: [] }; afficherScanAchat(); return; }

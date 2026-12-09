@@ -3064,10 +3064,10 @@ async function preparerEstimationsFrais(lignes) {
         const liste = [...aDemander.values()].filter(x => x.prix > 0).slice(0, 300);
         for (let i = 0; i < liste.length; i += 60) {      // 60 ASIN par appel au serveur
             // Quota Amazon parfois dépassé : on patiente et on retente une fois, puis on passe au lot suivant
-            let { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste.slice(i, i + 60) } });
+            let { data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais&compte=' + compteAmazon(), { body: { articles: liste.slice(i, i + 60) } });
             if (error || !Array.isArray(data?.estimations)) {
                 await new Promise(r => setTimeout(r, 4000));
-                ({ data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais', { body: { articles: liste.slice(i, i + 60) } }));
+                ({ data, error } = await sb.functions.invoke('spapi-synchro?action=estimer_frais&compte=' + compteAmazon(), { body: { articles: liste.slice(i, i + 60) } }));
                 if (error || !Array.isArray(data?.estimations)) { console.warn('Barème Amazon indisponible pour un lot', error); continue; }
             }
             if (i + 60 < liste.length) await new Promise(r => setTimeout(r, 1500));

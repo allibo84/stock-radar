@@ -1,17 +1,24 @@
 // ═══════════════════════════════════════════════════════════════════
-// STOCK RADAR — Données Amazon complémentaires (SP-API, côté serveur)
+// STOCK RADAR — Données Amazon complémentaires (SP-API, côté serveur), pour chaque compte (?compte=ab84 | izzie)
 //   ?action=demander     rapports de la nuit : retours clients, grand livre FBA, frais de stockage, TVA
 //   ?action=collecter    récupère les rapports prêts → table rapports_plus
 //   ?action=argent       virements Amazon (groupes financiers), frais de services, coupons, promotions
 //   ?action=bsr          classement des ventes des produits en stock → bsr_historique
 //   ?action=offres_pays  Buy Box en Allemagne, Italie, Espagne (à tour de rôle) → offres_amazon
 //   ?action=scan (POST {code})  scan avant achat : fiche, Buy Box, classement, frais, droit de vendre
-// Accès : Stock Radar connecté (AB84 ou admin) ou les tâches planifiées. Aucune clé ni donnée d'acheteur renvoyée.
+// Accès : Stock Radar connecté (le compte lui-même ou admin) ou les tâches planifiées. Aucune clé ni donnée d'acheteur renvoyée.
 // ═══════════════════════════════════════════════════════════════════
+import { AsyncLocalStorage } from 'node:async_hooks';
+// Comptes Amazon gérés : chaque appel travaille pour un seul compte (?compte=ab84 par défaut, ?compte=izzie)
+const COMPTES: Record<string, { user: string; prefixe: string }> = {
+  ab84: { user: '868f9ca7-0e6f-42dd-9bf6-9fb23af458bf', prefixe: 'SPAPI_AB84' },
+  izzie: { user: 'cf065991-4f0f-43f4-b42c-7be41daac896', prefixe: 'SPAPI_IZZIE' },
+};
+const ctxCompte = new AsyncLocalStorage<{ user: string; prefixe: string; nom: string }>();
+const compte = () => ctxCompte.getStore() || { ...COMPTES.ab84, nom: 'ab84' };
 const API = 'https://sellingpartnerapi-eu.amazon.com';
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 const SB_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const U = '868f9ca7-0e6f-42dd-9bf6-9fb23af458bf';
 const FR = 'A13V1IB3VIYZZH', DE = 'A1PA6795UKMFR9', IT = 'APJ6JRA9NG5V4', ES = 'A1RKKUPIHCS9HS';
 const env = (k: string) => (Deno.env.get(k) || '').trim();
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -19,7 +26,7 @@ const jour = (n = 0) => new Date(Date.now() - n * 864e5).toISOString();
 
 async function jeton(): Promise<string> {
   const r = await fetch('https://api.amazon.com/auth/o2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: env('SPAPI_AB84_REFRESH_TOKEN'), client_id: env('SPAPI_AB84_CLIENT_ID'), client_secret: env('SPAPI_AB84_CLIENT_SECRET') }) });
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: env(compte().prefixe + '_REFRESH_TOKEN'), client_id: env(compte().prefixe + '_CLIENT_ID'), client_secret: env(compte().prefixe + '_CLIENT_SECRET') }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw new Error(`Connexion Amazon refusée (${r.status})`);
   return j.access_token;
@@ -44,10 +51,10 @@ async function sbEcrire(m: string, chemin: string, corps?: unknown, prefer = 're
   const r = await fetch(`${SB_URL}/rest/v1/${chemin}`, { method: m, headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', Prefer: prefer }, body: corps === undefined ? undefined : JSON.stringify(corps) });
   if (!r.ok) throw new Error(`Écriture ${chemin.split('?')[0]} : ${r.status} ${(await r.text()).slice(0, 200)}`);
 }
-const ranger = (type: string, champs: any) => sbEcrire('POST', 'rapports_plus?on_conflict=user_id,type', [{ user_id: U, type, maj: new Date().toISOString(), ...champs }], 'resolution=merge-duplicates,return=minimal');
+const ranger = (type: string, champs: any) => sbEcrire('POST', 'rapports_plus?on_conflict=user_id,type', [{ user_id: compte().user, type, maj: new Date().toISOString(), ...champs }], 'resolution=merge-duplicates,return=minimal');
 
 function tableau(texte: string) {
-  const L = texte.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  const L = texte.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
   if (!L.length) return { entetes: [] as string[], lignes: [] as Record<string, string>[] };
   const sep = L[0].includes('\t') ? '\t' : ',';
   const dec = (l: string) => sep === '\t' ? l.split('\t') : (l.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).map(x => x.replace(/,$/, '').replace(/^"|"$/g, '').replace(/""/g, '"'));
@@ -110,7 +117,7 @@ function resumerTva(texte: string) {
   return [...g.values()].map(x => ({ ...x, ht: Math.round(x.ht * 100) / 100, tva: Math.round(x.tva * 100) / 100 }));
 }
 async function collecter(t: string) {
-  const lignes = await sbTout(`rapports_plus?select=type,rapport_id,demande_at&user_id=eq.${U}&etat=eq.demande`);
+  const lignes = await sbTout(`rapports_plus?select=type,rapport_id,demande_at&user_id=eq.${compte().user}&etat=eq.demande`);
   const res: any = {};
   for (const l of lignes) {
     if (!l.rapport_id) continue;
@@ -172,7 +179,7 @@ async function argent(t: string) {
 
 // ───────── Produits en stock (ASIN) ─────────
 async function asinsEnStock() {
-  const p = await sbTout(`produits?select=asin,qte_fba,qte_fbm,qte_entrepot,vendu&user_id=eq.${U}&vendu=eq.false`);
+  const p = await sbTout(`produits?select=asin,qte_fba,qte_fbm,qte_entrepot,vendu&user_id=eq.${compte().user}&vendu=eq.false`);
   return [...new Set(p.filter((x: any) => /^B0[A-Z0-9]{8}$/.test(String(x.asin || '').toUpperCase()) && ((x.qte_fba || 0) + (x.qte_fbm || 0) + (x.qte_entrepot || 0)) > 0).map((x: any) => String(x.asin).toUpperCase()))];
 }
 
@@ -180,7 +187,7 @@ async function asinsEnStock() {
 async function bsr(t: string, n = 180) {
   const asins = await asinsEnStock();
   const auj = new Date().toISOString().slice(0, 10);
-  const deja = new Set((await sbTout(`bsr_historique?select=asin&user_id=eq.${U}&jour=eq.${auj}`)).map((x: any) => x.asin));
+  const deja = new Set((await sbTout(`bsr_historique?select=asin&user_id=eq.${compte().user}&jour=eq.${auj}`)).map((x: any) => x.asin));
   const lot = asins.filter(a => !deja.has(a)).slice(0, n);
   const lignes: any[] = [], erreurs: string[] = [];
   const debut = Date.now();
@@ -191,20 +198,20 @@ async function bsr(t: string, n = 180) {
       const sr = (j.salesRanks || [])[0] || {};
       const d = (sr.displayGroupRanks || [])[0], c = (sr.classificationRanks || [])[0];
       const r = d || c;
-      lignes.push({ user_id: U, asin: a, jour: auj, rang: r?.rank ?? null, categorie: r?.title || '' });
+      lignes.push({ user_id: compte().user, asin: a, jour: auj, rang: r?.rank ?? null, categorie: r?.title || '' });
     } catch (e) { if (erreurs.length < 3) erreurs.push(a + ' : ' + (e as Error).message.slice(0, 100)); }
     await pause(520);
   }
   if (lignes.length) await sbEcrire('POST', 'bsr_historique?on_conflict=user_id,asin,jour', lignes, 'resolution=merge-duplicates,return=minimal');
   // Ménage : 400 jours d'historique
-  await sbEcrire('DELETE', `bsr_historique?user_id=eq.${U}&jour=lt.${new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10)}`).catch(() => null);
+  await sbEcrire('DELETE', `bsr_historique?user_id=eq.${compte().user}&jour=lt.${new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10)}`).catch(() => null);
   return { en_stock: asins.length, releves: lignes.length, restants: Math.max(0, asins.length - deja.size - lignes.length), erreurs };
 }
 
 // ───────── Mon identifiant vendeur (pour la Buy Box et le droit de vendre) ─────────
 const prixOffre = (o: any) => (o?.ListingPrice?.Amount || 0) + (o?.Shipping?.Amount || 0);
 async function idVendeur(t: string): Promise<string> {
-  const p = await sbTout(`parametres_spapi?select=valeur&user_id=eq.${U}&cle=eq.vendeur_id`);
+  const p = await sbTout(`parametres_spapi?select=valeur&user_id=eq.${compte().user}&cle=eq.vendeur_id`);
   if (p[0]?.valeur) return p[0].valeur;
   // Déduit de mes offres en France : le vendeur dont le prix est le mien sur le plus d'ASIN
   const asins = (await asinsEnStock()).slice(0, 20);
@@ -219,7 +226,7 @@ async function idVendeur(t: string): Promise<string> {
     const m = mon.get(pl.ASIN); if (m != null && o.SellerId && Math.abs(prixOffre(o) - m) < 0.011) votes.set(o.SellerId, (votes.get(o.SellerId) || 0) + 1);
   } }
   const [id, nb] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0] || ['', 0];
-  if (id && nb >= 3) await sbEcrire('POST', 'parametres_spapi?on_conflict=user_id,cle', [{ user_id: U, cle: 'vendeur_id', valeur: id, maj: new Date().toISOString() }], 'resolution=merge-duplicates,return=minimal');
+  if (id && nb >= 3) await sbEcrire('POST', 'parametres_spapi?on_conflict=user_id,cle', [{ user_id: compte().user, cle: 'vendeur_id', valeur: id, maj: new Date().toISOString() }], 'resolution=merge-duplicates,return=minimal');
   return nb >= 3 ? id : '';
 }
 
@@ -228,7 +235,7 @@ async function offresPays(t: string) {
   const pays = [DE, IT, ES][Math.floor(Date.now() / 1800e3) % 3];
   const moi = await idVendeur(t).catch(() => '');
   const asins = await asinsEnStock();
-  const connus = await sbTout(`offres_amazon?select=asin,maj&user_id=eq.${U}&marketplace=eq.${pays}`);
+  const connus = await sbTout(`offres_amazon?select=asin,maj&user_id=eq.${compte().user}&marketplace=eq.${pays}`);
   const maj = new Map(connus.map((x: any) => [x.asin, x.maj]));
   const lot = asins.sort((a, b) => String(maj.get(a) || '').localeCompare(String(maj.get(b) || ''))).slice(0, 40);
   const lignes: any[] = [], erreurs: string[] = [];
@@ -242,7 +249,7 @@ async function offresPays(t: string) {
         const p = rep?.body?.payload; if (!p?.ASIN) continue;
         const of = p.Offers || [], bb = of.find((o: any) => o.IsBuyBoxWinner), fba = of.filter((o: any) => o.IsFulfilledByAmazon);
         const mien = of.find((o: any) => o.MyOffer || (moi && o.SellerId === moi));
-        lignes.push({ user_id: U, asin: p.ASIN, marketplace: pays, maj: new Date().toISOString(),
+        lignes.push({ user_id: compte().user, asin: p.ASIN, marketplace: pays, maj: new Date().toISOString(),
           buybox_prix: bb ? prixOffre(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null),
           buybox_moi: bb ? !!(bb.MyOffer || (moi && bb.SellerId === moi)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null,
           mon_prix: mien ? prixOffre(mien) : (monPrix.get(p.ASIN) ?? null),
@@ -358,13 +365,19 @@ async function autorise(req: Request) {
   if (!r.ok) return false;
   const u = await r.json();
   if (!u?.id) return false;
-  if (u.id === U) return true;
+  if (u.id === compte().user) return true;
   return (await sbTout(`app_admins?select=user_id&user_id=eq.${u.id}`).catch(() => [])).length > 0;
 }
 const CORS = { 'Access-Control-Allow-Origin': 'https://allibo84.github.io', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
 
-Deno.serve(async (req) => {
+Deno.serve((req) => {
+  const nom = new URL(req.url).searchParams.get('compte') || 'ab84';
+  const c = COMPTES[nom];
+  if (!c) return json({ erreur: 'compte inconnu' }, 400);
+  return ctxCompte.run({ ...c, nom }, () => traiter(req));
+});
+async function traiter(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (!(await autorise(req))) return json({ erreur: 'non autorisé' }, 401);
   const u = new URL(req.url), action = u.searchParams.get('action') || '';
@@ -378,4 +391,4 @@ Deno.serve(async (req) => {
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }
-});
+}

@@ -126,6 +126,9 @@ function getUserFilter() {
 // En mode admin qui consulte un autre compte → écrit sur ce compte
 // En mode admin "Tous" → écrit sur son propre compte
 // En mode utilisateur normal → écrit sur son propre compte
+// Compte Amazon (API) du compte Stock Radar affiché : ses fonctions serveur utilisent ses propres identifiants
+const COMPTES_AMAZON = { 'cf065991-4f0f-43f4-b42c-7be41daac896': 'izzie' };
+function compteAmazon() { return COMPTES_AMAZON[(typeof getUserFilter === 'function' && getUserFilter()) || currentUser?.id] || 'ab84'; }
 function getEffectiveUserId() {
     if (isAdmin && viewingUserId && viewingUserId !== currentUser?.id) return viewingUserId;
     return currentUser?.id || null;
