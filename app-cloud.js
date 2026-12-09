@@ -104,7 +104,7 @@ async function loadAllData() {
             (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve()).catch(e => console.warn('Réclamations:', e)),
             (typeof loadOffres === 'function' ? loadOffres() : Promise.resolve()).catch(e => console.warn('Offres:', e)),
         ]);
-        if (typeof loadAmazonPlus === 'function') loadAmazonPlus().catch(e => console.warn('Amazon plus:', e));
+        if (typeof loadAmazonPlus === 'function') loadAmazonPlus().catch(e => console.warn('Amazon plus:', e)).then(() => { if (typeof repricerFond === 'function') repricerFond(); });
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
     document.getElementById('main-content').style.display = 'block';
@@ -391,7 +391,7 @@ function setupRealtimeSync() {
 // ═══════ NAVIGATION ═══════
 const GROUPES_MENU = {
     'achats': [['achats', 'Achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
-    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['offres', 'Offres & Buy Box'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
+    'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['offres', 'Offres & Buy Box'], ['repricer', 'Repricer'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
     'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
@@ -444,6 +444,7 @@ function switchTab(tabName) {
     if (tabName === 'recuperer' && typeof displayRecuperer === 'function') displayRecuperer();
     if (tabName === 'fournitures') displayChargesAmazon();
     if (typeof afficherAmazonPlus === 'function') afficherAmazonPlus(tabName);
+    if (tabName === 'repricer' && typeof displayRepricer === 'function') displayRepricer();
     if (tabName === 'outils-export') loadSauvegardes();
 }
 

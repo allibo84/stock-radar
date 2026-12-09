@@ -1475,6 +1475,13 @@
         #scan-achat-camera-info { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center; color: #fff; background: rgba(0,0,0,.5); }
         @media (max-width: 768px) { #scan-achat-camera-btn { flex: 1 1 100%; min-height: 52px; font-size: 16px; } .scan-achat-camera { max-width: none; } }
         .rep-mode { border-left: 4px solid var(--warning, #d97706); }
+        .rep-mode.rep-actif { border-left-color: var(--success, #16a34a); }
+        .rep-interrupteur { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; min-height: 44px; }
+        .rep-interrupteur input { appearance: none; -webkit-appearance: none; width: 52px; height: 30px; border-radius: 15px; background: var(--border, #ccc); position: relative; cursor: pointer; transition: background .2s; margin: 0; }
+        .rep-interrupteur input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: left .2s; }
+        .rep-interrupteur input:checked { background: var(--success, #16a34a); }
+        .rep-interrupteur input:checked::after { left: 25px; }
+        .rep-interrupteur input:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: 2px; }
         .rep-regles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
         .rep-regle { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
         .rep-regle.defaut { border-color: var(--brand); }
@@ -2337,6 +2344,12 @@
                     <div id="anciennete-container"></div>
                 </div>
 
+                <!-- ══════ REPRICER ══════ -->
+                <div id="repricer" class="tab-content">
+                    <div class="section-header"><div><h2>Repricer</h2><div class="resume-ligne">Vos règles de prix en France. Désactivé d'office : activez-le ici quand vous voulez que Stock Radar change vos prix sur Amazon.</div></div></div>
+                    <div id="repricer-container"></div>
+                </div>
+
                 <!-- ══════ OFFRES & BUY BOX ══════ -->
                 <div id="offres" class="tab-content">
                     <div class="section-header">
@@ -2937,7 +2950,7 @@
     <script src="vendor/xlsx-0.20.3.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261209-3"></script>
+    <script src="app-cloud.js?v=20261209-4"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261209-1"></script>
     <script src="app-entrepot.js?v=20261208-12"></script>
@@ -2954,11 +2967,11 @@
     <script src="app-images.js?v=20261208-2"></script>
     <script src="app-accueil.js?v=20261209-1"></script>
     <script src="app-stock-fiches.js?v=20261208-4"></script>
-    <script src="app-menu.js?v=20261209-2"></script>
+    <script src="app-menu.js?v=20261209-3"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
     <script src="app-amazon-plus.js?v=20261209-2"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
-    <!-- Repricer en attente (désactivé à la demande de David le 09/12/2026) : <script src="app-repricer.js"></script> -->
+    <script src="app-repricer.js?v=20261209-3"></script>
     <script src="auth.js?v=20261209-3"></script>
     <script>
         if ("serviceWorker" in navigator) {

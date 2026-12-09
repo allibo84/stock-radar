@@ -5,6 +5,7 @@
 //   ?action=argent       virements Amazon (groupes financiers), frais de services, coupons, promotions
 //   ?action=bsr          classement des ventes des produits en stock → bsr_historique
 //   ?action=offres_pays  Buy Box en Allemagne, Italie, Espagne (à tour de rôle) → offres_amazon
+//   ?action=repricer     repricer automatique France (si activé dans Stock Radar) ; &essai=1 : simulation sans rien changer
 //   ?action=scan (POST {code})  scan avant achat : fiche, Buy Box, classement, frais, droit de vendre
 // Accès : Stock Radar connecté (le compte lui-même ou admin) ou les tâches planifiées. Aucune clé ni donnée d'acheteur renvoyée.
 // ═══════════════════════════════════════════════════════════════════
@@ -206,6 +207,98 @@ async function bsr(t: string, n = 180) {
   // Ménage : 400 jours d'historique
   await sbEcrire('DELETE', `bsr_historique?user_id=eq.${compte().user}&jour=lt.${new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10)}`).catch(() => null);
   return { en_stock: asins.length, releves: lignes.length, restants: Math.max(0, asins.length - deja.size - lignes.length), erreurs };
+}
+
+// ───────── Repricer automatique (France) ─────────
+// Interrupteur par compte (repricer_reglages.actif, désactivé d'office). Le plancher et le maximum de chaque produit
+// sont calculés par Stock Radar avec son propre calcul du bénéfice et rangés dans repricer_produits ; ici on ne fait
+// qu'appliquer la règle aux dernières offres relevées, sans jamais passer sous le plancher.
+const arr2 = (x: number) => Math.round(x * 100) / 100;
+function deciderPrix(o: any, r: any, plancher: number, plafond: number | null) {
+  const mon = Number(o.mon_prix) || null, bb = Number(o.buybox_prix) || null;
+  const sousBb = (p: number) => r.strategie === 'dessous' ? p - (Number(r.ecart) || 0.01) : p;
+  const hausse = (Number(r.hausse_pas_pct) || 3) / 100;
+  let cible: number | null = null, raison = '';
+  if (o.buybox_moi) {
+    if (plafond && mon && mon < plafond) { cible = Math.min(plafond, mon * (1 + hausse)); raison = 'Buy Box à vous : on remonte vers le maximum'; }
+    else { cible = mon; raison = 'Buy Box à vous au bon prix'; }
+  } else if (bb && (o.buybox_fba !== false || !r.ignorer_fbm)) {
+    cible = sousBb(bb); raison = r.strategie === 'dessous' ? `Buy Box concurrente ${bb} € − ${Number(r.ecart) || 0.01} €` : `alignement sur la Buy Box ${bb} €`;
+  } else if (o.prix_min_fba && (!mon || Math.abs(Number(o.prix_min_fba) - mon) > 0.005)) {
+    cible = sousBb(Number(o.prix_min_fba)); raison = `Buy Box en FBM ignorée : FBA le moins cher ${o.prix_min_fba} €`;
+  } else if (mon) {
+    cible = plafond && mon < plafond ? Math.min(plafond, mon * (1 + hausse)) : mon; raison = 'pas de concurrent FBA moins cher';
+  }
+  if (cible == null) return null;
+  let prix = cible;
+  if (prix < plancher) { prix = plancher; raison += ` · bloqué au plancher ${plancher} €`; }
+  if (plafond && prix > plafond) { prix = plafond; raison += ' · limité au maximum'; }
+  const bmax = (Number(r.baisse_max_pct) || 10) / 100;
+  if (mon && prix < mon * (1 - bmax)) { prix = Math.max(plancher, mon * (1 - bmax)); raison += ` · baisse limitée à ${Math.round(bmax * 100)} % par passage`; }
+  return { prix: arr2(prix), raison };
+}
+async function repricer(t: string, essai: boolean) {
+  const u = compte().user;
+  const reg = (await sbTout(`repricer_reglages?select=*&user_id=eq.${u}`))[0];
+  if (!reg?.actif && !essai) return { actif: false };
+  const regles = await sbTout(`repricer_regles?select=*&user_id=eq.${u}`);
+  const defaut = regles.find((r: any) => r.par_defaut) || regles[0];
+  const affect = new Map((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${FR}`)).map((x: any) => [x.asin, x]));
+  const offres = await sbTout(`offres_amazon?select=*&user_id=eq.${u}&marketplace=eq.${FR}`);
+  const skus = await sbTout(`etiquettes_fba?select=sku,asin,etat&user_id=eq.${u}`);
+  const prod = await sbTout(`produits?select=asin,qte_fba,qte_fbm&user_id=eq.${u}&vendu=eq.false`);
+  const stock = new Set(prod.filter((x: any) => ((x.qte_fba || 0) + (x.qte_fbm || 0)) > 0).map((x: any) => String(x.asin || '').toUpperCase()));
+  const moi = await idVendeur(t);
+  if (!moi) throw new Error('identifiant vendeur Amazon inconnu');
+  const maintenant = Date.now();
+  const decisions: any[] = [], ignores: Record<string, number> = {};
+  const passe = (k: string) => { ignores[k] = (ignores[k] || 0) + 1; };
+  for (const o of offres) {
+    const asin = String(o.asin).toUpperCase();
+    if (!stock.has(asin)) { passe('sans stock'); continue; }
+    const a: any = affect.get(asin);
+    const r = regles.find((x: any) => x.id === a?.regle_id) || defaut;
+    if (!r) { passe('aucune règle'); continue; }
+    if (!a || !(Number(a.plancher) > 0) || !a.bornes_maj || maintenant - new Date(a.bornes_maj).getTime() > 7 * 864e5) { passe('plancher à recalculer (ouvrir Stock Radar)'); continue; }
+    if (maintenant - new Date(o.maj).getTime() > 50 * 60e3) { passe('offres trop anciennes'); continue; }
+    if (!(Number(o.mon_prix) > 0)) { passe('mon prix inconnu'); continue; }
+    const d = deciderPrix(o, r, Number(a.plancher), Number(a.plafond) > 0 ? Number(a.plafond) : null);
+    if (!d || Math.abs(d.prix - Number(o.mon_prix)) < 0.01) { passe('déjà au bon prix'); continue; }
+    if (a.dernier_envoi && Math.abs(Number(a.dernier_prix) - d.prix) < 0.01 && maintenant - new Date(a.dernier_envoi).getTime() < 60 * 60e3) { passe('déjà envoyé, en attente chez Amazon'); continue; }
+    const s = skus.filter((x: any) => String(x.asin).toUpperCase() === asin && /neuf|new/i.test(x.etat || 'neuf')).map((x: any) => x.sku);
+    if (!s.length) { passe('SKU inconnu'); continue; }
+    decisions.push({ asin, skus: s, ancien: Number(o.mon_prix), nouveau: d.prix, raison: d.raison, plancher: Number(a.plancher), plafond: a.plafond });
+  }
+  const lot = decisions.slice(0, 40);
+  const resultats: any[] = [];
+  if (essai) {
+    // Vérifie l'accès en lecture aux fiches (rôle « Product Listing ») sans rien modifier
+    const sku = skus[0]?.sku;
+    let acces = 'aucun SKU';
+    if (sku) try { const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${FR}&includedData=summaries,offers`); acces = 'ok : ' + JSON.stringify(j.offers || []).slice(0, 200); } catch (e) { acces = (e as Error).message.slice(0, 200); }
+    return { essai: true, actif: !!reg?.actif, acces_fiches: acces, a_changer: lot, ignores };
+  }
+  for (const d of lot) {
+    for (const sku of d.skus) {
+      let statut = 'envoyé', message = '';
+      try {
+        const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${FR}&issueLocale=fr_FR`, { method: 'PATCH', body: JSON.stringify({ productType: 'PRODUCT', patches: [{ op: 'replace', path: '/attributes/purchasable_offer', value: [{ marketplace_id: FR, currency: 'EUR', our_price: [{ schedule: [{ value_with_tax: d.nouveau }] }] }] }] }) });
+        statut = j.status === 'ACCEPTED' ? 'accepté' : (j.status || 'inconnu').toLowerCase();
+        message = (j.issues || []).map((x: any) => x.message).join(' ; ').slice(0, 300);
+      } catch (e) { statut = 'erreur'; message = (e as Error).message.slice(0, 300); }
+      resultats.push({ asin: d.asin, sku, statut });
+      await sbEcrire('POST', 'repricer_journal', [{ user_id: u, asin: d.asin, sku, ancien: d.ancien, nouveau: d.nouveau, raison: d.raison, statut, message }]).catch(() => null);
+      await pause(250);
+    }
+    if (resultats.some(x => x.asin === d.asin && x.statut === 'accepté'))
+      await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${d.asin}&marketplace=eq.${FR}`, { dernier_prix: d.nouveau, dernier_envoi: new Date().toISOString() }).catch(() => null);
+  }
+  const ok = resultats.filter(x => x.statut === 'accepté').length, ko = resultats.length - ok;
+  const resume = lot.length ? `${ok} prix changé(s)${ko ? `, ${ko} refusé(s)` : ''}` : 'aucun prix à changer';
+  await sbEcrire('PATCH', `repricer_reglages?user_id=eq.${u}`, { dernier_passage: new Date().toISOString(), dernier_resume: resume }).catch(() => null);
+  // Ménage : journal de 90 jours
+  await sbEcrire('DELETE', `repricer_journal?user_id=eq.${u}&created_at=lt.${new Date(Date.now() - 90 * 864e5).toISOString()}`).catch(() => null);
+  return { actif: true, resume, resultats, ignores };
 }
 
 // ───────── Mon identifiant vendeur (pour la Buy Box et le droit de vendre) ─────────
@@ -410,6 +503,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'bsr') return json(await bsr(t, Math.min(250, parseInt(u.searchParams.get('n') || '180') || 180)));
     if (action === 'offres_pays') return json(await offresPays(t));
     if (action === 'keepa_stock') return json(await keepaStock());
+    if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1'));
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }

@@ -1,5 +1,9 @@
 // ═══════════════════════════════════════════════════════════════════
-// STOCK RADAR — Repricer (phase 1 : simulation, aucun prix n'est changé sur Amazon)
+// STOCK RADAR — Repricer France
+//  · Interrupteur par compte, désactivé d'office : tant qu'il est coupé, rien n'est changé sur Amazon (simulation)
+//  · Activé : le serveur applique les règles toutes les 30 minutes (spapi-plus ?action=repricer), jamais sous le plancher
+//  · Le plancher et le maximum de chaque produit sont calculés ici (même calcul du bénéfice que le reste de Stock Radar)
+//    et rangés dans repricer_produits, où le serveur les lit
 //  · Règles créées par l'utilisateur : s'aligner sur la Buy Box ou passer X € en dessous,
 //    minimum (ROI % ou profit €), maximum (ROI %, profit €, Buy Box moyenne 90 j ou prix fixe)
 //  · Une règle par produit et par pays (sinon la règle par défaut)
@@ -9,18 +13,25 @@
 const REP_FR = 'A13V1IB3VIYZZH';
 let repRegles = [], repProduits = new Map(), repFiltre = 'changer', repRecherche = '', repCoches = new Set(), repCharge = false;
 let repBb90 = new Map();   // asin → { prix, source }
+let repReglage = null, repJournal = [], repChargeUid = null;
 
 async function loadRepricer() {
     const uid = typeof getUserFilter === 'function' ? getUserFilter() : null;
     let q1 = sb.from('repricer_regles').select('*').order('par_defaut', { ascending: false }).order('created_at');
     let q2 = sb.from('repricer_produits').select('*');
     if (uid) { q1 = q1.eq('user_id', uid); q2 = q2.eq('user_id', uid); }
-    const [r1, r2] = await Promise.all([q1, q2]);
+    const uidEff = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    let q3 = sb.from('repricer_reglages').select('*'), q4 = sb.from('repricer_journal').select('*').order('created_at', { ascending: false }).limit(40);
+    if (uidEff) { q3 = q3.eq('user_id', uidEff); q4 = q4.eq('user_id', uidEff); }
+    const [r1, r2, r3, r4] = await Promise.all([q1, q2, q3, q4]);
     if (r1.error) { console.warn('Repricer :', r1.error.message); return; }
     repRegles = r1.data || [];
     repProduits = new Map((r2.data || []).map(x => [x.asin + '|' + x.marketplace, x]));
+    repReglage = (r3.data || [])[0] || null;
+    repJournal = r4.data || [];
     await chargerBb90();
     repCharge = true;
+    repChargeUid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
 }
 
 // Buy Box moyenne 90 jours : Keepa quand il a été relevé, sinon notre propre historique des offres, sinon la Buy Box du moment
@@ -131,7 +142,8 @@ function lignesRepricer() {
 async function displayRepricer() {
     const z = document.getElementById('repricer-container');
     if (!z) return;
-    if (!repCharge) { z.innerHTML = '<p class="kpi-sous">Chargement…</p>'; await loadRepricer(); }
+    const uidVu = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    if (!repCharge || repChargeUid !== uidVu) { z.innerHTML = '<p class="kpi-sous">Chargement…</p>'; await loadRepricer(); }
     const toutes = lignesRepricer();
     const n = (f) => toutes.filter(f).length;
     const FILTRES = [
@@ -148,11 +160,11 @@ async function displayRepricer() {
     const gain = toutes.filter(FILTRES[0][2]).reduce((s, d) => s + d.change, 0);
     const optsRegle = (sel) => repRegles.map(r => `<option value="${r.id}"${r.id === sel ? ' selected' : ''}>${escapeHtml(r.nom)}${r.par_defaut ? ' (défaut)' : ''}</option>`).join('');
     z.innerHTML = `
-        <div class="emp-panneau rep-mode"><strong>Mode simulation</strong> : Stock Radar calcule les prix qu'il mettrait, mais <strong>ne change rien sur Amazon</strong>. Vérifiez ses choix ; le passage en automatique se fera produit par produit, quand vous le déciderez.</div>
+        ${blocInterrupteurRepricer()}
         <div class="emp-panneau"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><h3 style="margin:0;">Mes règles</h3><button type="button" class="scan-button" onclick="editerRegle()">+ Nouvelle règle</button></div>
             <div class="rep-regles">${repRegles.map(r => carteRegle(r, toutes)).join('') || '<p class="kpi-sous">Aucune règle : créez-en une.</p>'}</div></div>
         <div class="emp-panneau">
-            <h3 style="margin:0 0 8px;">Simulation France <span class="kpi-sous">· ${toutes.filter(d => d.etat !== 'sans-stock').length} produits en stock avec une offre${gain ? ` · prix proposés : ${gain >= 0 ? '+' : ''}${fmtEur(gain)} au total` : ''}</span></h3>
+            <h3 style="margin:0 0 8px;">${repricerActif() ? 'Prix France' : 'Simulation France'} <span class="kpi-sous">· ${toutes.filter(d => d.etat !== 'sans-stock').length} produits en stock avec une offre${gain ? ` · prix proposés : ${gain >= 0 ? '+' : ''}${fmtEur(gain)} au total` : ''}</span></h3>
             <div class="pastilles" role="group" aria-label="Filtre">${FILTRES.map(([k, lib, fn]) => `<button type="button" class="pastille-pays" aria-pressed="${repFiltre === k}" onclick="repFiltre='${k}';displayRepricer()">${lib} · ${n(fn)}</button>`).join('')}</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center;">
                 <input type="search" class="search-input" style="max-width:260px;" placeholder="Rechercher un produit ou un ASIN" value="${escapeHtml(repRecherche)}" oninput="repRecherche=this.value;clearTimeout(window._repT);window._repT=setTimeout(displayRepricer,250)" aria-label="Rechercher">
@@ -164,8 +176,10 @@ async function displayRepricer() {
                 ${liste.slice(0, 300).map(d => ligneRepricer(d, optsRegle)).join('') || '<tr><td colspan="10" class="kpi-sous" style="text-align:center;padding:20px;">Rien ici.</td></tr>'}
             </tbody></table></div>
             ${liste.length > 300 ? `<p class="kpi-sous">300 premiers produits affichés sur ${liste.length} : affinez avec la recherche.</p>` : ''}
-            <p class="kpi-sous" style="margin-top:8px;">Les offres concurrentes sont relevées toutes les 30 minutes. Maximum « Buy Box moyenne 90 j » : Keepa quand sa clé est ajoutée, sinon l'historique relevé par Stock Radar depuis le 8 décembre.</p>
-        </div>`;
+            <p class="kpi-sous" style="margin-top:8px;">Les offres concurrentes sont relevées toutes les 30 minutes. Maximum « Buy Box moyenne 90 j » : Keepa, sinon l'historique relevé par Stock Radar depuis le 8 décembre.</p>
+        </div>
+        ${blocJournalRepricer()}`;
+    sauverBornesRepricer(toutes).catch(e => console.warn('Repricer bornes :', e));
 }
 function carteRegle(r, toutes) {
     const nb = toutes.filter(d => d.regle && d.regle.id === r.id && d.etat !== 'sans-stock').length;
@@ -202,6 +216,75 @@ function cocherRepricer(asin, ok) { if (ok) repCoches.add(asin); else repCoches.
 function cocherTousRepricer(ok) {
     document.querySelectorAll('#repricer-container .rep-table tbody input[type=checkbox]').forEach(c => { const a = c.getAttribute('onchange').match(/'([^']+)'/)?.[1]; if (a) ok ? repCoches.add(a) : repCoches.delete(a); });
     displayRepricer();
+}
+
+// ───────── Interrupteur, journal et bornes pour le serveur ─────────
+const repricerActif = () => !!(repReglage && repReglage.actif);
+function blocInterrupteurRepricer() {
+    const on = repricerActif();
+    const passage = repReglage && repReglage.dernier_passage ? `Dernier passage ${new Date(repReglage.dernier_passage).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} : ${escapeHtml(repReglage.dernier_resume || '')}` : 'Aucun passage pour l\'instant.';
+    return `<div class="emp-panneau rep-mode${on ? ' rep-actif' : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div><strong>Repricer automatique · France</strong><br>
+                <span class="kpi-sous">${on
+                    ? 'Activé : toutes les 30 minutes, Stock Radar change vos prix sur Amazon.fr selon vos règles, sans jamais passer sous le plancher.'
+                    : 'Désactivé : rien n\'est changé sur Amazon. Le tableau montre les prix que Stock Radar mettrait.'}</span>
+                ${on ? `<br><span class="kpi-sous">${passage}</span>` : ''}</div>
+            <label class="rep-interrupteur"><input type="checkbox" role="switch" ${on ? 'checked' : ''} onchange="basculerRepricer(this.checked, this)" aria-label="Activer le repricer automatique en France"><span>${on ? 'Activé' : 'Désactivé'}</span></label>
+        </div></div>`;
+}
+async function basculerRepricer(on, el) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    if (!uid) { if (el) el.checked = !on; return; }
+    if (on && !(await srConfirm('Activer le repricer automatique en France ?\n\nToutes les 30 minutes, Stock Radar changera vos prix sur Amazon.fr selon vos règles (plancher, maximum, baisse limitée par passage). Vous pouvez le couper à tout moment ici.', 'Repricer automatique', true))) { if (el) el.checked = false; return; }
+    const { data, error } = await sb.from('repricer_reglages').upsert({ user_id: uid, actif: !!on, maj: new Date().toISOString() }, { onConflict: 'user_id' }).select().single();
+    if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
+    repReglage = data;
+    toastSuccess('Repricer', on ? 'Activé : premier passage dans les 30 minutes' : 'Désactivé : plus aucun prix ne sera changé');
+    displayRepricer();
+}
+function blocJournalRepricer() {
+    if (!repJournal.length) return repricerActif() ? '<div class="emp-panneau"><h3 style="margin:0 0 6px;">Prix changés</h3><p class="kpi-sous">Aucun prix changé pour l\'instant.</p></div>' : '';
+    const nom = (a) => (products.find(p => String(p.asin || '').toUpperCase() === a) || {}).nom || a;
+    return `<div class="emp-panneau"><h3 style="margin:0 0 8px;">Prix changés</h3>
+        <div class="products-table"><table class="achats-table"><thead><tr><th>Quand</th><th>Produit</th><th class="num">Avant</th><th class="num">Après</th><th>Pourquoi</th><th>Amazon</th></tr></thead><tbody>
+        ${repJournal.slice(0, 40).map(j => `<tr style="cursor:default;"><td>${new Date(j.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td>
+            <td class="c-prod"><div class="achat-nom">${escapeHtml(nom(j.asin))}</div><div class="sous-prix">${escapeHtml(j.asin)} · ${escapeHtml(j.sku || '')}</div></td>
+            <td class="num">${j.ancien != null ? fmtEur(j.ancien) : '—'}</td><td class="num"><strong>${j.nouveau != null ? fmtEur(j.nouveau) : '—'}</strong></td>
+            <td class="rep-raison">${escapeHtml(j.raison || '')}</td>
+            <td><span class="fiche-statut ${j.statut === 'accepté' ? 'ok' : 'alerte'}">${escapeHtml(j.statut || '')}</span>${j.message ? `<div class="sous-prix">${escapeHtml(j.message)}</div>` : ''}</td></tr>`).join('')}
+        </tbody></table></div></div>`;
+}
+// Range le plancher et le maximum de chaque produit en stock pour le serveur (seulement ce qui a changé ou date de plus de 12 h)
+let repBornesEnCours = false;
+async function sauverBornesRepricer(toutes) {
+    if (repBornesEnCours) return;
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    if (!uid) return;
+    repBornesEnCours = true;
+    try {
+        const lignes = [];
+        for (const d of toutes) {
+            if (d.plancher == null || !(d.g.stock > 0)) continue;
+            const ex = repProduits.get(d.asin + '|' + REP_FR);
+            const plafond = d.plafond != null ? d.plafond : null;
+            const recent = ex && ex.bornes_maj && Date.now() - new Date(ex.bornes_maj).getTime() < 12 * 36e5;
+            if (ex && recent && Number(ex.plancher) === d.plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond) continue;
+            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, plancher: d.plancher, plafond, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
+        }
+        for (let i = 0; i < lignes.length; i += 200) {
+            const { data, error } = await sb.from('repricer_produits').upsert(lignes.slice(i, i + 200), { onConflict: 'user_id,asin,marketplace' }).select();
+            if (error) { console.warn('Repricer bornes :', error.message); break; }
+            (data || []).forEach(x => repProduits.set(x.asin + '|' + x.marketplace, x));
+        }
+    } finally { repBornesEnCours = false; }
+}
+// Au chargement de Stock Radar : si le repricer est activé, on rafraîchit ses bornes sans ouvrir la page
+async function repricerFond() {
+    try {
+        await loadRepricer();
+        if (repricerActif()) await sauverBornesRepricer(lignesRepricer());
+    } catch (e) { console.warn('Repricer :', e); }
 }
 
 // ───────── Enregistrements ─────────
