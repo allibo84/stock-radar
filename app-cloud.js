@@ -24,7 +24,7 @@ function toastWarning(title, msg) { showToast('warning', title, msg, 5000); }
 function toastInfo(title, msg)    { showToast('info',    title, msg); }
 
 // ── Async confirm dialog (replaces browser confirm()) ──
-function srConfirm(message, title = 'Confirmer', danger = false) {
+function srConfirm(message, title = 'Confirmer', danger = false, libelle = '') {
     return new Promise(resolve => {
         const existing = document.getElementById('sr-confirm-modal');
         if (existing) existing.remove();
@@ -32,7 +32,7 @@ function srConfirm(message, title = 'Confirmer', danger = false) {
         modal.id = 'sr-confirm-modal';
         modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9998;display:flex;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(2px);';
         const btnColor = danger ? 'var(--danger)' : 'var(--brand)';
-        const btnLabel = danger ? 'Supprimer' : 'Confirmer';
+        const btnLabel = libelle || (danger ? 'Supprimer' : 'Confirmer');
         modal.innerHTML = `
             <div style="background:var(--bg-elevated);border-radius:var(--radius-xl);padding:28px;max-width:420px;width:100%;border:1px solid var(--border);box-shadow:var(--shadow-lg);">
                 <div style="font-size:15px;font-weight:700;color:var(--text-1);margin-bottom:10px;">${escapeHtml(title)}</div>

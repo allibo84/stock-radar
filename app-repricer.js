@@ -482,7 +482,7 @@ function blocInterrupteurRepricer() {
 async function basculerRepricer(on, el) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
     if (!uid) { if (el) el.checked = !on; return; }
-    if (on && !(await srConfirm('Activer le repricer automatique en France ?\n\nToutes les 30 minutes, Stock Radar changera vos prix sur Amazon.fr selon vos règles (plancher, maximum, baisse limitée par passage). Vous pouvez le couper à tout moment ici.', 'Repricer automatique', true))) { if (el) el.checked = false; return; }
+    if (on && !(await srConfirm('Activer le repricer automatique en France ?\n\nToutes les 30 minutes, Stock Radar changera vos prix sur Amazon.fr selon vos règles (plancher, maximum, baisse limitée par passage). Vous pouvez le couper à tout moment ici.', 'Repricer automatique', false, 'Activer'))) { if (el) el.checked = false; return; }
     const { data, error } = await sb.from('repricer_reglages').upsert({ user_id: uid, actif: !!on, maj: new Date().toISOString() }, { onConflict: 'user_id' }).select().single();
     if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
     repReglage = data;
@@ -638,7 +638,8 @@ function editerRegle(id, modele) {
             </fieldset>
             <div style="text-align:right;margin-top:12px;"><button type="submit" class="scan-button">Enregistrer</button></div>
         </form></div>`;
-    m.style.display = 'flex';
+    m.style.display = 'block';
+    m.scrollTop = 0;
     m.querySelector('input[name=nom]').focus();
 }
 function dupliquerRegle(id) {
