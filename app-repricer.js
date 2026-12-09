@@ -425,7 +425,7 @@ function carteRegle(r, toutes) {
         <div class="rep-regle-tete"><strong>${escapeHtml(r.nom)}</strong>${r.par_defaut ? '<span class="fiche-statut ok">par défaut</span>' : ''}</div>
         <div class="kpi-sous">${r.strategie === 'velocite' ? `Vitesse de vente : ${r.velocite_cible} ventes / 30 j visées` : r.strategie === 'aligner' ? "S'aligne sur la Buy Box" : `${r.ecart_type === 'pct' ? r.ecart + ' %' : fmtEur(r.ecart)} sous la Buy Box`} · FBM ${r.face_fbm === 'suivre' ? 'suivis' : 'ignorés'} · Amazon ${r.face_amazon === 'laisser' ? 'non concurrencé' : 'concurrencé'}</div>
         ${[r.anti_guerre ? `anti-guerre (${r.anti_guerre_baisses} baisses en ${r.anti_guerre_heures} h)` : '', r.seul_max ? 'seul : maximum direct' : '', r.avis_min_pct ? `avis ≥ ${r.avis_min_pct} %` : '', r.hors_europe === 'ignorer' ? 'hors Europe ignorés' : ''].filter(Boolean).length ? `<div class="kpi-sous">${[r.anti_guerre ? `anti-guerre (${r.anti_guerre_baisses} baisses en ${r.anti_guerre_heures} h)` : '', r.seul_max ? 'seul : maximum direct' : '', r.avis_min_pct ? `avis ≥ ${r.avis_min_pct} %` : '', r.hors_europe === 'ignorer' ? 'hors Europe ignorés' : ''].filter(Boolean).join(' · ')}</div>` : ''}
-        <div class="kpi-sous">Min : <strong>${min}</strong> · Max : <strong>${max}</strong></div>
+        <div class="kpi-sous">${r.min_type === r.max_type && ['roi', 'marge'].includes(r.min_type) && r.max_val ? `Fenêtre : <strong>${r.min_type === 'marge' ? 'marge' : 'ROI'} entre ${r.min_val} et ${r.max_val} %</strong>` : r.min_type === 'profit' && r.max_type === 'profit' && r.max_val ? `Fenêtre : <strong>profit entre ${fmtEur(r.min_val)} et ${fmtEur(r.max_val)}</strong>` : `Min : <strong>${min}</strong> · Max : <strong>${max}</strong>`}</div>
         <div class="kpi-sous">Baisse max ${r.baisse_max_pct} % · hausse ${r.hausse_pas_pct} % par passage${r.buybox_absente === 'baisser' ? ' · Buy Box absente : −0,01 €' : ''}${r.nuit_active ? ` · nuit ${r.nuit_debut} h – ${r.nuit_fin} h au maximum` : ''}</div>
         ${autos.length ? `<div class="kpi-sous">Automatisations : ${autos.join(' · ')}</div>` : ''}
         <div class="kpi-sous">${nb} produit(s)</div>
@@ -610,6 +610,12 @@ function editerRegle(id, modele) {
                 <label class="rep-choix"><input type="checkbox" name="seul_max"${r.seul_max ? ' checked' : ''}> Seul vendeur ou concurrents en rupture : passer au maximum d'un coup (au lieu de monter par paliers)</label>
                 <label>Vendeurs à ignorer (identifiants vendeur, séparés par un espace ou une virgule)<input type="text" name="vendeurs_exclus" value="${escapeHtml(r.vendeurs_exclus || '')}" placeholder="A1B2C3D4E5F6G7"></label>
             </fieldset>
+            <fieldset class="rep-fenetre"><legend>Fenêtre de prix : le repricer reste bloqué entre ces deux limites</legend>
+                <div class="rep-ligne"><label>Entre <input type="number" name="fen_min" step="0.1" value="${r.min_type === r.max_type && ['roi', 'marge', 'profit'].includes(r.min_type) ? r.min_val : ''}" style="width:80px;" oninput="remplirFenetreRep(this.form)"></label>
+                    <label>et <input type="number" name="fen_max" step="0.1" value="${r.min_type === r.max_type && ['roi', 'marge', 'profit'].includes(r.min_type) ? (r.max_val ?? '') : ''}" style="width:80px;" oninput="remplirFenetreRep(this.form)"></label>
+                    <select name="fen_type" aria-label="Unité de la fenêtre" onchange="remplirFenetreRep(this.form)"><option value="marge"${sel(r.min_type === r.max_type ? r.min_type : 'marge', 'marge')}>% de marge</option><option value="roi"${sel(r.min_type === r.max_type ? r.min_type : '', 'roi')}>% de ROI</option><option value="profit"${sel(r.min_type === r.max_type ? r.min_type : '', 'profit')}>€ de profit par unité</option></select></div>
+                <p class="kpi-sous" style="margin:0;">Exemple : entre 11 et 18 % de marge. La marge, c'est le bénéfice divisé par le prix de vente. Ce raccourci remplit les deux cases ci-dessous ; vous pouvez aussi les régler séparément (par exemple un maximum à la Buy Box moyenne 90 jours).</p>
+            </fieldset>
             <fieldset><legend>Ne jamais descendre sous</legend>
                 <div class="rep-ligne"><select name="min_type">${objectifs(r.min_type, false)}</select><input type="number" name="min_val" step="0.01" required value="${r.min_val}" style="width:100px;"></div>
             </fieldset>
@@ -641,6 +647,12 @@ function editerRegle(id, modele) {
     m.style.display = 'block';
     m.scrollTop = 0;
     m.querySelector('input[name=nom]').focus();
+}
+// Raccourci « fenêtre » : remplit le minimum et le maximum avec la même unité
+function remplirFenetreRep(f) {
+    const t = f.elements.fen_type.value, mi = f.elements.fen_min.value, ma = f.elements.fen_max.value;
+    if (mi !== '') { f.elements.min_type.value = t; f.elements.min_val.value = mi; }
+    if (ma !== '') { f.elements.max_type.value = t; f.elements.max_val.value = ma; f.elements.max_val.style.display = ''; }
 }
 function dupliquerRegle(id) {
     const r = repRegles.find(x => x.id === id);
