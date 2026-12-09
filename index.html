@@ -2268,7 +2268,8 @@
                         <input type="text" class="search-input" id="reassort-search" placeholder="Rechercher un produit, EAN, ASIN…" oninput="displayReassort()">
                         <select class="search-input" id="reassort-tri" onchange="displayReassort()" style="max-width:240px;">
                             <option value="urgence">Le plus urgent d'abord</option><option value="v30">Plus vendus sur 30 jours</option><option value="suggestion">Plus grosse quantité à commander</option><option value="stock">Plus de stock</option><option value="derniere">Vente la plus récente</option>
-                        <option value="valeur">Valeur à commander</option><option value="perdu">Ventes perdues</option></select>
+                        <option value="valeur">Valeur à commander</option><option value="perdu">Ventes perdues</option><option value="fournisseur">Par fournisseur</option></select>
+                        <select class="search-input" id="reassort-fournisseur" onchange="displayReassort()" style="max-width:240px;" aria-label="Filtrer par fournisseur"><option value="">Tous les fournisseurs</option></select>
                     </div></div>
                     <div id="reassort-container"></div>
                 </div>
@@ -2938,7 +2939,7 @@
     <script src="config.js?v=20261208-11"></script>
     <script src="app-cloud.js?v=20261209-2"></script>
     <script src="app-devises.js?v=20261208-11"></script>
-    <script src="app-analyse.js?v=20261208-12"></script>
+    <script src="app-analyse.js?v=20261209-1"></script>
     <script src="app-entrepot.js?v=20261208-12"></script>
     <script src="app-retours.js?v=20261208-11"></script>
     <script src="app-tva.js?v=20261208-11"></script>

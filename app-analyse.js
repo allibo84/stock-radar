@@ -151,7 +151,7 @@ function calculerReassort() {
     const { groupes, cleVente } = indexReferences();
     const d7 = ilYA(7), d14 = ilYA(14), d30 = ilYA(30), d90 = ilYA(90), d180 = ilYA(180);
     const st = new Map();
-    const vide = () => ({ v7: 0, v14: 0, v30: 0, v90: 0, v180: 0, r90: 0, derniere: '', enCommande: 0, dernierAchat: null, benef90: 0, qBenef90: 0 });
+    const vide = () => ({ v7: 0, v14: 0, v30: 0, v90: 0, v180: 0, r90: 0, derniere: '', enCommande: 0, dernierAchat: null, benef90: 0, qBenef90: 0, fourn: new Map() });
     const get = (cle) => { if (!st.has(cle)) st.set(cle, vide()); return st.get(cle); };
     ventes.forEach(v => {
         const cle = cleVente(v); if (!cle) return;
@@ -180,6 +180,16 @@ function calculerReassort() {
             const s = get(cle);
             if (!a.recu) s.enCommande += achatReste(a);
             if (!s.dernierAchat || String(a.date_achat || '') > String(s.dernierAchat.date_achat || '')) s.dernierAchat = a;
+            // Tous les fournisseurs chez qui la référence a été achetée : dernier prix, prix le plus bas, date
+            const nomF = String(a.fournisseur_nom || '').trim();
+            if (nomF) {
+                const x = s.fourn.get(nomF) || { nom: nomF, id: a.fournisseur_id, date: '', prix: null, min: null, n: 0 };
+                const pa = a.prix_ttc > 0 ? a.prix_ttc : null;
+                x.n++;
+                if (String(a.date_achat || '') >= x.date) { x.date = String(a.date_achat || ''); if (pa) x.prix = pa; }
+                if (pa && (x.min == null || pa < x.min)) x.min = pa;
+                s.fourn.set(nomF, x);
+            }
         });
     });
     const lignes = [];
@@ -243,18 +253,29 @@ function displayReassort() {
     else if (reassortFiltre === 'urgent') liste = liste.filter(l => l.jours < 7 && l.stock > 0);
     else if (reassortFiltre !== 'tous') liste = liste.filter(l => l.statut === reassortFiltre);
     if (q) liste = liste.filter(l => (l.nom || '').toLowerCase().includes(q) || (l.ean || '').includes(q) || (l.asin || '').toLowerCase().includes(q));
+    // Liste des fournisseurs du filtre en cours (le plus de références à commander d'abord)
+    const selF = document.getElementById('reassort-fournisseur');
+    if (selF) {
+        const cpt = new Map();
+        liste.forEach(l => (l.fourn ? [...l.fourn.keys()] : []).forEach(k => cpt.set(k, (cpt.get(k) || 0) + 1)));
+        const actuel = selF.value;
+        selF.innerHTML = '<option value="">Tous les fournisseurs</option>' + [...cpt.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `<option value="${escapeHtml(k)}"${k === actuel ? ' selected' : ''}>${escapeHtml(k)} (${n})</option>`).join('')
+            + (actuel && !cpt.has(actuel) ? `<option value="${escapeHtml(actuel)}" selected>${escapeHtml(actuel)} (0)</option>` : '');
+        if (actuel) liste = liste.filter(l => l.fourn && l.fourn.has(actuel));
+    }
     const tri = document.getElementById('reassort-tri')?.value || 'urgence';
     const tris = {
         urgence: (a, b) => (a.jours - b.jours) || (b.v30 - a.v30),
         v30: (a, b) => b.v30 - a.v30,
         stock: (a, b) => b.stock - a.stock,
         derniere: (a, b) => String(b.derniere).localeCompare(String(a.derniere)),
+        fournisseur: (a, b) => String(a.dernierAchat?.fournisseur_nom || '~').localeCompare(String(b.dernierAchat?.fournisseur_nom || '~')) || (a.jours - b.jours),
         suggestion: (a, b) => b.suggestion - a.suggestion,
         valeur: (a, b) => (b.valeurCommande || 0) - (a.valeurCommande || 0),
         perdu: (a, b) => (b.perduesBenef || 0) - (a.perduesBenef || 0),
     };
     liste.sort(tris[tri] || tris.urgence);
-    const cle = [reassortFiltre, q, tri, reassortCouverture].join('|');
+    const cle = [reassortFiltre, q, tri, reassortCouverture, document.getElementById('reassort-fournisseur')?.value || ''].join('|');
     if (cle !== reassortCleFiltres) { reassortCleFiltres = cle; reassortPage = 1; }
 
     const resume = document.getElementById('reassort-resume');
@@ -266,13 +287,14 @@ function displayReassort() {
     const { tranche, page, barre } = paginer(liste, reassortPage, 50, 'reassortGoPage');
     reassortPage = page;
     const pillStatut = { a_racheter: '<span class="pill pill-warn">À racheter</span>', rupture: '<span class="pill pill-danger">Rupture</span>', dormant: '<span class="pill pill-neutre">Dormant</span>', surstock: '<span class="pill pill-info">Surstock</span>', ok: '<span class="pill pill-ok">OK</span>' };
-    let h = `<div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th class="num">Stock</th><th class="num">7 j</th><th class="num">14 j</th><th class="num">30 j</th><th class="num">90 j</th><th class="num" title="Unités remboursées aux clients sur 90 jours">Remb.</th><th class="num" title="Taux d'écoulement : ventes ÷ (ventes + stock), sur 30 / 90 / 180 jours">Écoul. 30/90/180</th><th class="num">Jours de stock</th><th>Statut</th><th class="num" title="Pour tenir ${reassortCouverture} jours, déduction faite du stock et des achats non reçus">À commander</th><th>Liens</th></tr></thead><tbody>`;
+    let h = `<div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th>Fournisseur</th><th class="num">Stock</th><th class="num">7 j</th><th class="num">14 j</th><th class="num">30 j</th><th class="num">90 j</th><th class="num" title="Unités remboursées aux clients sur 90 jours">Remb.</th><th class="num" title="Taux d'écoulement : ventes ÷ (ventes + stock), sur 30 / 90 / 180 jours">Écoul. 30/90/180</th><th class="num">Jours de stock</th><th>Statut</th><th class="num" title="Pour tenir ${reassortCouverture} jours, déduction faite du stock et des achats non reçus">À commander</th><th>Liens</th></tr></thead><tbody>`;
     tranche.forEach(l => {
         const da = l.dernierAchat;
         const jours = l.jours === Infinity ? '–' : (l.jours < 1 ? '< 1' : Math.round(l.jours));
         h += `<tr style="cursor:default;">
             <td class="c-prod"><div class="achat-nom">${escapeHtml(l.nom || '-')}</div><div class="achat-codes"><span class="code-copiable">${boutonCopier(l.ean, 'EAN')}<span class="code-lib">EAN</span><span>${escapeHtml(l.ean || '-')}</span></span><span class="code-copiable">${boutonCopier(l.asin, 'ASIN')}<span class="code-lib">ASIN</span><span>${escapeHtml(l.asin || '-')}</span></span></div>
-                <div class="sous-prix">${l.derniere ? 'Dernière vente le ' + new Date(l.derniere + 'T12:00:00').toLocaleDateString('fr-FR') : 'Aucune vente enregistrée'}${da ? ` · dernier achat ${(da.prix_ttc || 0).toFixed(2)} € TTC ${da.fournisseur_nom ? 'chez ' + escapeHtml(da.fournisseur_nom) : '(fournisseur non renseigné)'}` : ''}${l.prixAchat > 0 ? '' : ' · ' + badgeSansCout()}</div></td>
+                <div class="sous-prix">${l.derniere ? 'Dernière vente le ' + new Date(l.derniere + 'T12:00:00').toLocaleDateString('fr-FR') : 'Aucune vente enregistrée'}${l.prixAchat > 0 ? '' : ' · ' + badgeSansCout()}</div></td>
+            <td data-l="Fournisseur">${celluleFournisseurReassort(l)}</td>
             <td class="num" data-l="Stock"><strong>${l.stock}</strong><div class="sous-prix">${l.fba ? 'FBA ' + l.fba + ' ' : ''}${l.fbm ? 'FBM ' + l.fbm + ' ' : ''}${l.entrepot ? 'Ent. ' + l.entrepot : ''}</div></td>
             <td class="num" data-l="7 j">${l.v7}</td><td class="num" data-l="14 j">${l.v14}</td><td class="num" data-l="30 j"><strong>${l.v30}</strong></td><td class="num" data-l="90 j">${l.v90}</td>
             <td class="num" data-l="Remb.">${l.r90 || '–'}</td>
@@ -284,6 +306,21 @@ function displayReassort() {
         </tr>`;
     });
     c.innerHTML = h + '</tbody></table></div>' + barre;
+}
+function celluleFournisseurReassort(l) {
+    const da = l.dernierAchat;
+    if (!da) return '<span class="kpi-sous">Jamais acheté</span>';
+    const nom = String(da.fournisseur_nom || '').trim();
+    if (!nom) return `<span class="kpi-sous">Non renseigné</span><div class="sous-prix">${(da.prix_ttc || 0).toFixed(2)} € TTC</div>`;
+    const f = fournisseurs.find(x => x.id === da.fournisseur_id) || fournisseurs.find(x => String(x.nom || '').trim().toLowerCase() === nom.toLowerCase());
+    const site = f && /^https?:\/\//i.test(String(f.site_web || '').trim()) ? String(f.site_web).trim() : '';
+    const titre = site ? `<a href="${escapeHtml(site)}" target="_blank" rel="noopener noreferrer"><strong>${escapeHtml(nom)}</strong></a>` : `<strong>${escapeHtml(nom)}</strong>`;
+    const date = da.date_achat ? new Date(String(da.date_achat).slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: '2-digit' }) : '';
+    const autres = [...(l.fourn || new Map()).values()].filter(x => x.nom !== nom).sort((a, b) => (a.min ?? 1e9) - (b.min ?? 1e9));
+    const moinsCher = autres.find(x => x.min != null && da.prix_ttc > 0 && x.min < da.prix_ttc - 0.005);
+    return `${titre}<div class="sous-prix">${(da.prix_ttc || 0).toFixed(2)} € TTC${date ? ' · ' + date : ''}</div>`
+        + (autres.length ? `<div class="sous-prix" title="${escapeHtml(autres.map(x => `${x.nom} : ${x.min != null ? x.min.toFixed(2) + ' € (le plus bas)' : 'prix inconnu'}`).join(' · '))}">aussi chez ${escapeHtml(autres.slice(0, 2).map(x => x.nom).join(', '))}${autres.length > 2 ? ' +' + (autres.length - 2) : ''}</div>` : '')
+        + (moinsCher ? `<div class="sous-prix" style="color:var(--success);">moins cher chez ${escapeHtml(moinsCher.nom)} : ${moinsCher.min.toFixed(2)} €</div>` : '');
 }
 function exportReassort() {
     const l = calculerReassort();
