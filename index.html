@@ -1474,6 +1474,24 @@
         .scan-achat-viseur { position: absolute; left: 10%; right: 10%; top: 32%; height: 28%; border: 3px solid rgba(255,255,255,.9); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0,0,0,.25); pointer-events: none; }
         #scan-achat-camera-info { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center; color: #fff; background: rgba(0,0,0,.5); }
         @media (max-width: 768px) { #scan-achat-camera-btn { flex: 1 1 100%; min-height: 52px; font-size: 16px; } .scan-achat-camera { max-width: none; } }
+        .rep-mode { border-left: 4px solid var(--warning, #d97706); }
+        .rep-regles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
+        .rep-regle { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+        .rep-regle.defaut { border-color: var(--brand); }
+        .rep-regle-tete { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+        .rep-regle-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+        .rep-regle-actions .scan-button { padding: 4px 10px; font-size: 12.5px; }
+        .rep-table select { max-width: 190px; font-size: 12.5px; }
+        .rep-prixmax { width: 80px; margin-top: 4px; display: block; }
+        .rep-raison { font-size: 12px; color: var(--text-2); max-width: 260px; }
+        .rep-table tr.rep-plancher td { background: color-mix(in srgb, var(--warning, #d97706) 7%, transparent); }
+        .rep-form { display: flex; flex-direction: column; gap: 10px; }
+        .rep-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+        .rep-form fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+        .rep-form legend { font-size: 12.5px; font-weight: 600; padding: 0 4px; }
+        .rep-form .rep-choix { flex-direction: row; align-items: center; gap: 8px; }
+        .rep-ligne { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .rep-ligne label { flex-direction: row; align-items: center; gap: 6px; }
 </style>
 </head>
 <body>
@@ -2319,6 +2337,12 @@
                 </div>
 
                 <!-- ══════ OFFRES & BUY BOX ══════ -->
+                <!-- ══════ REPRICER ══════ -->
+                <div id="repricer" class="tab-content">
+                    <div class="section-header"><div><h2>Repricer</h2><div class="resume-ligne">Vos règles de prix et les prix que Stock Radar mettrait sur Amazon.</div></div></div>
+                    <div id="repricer-container"></div>
+                </div>
+
                 <div id="offres" class="tab-content">
                     <div class="section-header">
                         <div><h2>Offres &amp; Buy Box</h2><div class="resume-ligne">Qui a la Buy Box sur vos produits, à quel prix, et le prix conseillé pour la reprendre sans passer sous votre prix plancher. Rien n'est changé sur Amazon : appliquez les prix dans Seller Central.</div></div>
@@ -2918,7 +2942,7 @@
     <script src="vendor/xlsx-0.20.3.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261208-23"></script>
+    <script src="app-cloud.js?v=20261209-1"></script>
     <script src="app-devises.js?v=20261208-11"></script>
     <script src="app-analyse.js?v=20261208-12"></script>
     <script src="app-entrepot.js?v=20261208-12"></script>
@@ -2935,10 +2959,11 @@
     <script src="app-images.js?v=20261208-2"></script>
     <script src="app-accueil.js?v=20261209-1"></script>
     <script src="app-stock-fiches.js?v=20261208-4"></script>
-    <script src="app-menu.js?v=20261208-6"></script>
+    <script src="app-menu.js?v=20261209-1"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
     <script src="app-amazon-plus.js?v=20261208-7"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
+    <script src="app-repricer.js?v=20261209-1"></script>
     <script src="auth.js?v=20261208-11"></script>
     <script>
         if ("serviceWorker" in navigator) {
