@@ -216,7 +216,7 @@ async function bsr(t: string, n = 180) {
 // sans jamais passer sous le plancher.
 const arr2 = (x: number) => Math.round(x * 100) / 100;
 const AMAZON_IDS = new Set(['A1X6FK5RDHNB96', 'A3JWKAKR8XB7XF', 'A11IL2PNWYJU7H', 'A1AT7YVPFBWXBL', 'A3P5ROKL5A1OLE']);
-const heureParis = () => Number(new Intl.DateTimeFormat('fr-FR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Paris' }).format(new Date()));
+const heureParis = () => parseInt(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Paris' }).format(new Date()), 10);
 function dansLaNuit(r: any, h = heureParis()) {
   if (!r.nuit_active) return false;
   const d = Number(r.nuit_debut) || 0, f = Number(r.nuit_fin) || 0;

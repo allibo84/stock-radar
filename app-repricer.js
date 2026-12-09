@@ -130,7 +130,7 @@ function regleEffective(asin, g) {
 // ───────── Décision (même logique que le serveur, spapi-plus) ─────────
 function dansLaNuitRep(r) {
     if (!r.nuit_active) return false;
-    const h = Number(new Intl.DateTimeFormat('fr-FR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Paris' }).format(new Date()));
+    const h = parseInt(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Paris' }).format(new Date()), 10);
     const d = Number(r.nuit_debut) || 0, f = Number(r.nuit_fin) || 0;
     return d === f ? false : d < f ? h >= d && h < f : h >= d || h < f;
 }
