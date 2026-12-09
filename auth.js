@@ -218,12 +218,17 @@ async function logout() {
 
 // ═══════ Double authentification (code à 6 chiffres d'une appli : Google Authenticator, Microsoft Authenticator…) ═══════
 // Obligatoire pour tous les comptes : sans code valide, Stock Radar ne s'ouvre pas.
+// Appareil de confiance : le code n'est redemandé qu'une fois tous les 30 jours sur le même appareil
+const MFA_JOURS = 30;
+function mfaConfiance(uid) {
+    try { const x = JSON.parse(localStorage.getItem('sr-mfa-confiance') || '{}'); return x.uid === uid && Number(x.jusqua) > Date.now(); } catch (e) { return false; }
+}
+function mfaRetenir(uid) { try { localStorage.setItem('sr-mfa-confiance', JSON.stringify({ uid, jusqua: Date.now() + MFA_JOURS * 864e5 })); } catch (e) {} }
 async function mfaOk() {
     try {
-        const { data, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
-        if (error) throw error;
-        if (data.currentLevel === 'aal2') return true;
         const { data: f } = await sb.auth.mfa.listFactors();
+        const verifie = (f?.totp || []).some(x => x.status === 'verified');
+        if (verifie && currentUser && mfaConfiance(currentUser.id)) return true;
         const totp = (f?.totp || []).find(x => x.status === 'verified');
         if (totp) afficherMfaCode(totp.id); else await afficherMfaInscription();
     } catch (e) { console.error('Double authentification :', e); afficherMfaErreur(e.message || String(e)); }
@@ -247,7 +252,7 @@ function afficherMfaErreur(m) { boiteMfa(`<h2>Double authentification</h2><div c
 async function annulerMfa() { try { await sb.auth.signOut(); } catch (e) {} currentUser = null; showLogin(); }
 function champCode(id) { return `<input type="text" id="${id}" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" required style="text-align:center;font-size:22px;letter-spacing:6px;">`; }
 function afficherMfaCode(factorId) {
-    const b = boiteMfa(`<h2>Code de sécurité</h2><p>Ouvrez votre application d'authentification et tapez le code « Stock Radar ».</p>
+    const b = boiteMfa(`<h2>Code de sécurité</h2><p>Ouvrez votre application d'authentification et tapez le code « Stock Radar ». Il ne sera plus demandé sur cet appareil pendant ${MFA_JOURS} jours.</p>
         <div class="login-error" id="mfa-err"></div><form class="login-form" id="mfa-form">${champCode('mfa-code')}<button type="submit">Valider</button></form>`);
     b.querySelector('#mfa-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -282,6 +287,7 @@ async function validerMfa(factorId, code, inscription) {
     if (error) { err.textContent = '❌ Code incorrect ou expiré, réessayez'; err.style.display = 'block'; document.getElementById('mfa-code').select(); return; }
     const { data: { session } } = await sb.auth.getSession();
     currentUser = session?.user || currentUser;
+    if (currentUser) mfaRetenir(currentUser.id);
     document.getElementById('mfa-box')?.remove();
     document.querySelector('#login-container .login-box')?.style.removeProperty('display');
     await checkIfAdmin();
