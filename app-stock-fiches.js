@@ -147,3 +147,40 @@ function boutonsVueStock() {
     const f = stockEnFiches();
     return `<div class="segments" role="group" aria-label="Affichage du stock"><button type="button" aria-pressed="${f}" onclick="setStockVue('fiches')">Fiches</button><button type="button" aria-pressed="${!f}" onclick="setStockVue('tableau')">Tableau</button></div>`;
 }
+
+// ───────── Frais Amazon des produits en stock jamais vendus avec leurs frais réels ─────────
+// Sans historique, la prévision ne connaîtrait que la commission (15 %) et oublierait les frais FBA :
+// on demande à Amazon son barème pour ces ASIN (gardé 7 jours dans ce navigateur), puis on réaffiche.
+let fraisStockEnCours = false, fraisStockFaits = new Set();
+const cleCacheFraisStock = () => 'sr-frais-stock-' + (typeof compteAmazon === 'function' ? compteAmazon() : '');
+function restaurerFraisStock() {
+    try {
+        const c = JSON.parse(localStorage.getItem(cleCacheFraisStock()) || '{}');
+        Object.entries(c).forEach(([cle, e]) => { if (e && Date.now() - (e.t || 0) < 7 * 86400000 && !estimFraisApi.has(cle)) estimFraisApi.set(cle, e); });
+    } catch (e) { /* pas de cache */ }
+}
+async function completerFraisStock(liste) {
+    if (fraisStockEnCours || typeof preparerEstimationsFrais !== 'function' || typeof estimFraisApi === 'undefined') return;
+    restaurerFraisStock();
+    if (typeof calculerHistoFrais === 'function') calculerHistoFrais();
+    const lignes = [];
+    liste.forEach(p => {
+        const asin = String(p.asin || '').toUpperCase();
+        if (!(p.quantite > 0) || !/^B0[A-Z0-9]{8}$/.test(asin) || fraisStockFaits.has(asin) || estimFraisApi.has(asin + '|amazon.fr')) return;
+        const hp = estimFraisHistoPays ? estimFraisHistoPays.get(p.id + '|amazon.fr') : null;
+        if (hp && hp.qteF > 0) return;
+        const r = rentaUnitaire(p);
+        if (!(r.prix > 0)) return;
+        fraisStockFaits.add(asin);
+        lignes.push({ asin, marketplace: 'amazon.fr', prixUnit: r.prix, produit: p });
+    });
+    if (!lignes.length) return;
+    fraisStockEnCours = true;
+    try {
+        await preparerEstimationsFrais(lignes.slice(0, 300));
+        const c = {};
+        estimFraisApi.forEach((e, cle) => { if (cle.endsWith('|amazon.fr')) c[cle] = { ...e, t: e.t || Date.now() }; });
+        try { localStorage.setItem(cleCacheFraisStock(), JSON.stringify(c)); } catch (e) { /* plein */ }
+    } finally { fraisStockEnCours = false; }
+    if (document.getElementById('stock')?.classList.contains('active')) displayStock();
+}

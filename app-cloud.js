@@ -1852,7 +1852,7 @@ function celluesPrevision(p) {
     const coul = r.benef < 0 ? 'var(--danger)' : (r.roi >= 0.3 ? 'var(--success)' : 'var(--warning)');
     const pc = isFinite(r.roi) ? Math.round(r.roi * 100) + ' % ROI' : '';
     const q = p.quantite || 0;
-    const detail = `Prix ${fmtEur(r.prix)} − frais Amazon ${fmtEur(r.frais)}${r.tva ? ' − TVA ' + fmtEur(r.tva) : ''} − achat ${fmtEur(r.cout)}`;
+    const detail = `Prix ${fmtEur(r.prix)} − frais Amazon ${fmtEur(r.frais)}${r.source === 'pourcentage' || r.source === 'moyenne' ? ' (estimés, barème Amazon en cours de lecture)' : ''}${r.tva ? ' − TVA ' + fmtEur(r.tva) : ''} − achat ${fmtEur(r.cout)}`;
     return `<td class="num" data-l="Revente">${revente}</td>
         <td class="num" data-l="Bénéfice / u" title="${escapeHtml(detail)}"><strong style="color:${coul};">${r.benef >= 0 ? '+' : ''}${fmtEur(r.benef)}</strong><div class="sous-prix">${pc}</div></td>
         <td class="num" data-l="Bénéfice prévu">${q > 0 ? `<strong style="color:${coul};">${r.benef >= 0 ? '+' : ''}${fmtEur(r.benef * q)}</strong><div class="sous-prix">${q} u.</div>` : '–'}</td>`;
@@ -1994,6 +1994,8 @@ function displayStock() {
     </div>`;
 
     c.innerHTML = h;
+    // Frais Amazon manquants (produits jamais vendus) : demandés à Amazon puis réaffichés
+    if (typeof completerFraisStock === 'function') completerFraisStock(list).catch(e => console.warn('Frais stock:', e));
 }
 
 // ═══════ FICHE PRODUIT (MODAL) ═══════
