@@ -184,16 +184,52 @@ function ilYAHeures(iso) {
 // la table synchro_attente. Dès que Stock Radar est ouvert (ordinateur ou téléphone), elles sont
 // appliquées ici avec exactement la même logique que la synchro par l'extension.
 let synchroApiAbsente = false, synchroApiEnCours = false;
+// Quand l'application est restée fermée, les synchros du serveur s'accumulent (une toutes les 10 min).
+// Chaque rapport de commandes couvre 1 jour (rapide) ou 3 jours (complète) : une ligne plus récente qui couvre
+// la même période rend les précédentes inutiles. On ne saute que les lignes « ordinaires » (commandes seules,
+// ou commandes + inventaire + remboursements) ; tout le reste (ancienneté du stock, rattrapage des frais) est rejoué.
+function trierRetardSynchro(lignes) {
+    const genre = (r) => {
+        const k = Object.keys(r.rapports || {}).sort().join(',');
+        if (k === 'cmd,leger') return 'rapide';
+        if (r.rapports && r.rapports.cmd && !r.rapports.leger && !r.rapports.plan && Object.keys(r.rapports).every(x => ['inv', 'cmd', 'remb'].includes(x))) return 'complete';
+        return null;
+    };
+    const t = (r) => new Date(r.created_at).getTime();
+    const fen = (g) => (g === 'complete' ? 3 : 1) * 864e5;
+    // Lignes de référence, toujours appliquées : la plus récente de chaque genre
+    const ref = {};
+    lignes.forEach(r => { const g = genre(r); if (g) ref[g] = r; });
+    const garder = [], sauter = [];
+    lignes.forEach((r, i) => {
+        const g = genre(r);
+        // La plus ancienne est toujours rejouée ; une ligne est couverte si une ligne de référence plus récente
+        // contient toute la période depuis la ligne précédente (2 h de marge)
+        const q = lignes[i - 1];
+        const couverte = !!g && !!q && Object.entries(ref).some(([gk, k]) =>
+            k !== r && t(k) > t(r) && (g === 'rapide' || gk === 'complete') && t(k) - fen(gk) + 2 * 3600e3 <= t(q));
+        if (couverte) sauter.push(r.id); else garder.push(r);
+    });
+    return { garder, sauter };
+}
+
 async function appliquerSynchroServeur() {
     if (synchroApiAbsente || synchroApiEnCours || synchroEnCours) return;
     const uid = getEffectiveUserId();
     if (!uid) return;
     synchroApiEnCours = true;
     try {
-        const { data, error } = await sb.from('synchro_attente').select('id').eq('user_id', uid)
-            .eq('etat', 'pret').is('applique_at', null).order('created_at', { ascending: true }).limit(5);
+        const { data, error } = await sb.from('synchro_attente').select('id,created_at,rapports').eq('user_id', uid)
+            .eq('etat', 'pret').is('applique_at', null).order('created_at', { ascending: true }).limit(300);
         if (error) { synchroApiAbsente = true; return; }
-        for (const r of data || []) {
+        const { garder, sauter } = trierRetardSynchro(data || []);
+        // Lignes déjà couvertes par une plus récente (même rapport de commandes, plus large) : marquées sans être rejouées
+        for (let i = 0; i < sauter.length; i += 100) {
+            await sb.from('synchro_attente').update({ applique_at: new Date().toISOString() })
+                .in('id', sauter.slice(i, i + 100)).is('applique_at', null);
+        }
+        if (sauter.length) console.info(`Synchro serveur : ${sauter.length} synchro(s) en retard couvertes par une plus récente, ignorées`);
+        for (const r of garder.slice(0, 6)) {
             if (synchroEnCours) break;
             // Réserver la ligne : un autre appareil ouvert en même temps ne l'appliquera pas une seconde fois
             const { data: pris } = await sb.from('synchro_attente').update({ applique_at: new Date().toISOString() })
