@@ -25,7 +25,7 @@ async function chargerTauxBce() {
             if (cache && cache.jour === aujourdHui && cache.taux) { tauxBce = cache.taux; return tauxBce; }
         } catch (e) { /* pas de cache */ }
         try {
-            const r = await fetch('https://data-api.ecb.europa.eu/service/data/EXR/D.GBP+PLN+SEK+USD+TRY+CAD+JPY+AUD+SGD.EUR.SP00.A?startPeriod=2024-01-01&format=csvdata');
+            const r = await fetch('https://data-api.ecb.europa.eu/service/data/EXR/D.GBP+PLN+SEK+USD+TRY+CAD+JPY+AUD+SGD.EUR.SP00.A?startPeriod=2024-01-01&format=csvdata', { signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(20000) : undefined });
             if (!r.ok) throw new Error('BCE ' + r.status);
             const lignes = (await r.text()).trim().split('\n');
             const h = lignes[0].split(',');

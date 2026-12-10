@@ -126,26 +126,44 @@ async function syncInventaire(texte) {
 }
 
 // ───────── Synchro complète ─────────
+// Étape en cours de la synchro : écrite au journal si elle échoue ou reste bloquée
+let synchroEtape = '';
+const avecDelai = (promesse, ms, quoi) => Promise.race([promesse, new Promise((_, rej) => setTimeout(() => rej(new Error(quoi + ' : pas de réponse après ' + Math.round(ms / 1000) + ' s')), ms))]);
+
 async function lancerSynchroAuto(d) {
-    if (synchroEnCours) return;
+    if (synchroEnCours) return { ok: false, raison: 'occupee' };
     synchroEnCours = true;
+    synchroEtape = 'démarrage';
     const details = { debut: new Date().toISOString(), version: d.version || '' };
+    let ok = false;
     try {
         // Attendre que les données soient chargées
+        synchroEtape = 'chargement des données';
         for (let i = 0; i < 240 && !(typeof products !== 'undefined' && products.length && typeof ventes !== 'undefined' && ventes.length); i++) await attendreMs(500);
-        await loadSynchro();
-        await sansInteraction(async () => {
-            const etape = async (nom, fn) => { try { details[nom] = await fn(); } catch (e) { details[nom] = { erreur: e.message }; console.warn('Synchro', nom, e); } };
+        await avecDelai(loadSynchro(), 30000, 'journal');
+        await avecDelai(sansInteraction(async () => {
+            const etape = async (nom, fn) => {
+                synchroEtape = nom;
+                try { details[nom] = await avecDelai(fn(), 4 * 60000, nom); } catch (e) { details[nom] = { erreur: e.message }; console.warn('Synchro', nom, e); }
+            };
             if (d.commandes) await etape('commandes', () => syncCommandes(d.commandes));
             if (Array.isArray(d.envois) && d.envois.length) await etape('envois', () => syncEnvois(d.envois));
             if (d.inventaire) await etape('inventaire', () => syncInventaire(d.inventaire));
             if (Array.isArray(d.frais) && d.frais.length) await etape('frais', () => syncFrais(d.frais));
             if (d.remboursements && typeof appliquerRemboursementsAmazon === 'function') await etape('remboursements', () => appliquerRemboursementsAmazon(d.remboursements));
             if (d.stockage && typeof traiterRapportStockage === 'function') await etape('stockage', async () => ({ ok: await traiterRapportStockage(d.stockage, true), mois: d.stockageMois || '' }));
-        });
+        }), 15 * 60000, 'synchro');
+        ok = !(details.commandes && details.commandes.erreur);
+    } catch (e) {
+        details.plantage = `${synchroEtape} : ${e.message}`;
+        console.warn('Synchro Amazon :', e);
+    }
+    // Le journal est toujours écrit, même en cas d'échec : c'est lui qui dit où ça bloque
+    try {
         if (d.erreurs && d.erreurs.length) details.amazon = d.erreurs;
         details.fin = new Date().toISOString();
-        const resume = resumeSynchro(details);
+        let resume = resumeSynchro(details);
+        if (details.plantage) resume = 'ÉCHEC — ' + details.plantage + (resume !== 'rien à faire' ? ' · ' + resume : '');
         if (!synchroTableAbsente) {
             const { error } = await sb.from('synchro_amazon').insert([{ user_id: getEffectiveUserId(), resume, details }]);
             if (error) console.warn('Journal synchro:', error.message);
@@ -153,13 +171,16 @@ async function lancerSynchroAuto(d) {
         await Promise.all([loadSynchro(), loadProducts(), loadVentes(), (typeof loadRetours === 'function' ? loadRetours() : Promise.resolve()), (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve())]);
         updateDashboard();
         if (document.getElementById('recalage')?.classList.contains('active')) displayRecalage();
-        window.postMessage({ type: 'SR_SYNC_FINI', ok: true, resume }, location.origin);
+        window.postMessage({ type: 'SR_SYNC_FINI', ok, resume }, location.origin);
         toastInfo('Synchro Amazon', resume);
     } catch (e) {
+        console.warn('Synchro Amazon (fin) :', e);
         window.postMessage({ type: 'SR_SYNC_FINI', ok: false, resume: e.message }, location.origin);
     } finally {
         synchroEnCours = false;
+        synchroEtape = '';
     }
+    return { ok };
 }
 
 function resumeSynchro(d) {
@@ -238,7 +259,10 @@ async function appliquerSynchroServeur() {
             const d = { ...(pris[0].donnees || {}) };
             // Un inventaire vieux de plus de 3 heures ne tient pas compte des ventes depuis : on ne recale pas avec
             if ((Date.now() - new Date(pris[0].created_at).getTime()) / 3600000 > 3) delete d.inventaire;
-            await lancerSynchroAuto({ ...d, version: 'API Amazon (serveur)' });
+            const r2 = await lancerSynchroAuto({ ...d, version: 'API Amazon (serveur)' });
+            // Échec des commandes : la ligne est remise en attente pour la prochaine fois
+            if (!r2 || !r2.ok) await sb.from('synchro_attente').update({ applique_at: null }).eq('id', r.id);
+            if (!r2 || !r2.ok) break;
         }
     } catch (e) { console.warn('Synchro serveur:', e); }
     finally { synchroApiEnCours = false; }
