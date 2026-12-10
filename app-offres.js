@@ -19,7 +19,16 @@ async function loadOffres() {
     const uid = getUserFilter();
     const q = (t, cols, extra) => { let r = sb.from(t).select(cols); if (uid) r = r.eq('user_id', uid); return extra ? extra(r) : r; };
     const [o, f, h] = await Promise.all([
-        q('offres_amazon', '*', r => r.limit(5000)),
+        (async () => {          // plus de 1 000 lignes (4 pays) : lues par pages, le serveur s'arrête à 1 000 par requête
+            let tout = [];
+            for (let d = 0; d < 20000; d += 1000) {
+                const r = await q('offres_amazon', '*', x => x.order('id', { ascending: true }).range(d, d + 999));
+                if (r.error) return r;
+                tout = tout.concat(r.data || []);
+                if (!r.data || r.data.length < 1000) break;
+            }
+            return { data: tout, error: null };
+        })(),
         q('fiches_amazon', 'asin,titre,image,titre_precedent,image_precedente,change_at,vu,id', r => r.limit(5000)),
         q('offres_historique', 'asin,releve_at,buybox_moi,buybox_prix,mon_prix', r => r.gte('releve_at', new Date(Date.now() - 30 * 86400000).toISOString()).order('releve_at', { ascending: true }).limit(20000)),
     ]);
