@@ -1897,16 +1897,18 @@ function displayStock() {
     // Prévision : tout le stock vendu au prix de la Buy Box, frais Amazon et TVA déduits
     const prev = document.getElementById('stock-prevision');
     if (prev && typeof rentaUnitaire === 'function') {
-        let ca = 0, benef = 0, sansPrix = 0, sansCout = 0;
+        let ca = 0, benef = 0, sansPrix = 0, sansCout = 0, perteU = 0, perteEur = 0;
         list.forEach(p => {
             const q = p.quantite || 0;
             if (q <= 0 || p.invendable || p.etat_stock === 'rebut') return;
             const r = rentaUnitaire(p);
             if (!(r.prix > 0)) { sansPrix += q; return; }
             if (!(r.cout > 0)) { sansCout += q; return; }
+            // À perte au prix actuel : pas compté, le prix peut remonter (montré à part)
+            if (r.benef < 0) { perteU += q; perteEur += r.benef * q; return; }
             ca += r.prix * q; benef += r.benef * q;
         });
-        prev.innerHTML = ca > 0 ? `Prévision si tout se vend à la Buy Box : <strong>${fmtEur(ca)}</strong> de ventes · bénéfice <strong class="${benef >= 0 ? 'pos' : 'neg'}">${benef >= 0 ? '+' : ''}${fmtEur(benef)}</strong>` + (sansCout || sansPrix ? ` <span class="sous-prix">(hors ${[sansCout ? sansCout + ' u. sans prix d\'achat' : '', sansPrix ? sansPrix + ' u. sans prix connu' : ''].filter(Boolean).join(', ')})</span>` : '') : '';
+        prev.innerHTML = ca > 0 ? `Prévision si tout se vend à la Buy Box : <strong>${fmtEur(ca)}</strong> de ventes · bénéfice <strong class="${benef >= 0 ? 'pos' : 'neg'}">${benef >= 0 ? '+' : ''}${fmtEur(benef)}</strong>` + (sansCout || sansPrix || perteU ? ` <span class="sous-prix">(hors ${[perteU ? `${perteU} u. à perte au prix actuel (${fmtEur(perteEur)})` : '', sansCout ? sansCout + ' u. sans prix d\'achat' : '', sansPrix ? sansPrix + ' u. sans prix connu' : ''].filter(Boolean).join(', ')})</span>` : '') : '';
     }
 
     if (!list.length) { c.innerHTML = '<div class="empty-state"><h3>Aucun produit</h3><p>Ajoutez des produits depuis le menu</p></div>'; return; }
