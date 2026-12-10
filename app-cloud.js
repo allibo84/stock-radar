@@ -105,6 +105,8 @@ async function loadAllData() {
             (typeof loadOffres === 'function' ? loadOffres() : Promise.resolve()).catch(e => console.warn('Offres:', e)),
         ]);
         if (typeof loadAmazonPlus === 'function') loadAmazonPlus().catch(e => console.warn('Amazon plus:', e)).then(() => { if (typeof repricerFond === 'function') repricerFond(); });
+        // Réglages de rentabilité du compte (TVA…), identiques sur tous les appareils
+        if (typeof chargerReglagesCompte === 'function') await Promise.race([chargerReglagesCompte().catch(e => console.warn('Réglages:', e)), new Promise(r => setTimeout(r, 5000))]);
     } catch (e) { console.error('Erreur chargement:', e); }
     document.getElementById('loading').style.display = 'none';
     document.getElementById('main-content').style.display = 'block';

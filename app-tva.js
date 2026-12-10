@@ -26,6 +26,7 @@ function setTauxTva(code, valeur) {
         const perso = JSON.parse(localStorage.getItem('sr-tva-taux') || '{}');
         if (isNaN(v) || v === (TVA_PAYS[code] || [])[1]) delete perso[code]; else perso[code] = v;
         localStorage.setItem('sr-tva-taux', JSON.stringify(perso));
+        if (typeof sauverReglageCompte === 'function') sauverReglageCompte('sr-tva-taux', JSON.stringify(perso));
     } catch (e) { /* tant pis : le taux vaut pour cet affichage seulement */ }
     displayTva();
 }

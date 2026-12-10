@@ -8,7 +8,34 @@
 
 const TVA_ACHAT_DEFAUT = 20;
 function reglageRenta(cle, defaut) { try { const v = localStorage.getItem('sr-renta-' + cle); return v === null ? defaut : v; } catch (e) { return defaut; } }
-function setReglageRenta(cle, v) { try { localStorage.setItem('sr-renta-' + cle, String(v)); } catch (e) {} if (typeof updateDashboard === 'function') updateDashboard(); }
+function setReglageRenta(cle, v) { try { localStorage.setItem('sr-renta-' + cle, String(v)); } catch (e) {} sauverReglageCompte('sr-renta-' + cle, String(v)); if (typeof updateDashboard === 'function') updateDashboard(); }
+
+// ───────── Réglages enregistrés sur le compte (les mêmes sur téléphone et ordinateur) ─────────
+// Gardés aussi dans le navigateur pour un affichage immédiat ; le compte fait foi au chargement.
+const estCleReglage = (k) => k === 'sr-tva-taux' || String(k).startsWith('sr-renta-');
+function sauverReglageCompte(cle, valeur) {
+    const uid = typeof getEffectiveUserId === 'function' && getEffectiveUserId();
+    if (!uid || typeof sb === 'undefined') return;
+    sb.from('reglages_compte').upsert({ user_id: uid, cle, valeur, maj: new Date().toISOString() }).then(({ error }) => { if (error) console.warn('Réglage non enregistré sur le compte :', error.message); });
+}
+async function chargerReglagesCompte() {
+    const uid = typeof getEffectiveUserId === 'function' && getEffectiveUserId();
+    if (!uid) return;
+    const { data, error } = await sb.from('reglages_compte').select('cle,valeur').eq('user_id', uid);
+    if (error) { console.warn('Réglages du compte :', error.message); return; }
+    if (data && data.length) {
+        // Le compte fait foi : ce qui n'y est pas reprend sa valeur par défaut
+        try {
+            Object.keys(localStorage).filter(estCleReglage).forEach(k => { if (!data.some(d => d.cle === k)) localStorage.removeItem(k); });
+            data.forEach(d => { if (estCleReglage(d.cle)) localStorage.setItem(d.cle, d.valeur); });
+        } catch (e) { /* stockage indisponible */ }
+    } else {
+        // Premier appareil : ses réglages deviennent ceux du compte
+        let locaux = [];
+        try { locaux = Object.keys(localStorage).filter(estCleReglage).map(k => ({ user_id: uid, cle: k, valeur: localStorage.getItem(k) })); } catch (e) { /* rien */ }
+        if (locaux.length) await sb.from('reglages_compte').upsert(locaux);
+    }
+}
 const tvaDansBenefice = () => reglageRenta('tva', '1') === '1';
 const tauxTvaAchat = () => parseFloat(reglageRenta('tva-achat', String(TVA_ACHAT_DEFAUT))) || 0;
 
