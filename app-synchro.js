@@ -92,9 +92,13 @@ async function syncAnnulations(texte) {
     });
     if (!cles.size) return { annulees: 0 };
     const uid = getEffectiveUserId();
-    const { data, error } = await sb.from('ventes').select('id,produit_id,quantite,canal,amazon_order_id,prix_total,date_vente,notes')
-        .eq('user_id', uid).in('amazon_order_id', [...cles]);
-    if (error) throw new Error(error.message);
+    const liste = [...cles], data = [];
+    for (let i = 0; i < liste.length; i += 80) {
+        const r = await sb.from('ventes').select('id,produit_id,quantite,canal,amazon_order_id,prix_total,date_vente,notes')
+            .eq('user_id', uid).in('amazon_order_id', liste.slice(i, i + 80));
+        if (r.error) throw new Error(r.error.message);
+        data.push(...(r.data || []));
+    }
     const detail = [];
     for (const v of data || []) {
         const { error: e1 } = await sb.from('ventes').delete().eq('id', v.id);
@@ -192,7 +196,7 @@ async function lancerSynchroAuto(d) {
                 synchroEtape = nom;
                 try { details[nom] = await avecDelai(fn(), 4 * 60000, nom); } catch (e) { details[nom] = { erreur: e.message }; console.warn('Synchro', nom, e); }
             };
-            if (d.commandes) await etape('commandes', () => syncCommandes(d.commandes));
+            if (d.commandes && !d.annulSeule) await etape('commandes', () => syncCommandes(d.commandes));
             if (d.commandes) await etape('annulations', () => syncAnnulations(d.commandes));
             if (Array.isArray(d.envois) && d.envois.length) await etape('envois', () => syncEnvois(d.envois));
             if (d.inventaire) await etape('inventaire', () => syncInventaire(d.inventaire));
@@ -200,7 +204,7 @@ async function lancerSynchroAuto(d) {
             if (d.remboursements && typeof appliquerRemboursementsAmazon === 'function') await etape('remboursements', () => appliquerRemboursementsAmazon(d.remboursements));
             if (d.stockage && typeof traiterRapportStockage === 'function') await etape('stockage', async () => ({ ok: await traiterRapportStockage(d.stockage, true), mois: d.stockageMois || '' }));
         }), 15 * 60000, 'synchro');
-        ok = !(details.commandes && details.commandes.erreur);
+        ok = !(details.commandes && details.commandes.erreur) && !(d.annulSeule && details.annulations && details.annulations.erreur);
     } catch (e) {
         details.plantage = `${synchroEtape} : ${e.message}`;
         console.warn('Synchro Amazon :', e);

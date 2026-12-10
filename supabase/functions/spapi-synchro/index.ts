@@ -44,9 +44,10 @@ async function sp(token: string, chemin: string, init: RequestInit = {}) {
   return j;
 }
 
-async function demanderRapport(token: string, type: string, marches: string[], debut?: string) {
+async function demanderRapport(token: string, type: string, marches: string[], debut?: string, fin?: string) {
   const body: any = { reportType: type, marketplaceIds: marches };
   if (debut) body.dataStartTime = debut;
+  if (fin) body.dataEndTime = fin;
   const j = await sp(token, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify(body) });
   return j.reportId as string;
 }
@@ -382,6 +383,7 @@ async function collecter(token: string) {
     }
     if (enCours) { res.push({ id: l.id, etat: 'pas encore prêt' }); continue; }
     if (l.rapports?.leger) {            // synchro rapide : les commandes seulement
+      if (l.rapports?.annul) donnees.annulSeule = true;   // rattrapage : seulement retirer les commandes annulées
       if (erreurs.length) donnees.erreurs = erreurs;
       await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; ') });
       res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, rapide: true, erreurs });
@@ -603,6 +605,18 @@ async function traiter(req: Request): Promise<Response> {
       return json({ id: l.id, rapports });
     }
     if (action === 'collecter') return json(await collecter(token));
+    if (action === 'annulations_historique') {   // commandes des N derniers jours, par tranches de 30 jours, pour retirer les ventes annulées depuis
+      const jours = Math.min(180, Math.max(1, parseInt(u.searchParams.get('jours') || '90') || 90));
+      const ids: any[] = [];
+      for (let fin = Date.now(), reste = jours; reste > 0; reste -= 30, fin -= 30 * 864e5) {
+        const debut = new Date(fin - Math.min(30, reste) * 864e5).toISOString();
+        const cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut, new Date(fin).toISOString());
+        const [l] = await sbEcrire('POST', 'synchro_attente', [{ user_id: compte().user, etat: 'demande', rapports: { cmd, leger: '1', annul: '1' }, erreur: '' }]);
+        ids.push({ id: l.id, debut, cmd });
+        await pause(2000);
+      }
+      return json({ demandes: ids });
+    }
     if (action === 'etiquettes') {          // codes FNSKU depuis le dernier inventaire FBA reçu
       const [l] = await sbTout(`synchro_attente?select=donnees->>inventaire&user_id=eq.${compte().user}&donnees->>inventaire=not.is.null&order=created_at.desc&limit=1`);
       const t = l && (l.inventaire || Object.values(l)[0]);
