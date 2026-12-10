@@ -41,19 +41,36 @@ function filtreACorriger(vue) {
     }
 }
 
-// Rentabilité à l'unité au prix actuel (mon prix Amazon relevé, sinon le prix de revente de la fiche)
+// Dernière vente Amazon par ASIN (ou par fiche sans ASIN), calculée une fois par chargement des ventes
+let derniereVenteCache = { ref: null, parAsin: new Map(), parId: new Map() };
+function derniereVenteAmazon(p) {
+    if (derniereVenteCache.ref !== ventes) {
+        const asinDe = new Map(products.map(x => [x.id, String(x.asin || '').toUpperCase()]));
+        const parAsin = new Map(), parId = new Map();
+        ventes.forEach(v => {
+            if (!(v.prix_total > 0) || !String(v.canal || '').startsWith('Amazon')) return;
+            const d = String(v.date_vente || '');
+            const a = asinDe.get(v.produit_id);
+            if (a && !(parAsin.get(a) && String(parAsin.get(a).date_vente) >= d)) parAsin.set(a, v);
+            if (!(parId.get(v.produit_id) && String(parId.get(v.produit_id).date_vente) >= d)) parId.set(v.produit_id, v);
+        });
+        derniereVenteCache = { ref: ventes, parAsin, parId };
+    }
+    const a = String(p.asin || '').toUpperCase();
+    return (a && derniereVenteCache.parAsin.get(a)) || derniereVenteCache.parId.get(p.id) || null;
+}
+
+// Rentabilité à l'unité en prévision : au prix de la Buy Box, frais Amazon réels du produit, TVA
 function rentaUnitaire(p) {
-    // Prix : mon prix relevé sur Amazon, sinon le prix de la Buy Box, sinon la dernière vente, sinon la fiche
+    // Prix : la Buy Box relevée sur Amazon, sinon mon prix affiché, sinon la dernière vente, sinon la fiche
     const o = offreDe(p.asin);
-    let prix = 0, origine = '';
-    if (o && o.mon_prix > 0) { prix = Number(o.mon_prix); origine = 'au prix affiché sur Amazon'; }
-    else if (o && o.buybox_prix > 0) { prix = Number(o.buybox_prix); origine = 'au prix de la Buy Box'; }
+    let prix = 0, origine = '', source = '';
+    if (o && o.buybox_prix > 0) { prix = Number(o.buybox_prix); origine = 'au prix de la Buy Box' + (o.buybox_moi ? ' (la vôtre)' : ''); source = 'bb'; }
+    else if (o && o.mon_prix > 0) { prix = Number(o.mon_prix); origine = 'au prix affiché sur Amazon (pas de Buy Box)'; source = 'moi'; }
     else {
-        const a = String(p.asin || '').toUpperCase();
-        const ids = new Set(a ? products.filter(x => String(x.asin || '').toUpperCase() === a).map(x => x.id) : [p.id]);
-        const der = ventes.filter(v => ids.has(v.produit_id) && v.prix_total > 0 && String(v.canal || '').startsWith('Amazon')).sort((x, y) => String(y.date_vente).localeCompare(String(x.date_vente)))[0];
-        if (der) { prix = der.prix_total / (der.quantite || 1); origine = 'au prix de la dernière vente'; }
-        else if (p.prix_revente > 0) { prix = p.prix_revente; origine = 'au prix de revente de la fiche'; }
+        const der = derniereVenteAmazon(p);
+        if (der) { prix = der.prix_total / (der.quantite || 1); origine = 'au prix de la dernière vente'; source = 'vente'; }
+        else if (p.prix_revente > 0) { prix = p.prix_revente; origine = 'au prix de revente de la fiche'; source = 'fiche'; }
     }
     const cout = p.prix_achat || 0;
     if (!(prix > 0)) return { prix: 0 };
@@ -62,7 +79,7 @@ function rentaUnitaire(p) {
     const pseudo = { canal: fba ? 'Amazon FBA' : 'Amazon FBM', marketplace: 'amazon.fr', prix_total: prix, prix_achat_unitaire: cout, quantite: 1, frais: f.frais };
     const tva = typeof tvaVente === 'function' ? tvaVente(pseudo) : 0;
     const benef = prix - cout - f.frais - tva;
-    return { prix, cout, frais: f.frais, source: f.source, tva, benef, roi: cout > 0 ? benef / cout : NaN, marge: benef / prix, origine };
+    return { prix, cout, frais: f.frais, source: f.source, tva, benef, roi: cout > 0 ? benef / cout : NaN, marge: benef / prix, origine, prixSource: source };
 }
 
 function ficheStockHtml(p) {
@@ -99,10 +116,11 @@ function ficheStockHtml(p) {
             </div>
         </div>
         <div class="fiche-bloc fiche-renta">
-            <div class="fiche-titre">Rentabilité à l'unité</div>
+            <div class="fiche-titre">Rentabilité prévue à l'unité</div>
             ${r.prix > 0 ? `<div class="fiche-gros"><div><span>Prix</span><strong>${fmtEur(r.prix)}</strong></div><div><span>Bénéfice</span><strong class="${r.benef >= 0 ? 'pos' : 'neg'}">${r.cout > 0 ? (r.benef >= 0 ? '+' : '') + fmtEur(r.benef) : '?'}</strong></div></div>
             <dl class="fiche-dl"><dt>Coût d'achat</dt><dd>${r.cout > 0 ? fmtEur(r.cout) : '<span class="neg">manquant</span>'}</dd><dt>Frais Amazon</dt><dd>${fmtEur(r.frais)}</dd>${typeof tvaDansBenefice === 'function' && tvaDansBenefice() ? `<dt>TVA à reverser</dt><dd>${fmtEur(r.tva)}</dd>` : ''}<dt>ROI · marge</dt><dd><strong>${pc(r.roi)} · ${pc(r.marge)}</strong></dd></dl>
-            <div class="fiche-sous">${r.origine}</div>`
+            <div class="fiche-sous">${r.origine}</div>
+            ${r.cout > 0 && (p.quantite || 0) > 0 ? `<div class="fiche-prevision">Prévision sur le stock (${p.quantite} u.) : <strong class="${r.benef >= 0 ? 'pos' : 'neg'}">${r.benef >= 0 ? '+' : ''}${fmtEur(r.benef * p.quantite)}</strong> pour ${fmtEur(r.prix * p.quantite)} de ventes</div>` : ''}`
             : '<div class="fiche-sous">Pas de prix de vente connu.</div>'}
         </div>
         <div class="fiche-bloc">

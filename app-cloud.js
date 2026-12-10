@@ -1842,6 +1842,22 @@ function resetFilters() {
     displayStock();
 }
 
+// Colonnes de prévision du tableau de stock : prix de revente (Buy Box), bénéfice unitaire et sur tout le stock
+function celluesPrevision(p) {
+    const r = typeof rentaUnitaire === 'function' ? rentaUnitaire(p) : { prix: p.prix_revente || 0 };
+    if (!(r.prix > 0)) return '<td class="num" data-l="Revente">–</td><td class="num" data-l="Bénéfice / u">–</td><td class="num" data-l="Bénéfice prévu">–</td>';
+    const marque = { bb: 'Buy Box', moi: 'votre prix', vente: 'dern. vente', fiche: 'fiche' }[r.prixSource] || '';
+    const revente = `${fmtEur(r.prix)}<div class="sous-prix" title="${escapeHtml(r.origine || '')}">${marque}</div>`;
+    if (!(r.cout > 0)) return `<td class="num" data-l="Revente">${revente}</td><td class="num" data-l="Bénéfice / u">${badgeSansCout()}</td><td class="num" data-l="Bénéfice prévu">–</td>`;
+    const coul = r.benef < 0 ? 'var(--danger)' : (r.roi >= 0.3 ? 'var(--success)' : 'var(--warning)');
+    const pc = isFinite(r.roi) ? Math.round(r.roi * 100) + ' % ROI' : '';
+    const q = p.quantite || 0;
+    const detail = `Prix ${fmtEur(r.prix)} − frais Amazon ${fmtEur(r.frais)}${r.tva ? ' − TVA ' + fmtEur(r.tva) : ''} − achat ${fmtEur(r.cout)}`;
+    return `<td class="num" data-l="Revente">${revente}</td>
+        <td class="num" data-l="Bénéfice / u" title="${escapeHtml(detail)}"><strong style="color:${coul};">${r.benef >= 0 ? '+' : ''}${fmtEur(r.benef)}</strong><div class="sous-prix">${pc}</div></td>
+        <td class="num" data-l="Bénéfice prévu">${q > 0 ? `<strong style="color:${coul};">${r.benef >= 0 ? '+' : ''}${fmtEur(r.benef * q)}</strong><div class="sous-prix">${q} u.</div>` : '–'}</td>`;
+}
+
 function displayStock() {
     const c = document.getElementById('stock-container');
     if (!c) return;
@@ -1878,6 +1894,20 @@ function displayStock() {
     el('stock-qte-total', totalQte);
     el('stock-valeur-achat', fmtEur(valeurAchat));
     el('stock-valeur-entrepot', fmtEur(valeurEntrepot));
+    // Prévision : tout le stock vendu au prix de la Buy Box, frais Amazon et TVA déduits
+    const prev = document.getElementById('stock-prevision');
+    if (prev && typeof rentaUnitaire === 'function') {
+        let ca = 0, benef = 0, sansPrix = 0, sansCout = 0;
+        list.forEach(p => {
+            const q = p.quantite || 0;
+            if (q <= 0 || p.invendable || p.etat_stock === 'rebut') return;
+            const r = rentaUnitaire(p);
+            if (!(r.prix > 0)) { sansPrix += q; return; }
+            if (!(r.cout > 0)) { sansCout += q; return; }
+            ca += r.prix * q; benef += r.benef * q;
+        });
+        prev.innerHTML = ca > 0 ? `Prévision si tout se vend à la Buy Box : <strong>${fmtEur(ca)}</strong> de ventes · bénéfice <strong class="${benef >= 0 ? 'pos' : 'neg'}">${benef >= 0 ? '+' : ''}${fmtEur(benef)}</strong>` + (sansCout || sansPrix ? ` <span class="sous-prix">(hors ${[sansCout ? sansCout + ' u. sans prix d\'achat' : '', sansPrix ? sansPrix + ' u. sans prix connu' : ''].filter(Boolean).join(', ')})</span>` : '') : '';
+    }
 
     if (!list.length) { c.innerHTML = '<div class="empty-state"><h3>Aucun produit</h3><p>Ajoutez des produits depuis le menu</p></div>'; return; }
 
@@ -1899,14 +1929,12 @@ function displayStock() {
     else {
     h += '<div class="products-table"><table class="achats-table"><thead><tr><th style="width:30px;"><input type="checkbox" id="stock-select-all" onchange="toggleAllStock(this.checked)" title="Tout sélectionner"></th><th>Ajouté</th><th>Produit</th><th>Type</th>';
     if (showFbaFbm) h += '<th class="num">FBA</th><th class="num">FBM</th>';
-    h += '<th class="num">Entrepôt</th><th class="num">Total</th><th class="num">Achat</th><th class="num">Revente</th><th class="num">Marge</th><th>Actions</th></tr></thead><tbody>';
+    h += '<th class="num">Entrepôt</th><th class="num">Total</th><th class="num">Achat</th><th class="num" title="Prix de la Buy Box sur Amazon.fr, sinon votre prix, la dernière vente ou la fiche">Revente</th><th class="num" title="Bénéfice net par unité : prix − frais Amazon − TVA − prix d’achat">Bénéfice / u</th><th class="num" title="Bénéfice prévu si tout le stock se vend à ce prix">Bénéfice prévu</th><th>Actions</th></tr></thead><tbody>';
     const svg = (d) => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 
     pageList.forEach(p => {
         const date = p.date_ajout ? new Date(p.date_ajout).toLocaleDateString('fr-FR') : '-';
         const age = p.date_ajout ? Math.floor((Date.now() - new Date(p.date_ajout)) / 86400000) : 0;
-        const marge = (p.prix_achat > 0 && p.prix_revente > 0) ? ((p.prix_revente - p.prix_achat) / p.prix_achat * 100) : null;
-
         const typeBadge = (p.invendable || p.etat_stock === 'rebut') ? '<span class="pill pill-danger">Rebut</span>'
             : (p.etat_stock === 'occasion') ? '<span class="pill pill-info">Occasion</span>'
             : '<span class="pill pill-neutre">Neuf</span>';
@@ -1915,12 +1943,6 @@ function displayStock() {
         let riskBadge = '';
         if (age > 60) riskBadge = `<div><span class="pill pill-danger" title="En stock depuis ${age} jours">${age} j</span></div>`;
         else if (age > 30) riskBadge = `<div><span class="pill pill-warn" title="En stock depuis ${age} jours">${age} j</span></div>`;
-
-        let margeDisplay = '-';
-        if (marge !== null) {
-            const margeColor = marge >= 30 ? 'var(--success)' : marge >= 10 ? 'var(--warning)' : 'var(--danger)';
-            margeDisplay = `<span style="color:${margeColor};font-weight:700;">${marge.toFixed(0)}%</span>`;
-        }
 
         h += `<tr onclick="openProductModal(${p.id})">
             <td class="c-vide" onclick="event.stopPropagation()"><input type="checkbox" class="stock-check" data-id="${p.id}" onchange="updateStockSelection()"></td>
@@ -1931,8 +1953,7 @@ function displayStock() {
         h += `<td class="num" data-l="Entrepôt">${p.qte_entrepot||0}</td>
             <td class="num" data-l="Total"><strong>${p.quantite||0}</strong></td>
             <td class="num" data-l="Achat">${(p.prix_achat||0) > 0 ? (p.prix_achat).toFixed(2) + '€' : badgeSansCout()}</td>
-            <td class="num" data-l="Revente">${(p.prix_revente||0).toFixed(2)}€</td>
-            <td class="num" data-l="Marge">${margeDisplay}</td>
+            ${celluesPrevision(p)}
             <td class="c-actions" onclick="event.stopPropagation()"><div class="achat-actions">
                 <button type="button" class="ico-btn ico-vendre" onclick="openVenteModal(${p.id})" title="Enregistrer une vente" aria-label="Enregistrer une vente">${svg('<path d="M12 3v18M16.5 7.5c-.8-1.2-2.4-2-4.5-2-2.5 0-4.5 1.2-4.5 3.2 0 4.6 9.5 2 9.5 6.6 0 2-2 3.2-5 3.2-2.300 0-4.200-.900-5-2.300"/>')}</button>
                 <button type="button" class="ico-btn ico-voir" onclick="openProductModal(${p.id})" title="Ouvrir la fiche" aria-label="Ouvrir la fiche produit">${svg('<path d="M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>')}</button>
