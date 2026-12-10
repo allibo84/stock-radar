@@ -32,8 +32,11 @@ const attendreMs = (ms) => new Promise(r => setTimeout(r, ms));
 // Exécute fn sans fenêtre de confirmation ni changement d'onglet (la synchro tourne en arrière-plan)
 async function sansInteraction(fn) {
     const conf = srConfirm, onglet = switchTab;
-    srConfirm = async () => true;
-    switchTab = () => {};
+    // Un clic ou une touche de l'utilisateur pendant la synchro garde son vrai comportement :
+    // seuls les appels faits par le code de l'import sont neutralisés (pas de changement de page, confirmation auto)
+    const parUtilisateur = () => { const ev = window.event; return !!(ev && ev.isTrusted && /click|key|pointer|touch|mouse/.test(ev.type)); };
+    srConfirm = (...a) => parUtilisateur() ? conf(...a) : Promise.resolve(true);
+    switchTab = (...a) => { if (parUtilisateur()) return onglet(...a); };
     try { return await fn(); }
     finally { srConfirm = conf; switchTab = onglet; }
 }
@@ -168,8 +171,14 @@ async function lancerSynchroAuto(d) {
             const { error } = await sb.from('synchro_amazon').insert([{ user_id: getEffectiveUserId(), resume, details }]);
             if (error) console.warn('Journal synchro:', error.message);
         }
-        await Promise.all([loadSynchro(), loadProducts(), loadVentes(), (typeof loadRetours === 'function' ? loadRetours() : Promise.resolve()), (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve())]);
-        updateDashboard();
+        // Tout recharger (16 000 ventes, 1 000 fiches) fige l'écran plusieurs secondes : seulement si la synchro a changé quelque chose
+        const n = (x, k) => (x && !x.erreur && Number(x[k])) || 0;
+        const change = details.plantage || n(details.commandes, 'importees') || details.envois || n(details.inventaire, 'corriges')
+            || n(details.frais, 'appliques') || n(details.remboursements, 'retours') || n(details.remboursements, 'reclamations') || details.stockage;
+        if (change) {
+            await Promise.all([loadSynchro(), loadProducts(), loadVentes(), (typeof loadRetours === 'function' ? loadRetours() : Promise.resolve()), (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve())]);
+            updateDashboard();
+        } else await loadSynchro();
         if (document.getElementById('recalage')?.classList.contains('active')) displayRecalage();
         window.postMessage({ type: 'SR_SYNC_FINI', ok, resume }, location.origin);
         toastInfo('Synchro Amazon', resume);
