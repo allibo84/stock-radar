@@ -71,6 +71,49 @@ async function syncCommandes(texte) {
     return res;
 }
 
+// ───────── Commandes annulées après l'import ─────────
+// Une commande « en attente » est importée comme vente ; si le client l'annule ensuite, Amazon la passe
+// en « Cancelled » dans les rapports suivants. La vente est alors retirée et l'unité remise en stock.
+async function syncAnnulations(texte) {
+    const lignes = String(texte || '').split(/\r?\n/).filter(Boolean);
+    if (lignes.length < 2) return { annulees: 0 };
+    const h = lignes[0].split('\t').map(x => x.trim().toLowerCase());
+    const ix = (n) => h.indexOf(n);
+    const iO = ix('amazon-order-id'), iI = ix('order-item-id'), iA = ix('asin'), iS = ix('sku');
+    const iSt = ix('item-status') >= 0 ? ix('item-status') : ix('order-status');
+    if (iO < 0 || iSt < 0) return { annulees: 0 };
+    const cles = new Set(), commandes = new Set();
+    lignes.slice(1).forEach(l => {
+        const c = l.split('\t');
+        if (!/cancel|annul/i.test(c[iSt] || '')) return;
+        const asin = iA >= 0 ? String(c[iA] || '').toUpperCase() : '';
+        cles.add(c[iO] + '|' + ((iI >= 0 && c[iI]) || asin || (iS >= 0 ? c[iS] : '')));
+        commandes.add(c[iO]);
+    });
+    if (!cles.size) return { annulees: 0 };
+    const uid = getEffectiveUserId();
+    const { data, error } = await sb.from('ventes').select('id,produit_id,quantite,canal,amazon_order_id,prix_total,date_vente,notes')
+        .eq('user_id', uid).in('amazon_order_id', [...cles]);
+    if (error) throw new Error(error.message);
+    const detail = [];
+    for (const v of data || []) {
+        const { error: e1 } = await sb.from('ventes').delete().eq('id', v.id);
+        if (e1) { console.warn('Annulation', v.amazon_order_id, e1.message); continue; }
+        // Unité remise dans le stock du canal (sauf si elle n'avait pas pu être déduite à l'import)
+        const p = products.find(x => x.id === v.produit_id);
+        const deduite = !String(v.notes || '').includes('non déduite');
+        if (p && deduite) {
+            const fba = String(v.canal || '') === 'Amazon FBA', q = v.quantite || 1;
+            const m = { qte_fba: (p.qte_fba || 0) + (fba ? q : 0), qte_fbm: (p.qte_fbm || 0) + (fba ? 0 : q) };
+            m.quantite = m.qte_fba + m.qte_fbm + (p.qte_entrepot || 0); m.vendu = m.quantite <= 0;
+            const { error: e2 } = await sb.from('produits').update(m).eq('id', p.id);
+            if (!e2) { Object.assign(p, m); if (typeof logMouvement === 'function') await logMouvement(p.id, 'retour', q, 'vendu', fba ? 'fba' : 'fbm', 'Commande annulée ' + String(v.amazon_order_id).split('|')[0], ''); }
+        }
+        detail.push({ cmd: String(v.amazon_order_id).split('|')[0], date: v.date_vente, prix: v.prix_total, produit: v.produit_id });
+    }
+    return { annulees: detail.length, montant: Math.round(detail.reduce((t, x) => t + (Number(x.prix) || 0), 0) * 100) / 100, detail };
+}
+
 // ───────── Étape 2 : envois FBA ─────────
 async function syncEnvois(liste) {
     if (typeof envoisTableAbsente !== 'undefined' && envoisTableAbsente) return { erreur: 'table envois_fba absente' };
@@ -150,6 +193,7 @@ async function lancerSynchroAuto(d) {
                 try { details[nom] = await avecDelai(fn(), 4 * 60000, nom); } catch (e) { details[nom] = { erreur: e.message }; console.warn('Synchro', nom, e); }
             };
             if (d.commandes) await etape('commandes', () => syncCommandes(d.commandes));
+            if (d.commandes) await etape('annulations', () => syncAnnulations(d.commandes));
             if (Array.isArray(d.envois) && d.envois.length) await etape('envois', () => syncEnvois(d.envois));
             if (d.inventaire) await etape('inventaire', () => syncInventaire(d.inventaire));
             if (Array.isArray(d.frais) && d.frais.length) await etape('frais', () => syncFrais(d.frais));
@@ -173,7 +217,7 @@ async function lancerSynchroAuto(d) {
         }
         // Tout recharger (16 000 ventes, 1 000 fiches) fige l'écran plusieurs secondes : seulement si la synchro a changé quelque chose
         const n = (x, k) => (x && !x.erreur && Number(x[k])) || 0;
-        const change = details.plantage || n(details.commandes, 'importees') || details.envois || n(details.inventaire, 'corriges')
+        const change = details.plantage || n(details.commandes, 'importees') || n(details.annulations, 'annulees') || details.envois || n(details.inventaire, 'corriges')
             || n(details.frais, 'appliques') || n(details.remboursements, 'retours') || n(details.remboursements, 'reclamations') || details.stockage;
         if (change) {
             await Promise.all([loadSynchro(), loadProducts(), loadVentes(), (typeof loadRetours === 'function' ? loadRetours() : Promise.resolve()), (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve())]);
@@ -195,6 +239,7 @@ async function lancerSynchroAuto(d) {
 function resumeSynchro(d) {
     const p = [];
     if (d.commandes) p.push(d.commandes.erreur ? 'commandes : ' + d.commandes.erreur : `${d.commandes.importees} vente(s) importée(s)`);
+    if (d.annulations && (d.annulations.erreur || d.annulations.annulees)) p.push(d.annulations.erreur ? 'annulations : ' + d.annulations.erreur : `${d.annulations.annulees} commande(s) annulée(s) retirée(s) (${fmtEur(d.annulations.montant || 0)})`);
     if (d.envois) p.push(d.envois.erreur ? 'envois : ' + d.envois.erreur : `${d.envois.envois} envois lus`);
     if (d.inventaire) p.push(d.inventaire.erreur ? 'inventaire : ' + d.inventaire.erreur : `stock FBA : ${d.inventaire.corriges} produit(s) recalé(s)` + (d.inventaire.aValider ? `, ${d.inventaire.aValider} écart(s) à valider` : ''));
     if (d.frais) p.push(d.frais.erreur ? 'frais : ' + d.frais.erreur : `frais réels : ${d.frais.appliques} vente(s) mise(s) à jour`);
