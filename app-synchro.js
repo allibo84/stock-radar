@@ -390,3 +390,32 @@ async function testerAlerte() {
     } catch (e) { toastError('Test impossible', e.message); }
 }
 document.addEventListener('click', () => setTimeout(afficherAlerteReglage, 50));
+
+// ───────── Import des ventes par le serveur, à blanc : bilan des comparaisons ─────────
+let importBlancVu = 0;
+async function afficherImportBlanc(force) {
+    const z = document.getElementById('import-blanc');
+    if (!z || !z.offsetParent || typeof sb === 'undefined') return;
+    if (!force && Date.now() - importBlancVu < 60000) return;
+    importBlancVu = Date.now();
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+    const { data, error } = await sb.from('import_blanc').select('cle,date_vente,asin,qte,total,etat,resultat,ecart,created_at').eq('user_id', uid).gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(2000);
+    if (error) { z.textContent = 'Bilan indisponible : ' + error.message; return; }
+    const L = data || [];
+    if (!L.length) { z.innerHTML = 'Aucune prévision pour l\'instant : la première arrive avec les prochaines commandes (toutes les 10 minutes).'; return; }
+    const n = (r) => L.filter(x => x.resultat === r).length;
+    const ident = n('identique'), ecarts = L.filter(x => x.resultat === 'ecart'), abs = n('absente'), att = L.filter(x => !x.resultat).length;
+    const compares = ident + ecarts.length;
+    const taux = compares ? Math.round(ident / compares * 1000) / 10 : null;
+    const depuis = new Date(L[L.length - 1].created_at).toLocaleDateString('fr-FR');
+    z.innerHTML = `<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin-bottom:6px;">
+            <span><strong>${L.length}</strong> ventes prévues depuis le ${depuis}</span>
+            <span style="color:var(--success)"><strong>${ident}</strong> identiques</span>
+            <span style="color:${ecarts.length ? 'var(--danger)' : 'inherit'}"><strong>${ecarts.length}</strong> écart(s)</span>
+            <span><strong>${att}</strong> en attente de comparaison</span>
+            ${abs ? `<span title="Prévues par le serveur, jamais enregistrées par l'application en 3 jours (souvent une commande annulée ensuite)"><strong>${abs}</strong> jamais enregistrée(s)</span>` : ''}
+        </div>
+        ${taux != null ? `<div><strong>${String(taux).replace('.', ',')} %</strong> de concordance sur ${compares} vente(s) comparée(s).${taux >= 99 && compares >= 150 ? ' Le serveur est prêt à prendre le relais : dites-le pour l\'activer.' : ' Objectif avant de basculer : 99 % sur au moins 150 ventes.'}</div>` : '<div>La comparaison se fait dès que Stock Radar a enregistré les mêmes ventes.</div>'}
+        ${ecarts.length ? `<details style="margin-top:6px;"><summary>Voir les écarts</summary><ul style="margin:6px 0 0 18px;">${ecarts.slice(0, 15).map(x => `<li>${escapeHtml(x.date_vente || '')} · ${escapeHtml(x.asin || '')} · ${escapeHtml(x.ecart || '')}</li>`).join('')}</ul></details>` : ''}`;
+}
+document.addEventListener('click', () => setTimeout(() => afficherImportBlanc().catch(() => {}), 300));

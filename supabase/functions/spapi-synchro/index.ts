@@ -367,7 +367,7 @@ async function importBlanc(texte: string, retro = false): Promise<any> {
   const cOrder = trouver(['amazon-order-id', 'order-id']), cItem = trouver(['order-item-id']), cDate = trouver(['purchase-date', 'payments-date', 'date']);
   const cAsin = trouver(['asin']), cSku = cols.find(c => c === 'sku' || c.endsWith('-sku') || c === 'seller-sku');
   const cQty = trouver(['quantity-purchased', 'quantity-shipped', 'quantity']), cPrice = trouver(['item-price', 'price']);
-  const cShip = cols.find(c => c.includes('shipping-price')), cChannel = trouver(['fulfillment-channel']), cStatus = trouver(['item-status', 'order-status']), cCur = trouver(['currency']);
+  const cShip = cols.find(c => c.includes('shipping-price')), cShipPromo = cols.find(c => c.includes('ship-promotion-discount')), cChannel = trouver(['fulfillment-channel']), cStatus = trouver(['item-status', 'order-status']), cCur = trouver(['currency']);
   if (!cOrder || !cQty || (!cAsin && !cSku)) return { erreur: 'colonnes non reconnues' };
   const [produits, achats, alias, ventes, prevus] = await Promise.all([
     sbTout(`produits?select=id,asin,ean,qte_fba,qte_fbm,date_ajout,invendable,vendu,prix_achat&user_id=eq.${u}`),
@@ -408,7 +408,7 @@ async function importBlanc(texte: string, retro = false): Promise<any> {
     const asin = (cAsin ? r[cAsin] : '').toUpperCase(), sku = cSku ? r[cSku] : '';
     const cle = r[cOrder] + '|' + ((cItem && r[cItem]) || asin || sku);
     if (!retro && (deja.has(cle) || dejaPrevu.has(cle))) continue;
-    const qte = parseInt(r[cQty]) || 0, prixBrut = montant(cPrice ? r[cPrice] : ''), port = montant(cShip ? r[cShip] : '');
+    const qte = parseInt(r[cQty]) || 0, prixBrut = montant(cPrice ? r[cPrice] : ''), port = Math.max(0, montant(cShip ? r[cShip] : '') - Math.abs(montant(cShipPromo ? r[cShipPromo] : '')));   // port offert par Amazon : le vendeur ne le touche pas
     const statut = (cStatus ? r[cStatus] : '').toLowerCase();
     const cr = (cChannel ? r[cChannel] : '').toLowerCase();
     const canal = (cr.includes('afn') || cr.includes('amazon')) ? 'Amazon FBA' : 'Amazon FBM';

@@ -21,6 +21,32 @@ const API = 'https://sellingpartnerapi-eu.amazon.com';
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 const SB_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const FR = 'A13V1IB3VIYZZH', DE = 'A1PA6795UKMFR9', IT = 'APJ6JRA9NG5V4', ES = 'A1RKKUPIHCS9HS';
+// Places de marché européennes où un compte Amazon Europe peut vendre : identifiant, devise, TVA normale
+const PAYS: Record<string, { m: string; devise: string; tva: number; nom: string }> = {
+  FR: { m: FR, devise: 'EUR', tva: 20, nom: 'France' }, DE: { m: DE, devise: 'EUR', tva: 19, nom: 'Allemagne' },
+  IT: { m: IT, devise: 'EUR', tva: 22, nom: 'Italie' }, ES: { m: ES, devise: 'EUR', tva: 21, nom: 'Espagne' },
+  NL: { m: 'A1805IZSGTT6HS', devise: 'EUR', tva: 21, nom: 'Pays-Bas' }, BE: { m: 'AMEN7PMS3EDWL', devise: 'EUR', tva: 21, nom: 'Belgique' },
+  IE: { m: 'A28R8C7NBKEWEA', devise: 'EUR', tva: 23, nom: 'Irlande' }, PL: { m: 'A1C3SOZRARQ6R3', devise: 'PLN', tva: 23, nom: 'Pologne' },
+  SE: { m: 'A2NODRKZP88ZB9', devise: 'SEK', tva: 25, nom: 'Suède' }, UK: { m: 'A1F83G8C2ARO7P', devise: 'GBP', tva: 20, nom: 'Royaume-Uni' },
+};
+// Unités de la devise pour 1 euro (dernier taux de la BCE)
+const tauxCache: Record<string, number> = { EUR: 1 };
+async function tauxDevise(devise: string): Promise<number> {
+  if (tauxCache[devise]) return tauxCache[devise];
+  const r = await fetch(`https://data-api.ecb.europa.eu/service/data/EXR/D.${devise}.EUR.SP00.A?lastNObservations=1&format=csvdata`);
+  if (!r.ok) throw new Error('taux BCE ' + devise + ' : ' + r.status);
+  const L = (await r.text()).trim().split('\n'), h = L[0].split(','), v = parseFloat(L[1].split(',')[h.indexOf('OBS_VALUE')]);
+  if (!(v > 0)) throw new Error('taux BCE ' + devise + ' illisible');
+  return (tauxCache[devise] = v);
+}
+// Pays où ce compte vend réellement (participations Amazon), rangés dans les réglages du repricer
+async function paysPossibles(t: string) {
+  const j = await sp(t, '/sellers/v1/marketplaceParticipations');
+  const ids = new Set((j.payload || []).filter((x: any) => x.participation?.isParticipating !== false).map((x: any) => x.marketplace?.id));
+  const codes = Object.keys(PAYS).filter(c => ids.has(PAYS[c].m));
+  await sbEcrire('POST', 'repricer_reglages?on_conflict=user_id', [{ user_id: compte().user, pays_possibles: codes }], 'resolution=merge-duplicates,return=minimal');
+  return { pays: codes.map(c => ({ code: c, nom: PAYS[c].nom, devise: PAYS[c].devise })) };
+}
 const env = (k: string) => (Deno.env.get(k) || '').trim();
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 const jour = (n = 0) => new Date(Date.now() - n * 864e5).toISOString();
@@ -297,14 +323,17 @@ function deciderPrix(o: any, r: any, plancher: number, plafond: number | null, o
   if (opt.retourNuit) raison = 'fin de la pause de nuit · ' + raison;
   return { prix: arr2(prix), raison };
 }
-async function repricer(t: string, essai: boolean) {
-  const u = compte().user;
-  const reg = (await sbTout(`repricer_reglages?select=*&user_id=eq.${u}`))[0];
-  if (!reg?.actif && !essai) return { actif: false };
+async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
+  const u = compte().user, P = PAYS[code], M = P.m;
   const regles = await sbTout(`repricer_regles?select=*&user_id=eq.${u}`);
   const defaut = regles.find((r: any) => r.par_defaut) || regles[0];
-  const affect = new Map((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${FR}`)).map((x: any) => [x.asin, x]));
-  const offres = await sbTout(`offres_amazon?select=*&user_id=eq.${u}&marketplace=eq.${FR}`);
+  let affect = new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${M}`)).map((x: any) => [x.asin, x]));
+  const offres = await sbTout(`offres_amazon?select=*&user_id=eq.${u}&marketplace=eq.${M}`);
+  const affFR = code === 'FR' ? affect : new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${FR}`)).map((x: any) => [x.asin, x]));
+  if (code !== 'FR') {
+    try { await bornesPays(t, code, affFR, affect, offres, essai); } catch (e) { console.warn('bornes ' + code + ' :', (e as Error).message); }
+    affect = new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${M}`)).map((x: any) => [x.asin, x]));
+  }
   const skus = await sbTout(`etiquettes_fba?select=sku,asin,etat&user_id=eq.${u}`);
   const prod = await sbTout(`produits?select=asin,qte_fba,qte_fbm&user_id=eq.${u}&vendu=eq.false`);
   const stock = new Set(prod.filter((x: any) => ((x.qte_fba || 0) + (x.qte_fbm || 0)) > 0).map((x: any) => String(x.asin || '').toUpperCase()));
@@ -340,12 +369,13 @@ async function repricer(t: string, essai: boolean) {
   for (const o of offres) {
     const asin = String(o.asin).toUpperCase();
     if (!stock.has(asin)) { passe('sans stock'); continue; }
-    const a: any = affect.get(asin);
-    const r = regles.find((x: any) => x.id === a?.regle_auto_id) || regles.find((x: any) => x.id === a?.regle_id) || defaut;
+    const a: any = affect.get(asin), af: any = affFR.get(asin);
+    if (code !== 'FR' && !(Number(o.mon_prix) > 0)) { passe('pas d\'offre dans ce pays'); continue; }
+    const r = regles.find((x: any) => x.id === af?.regle_auto_id) || regles.find((x: any) => x.id === af?.regle_id) || defaut;
     if (!r) { passe('aucune règle'); continue; }
-    if (a && a.actif === false) { passe('repricer coupé sur ce produit'); continue; }
+    if ((a && a.actif === false) || (af && af.actif === false)) { passe('repricer coupé sur ce produit'); continue; }
     const suivi = suivre(o, a);
-    if (!a || !(Number(a.plancher) > 0) || !a.bornes_maj || maintenant - new Date(a.bornes_maj).getTime() > 7 * 864e5) { passe('plancher à recalculer (ouvrir Stock Radar)'); continue; }
+    if (!a || !(Number(a.plancher) > 0) || !a.bornes_maj || maintenant - new Date(a.bornes_maj).getTime() > 7 * 864e5) { passe(code === 'FR' ? 'plancher à recalculer (ouvrir Stock Radar)' : 'plancher du pays pas encore calculé'); continue; }
     if (maintenant - new Date(o.maj).getTime() > 200 * 60e3) { passe('offres trop anciennes'); continue; }
     if (!(Number(o.mon_prix) > 0)) { passe('mon prix inconnu'); continue; }
     const plancher = Number(a.plancher), plafond = Number(a.plafond) > 0 ? Number(a.plafond) : null;
@@ -366,34 +396,91 @@ async function repricer(t: string, essai: boolean) {
   }
   const lot = decisions.slice(0, 40);
   const resultats: any[] = [];
-  if (!essai) for (const x of suivis) await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${x.asin}&marketplace=eq.${FR}`, { concurrents: x.concurrents, concurrents_maj: x.concurrents_maj }).catch(() => null);
+  if (!essai) for (const x of suivis) await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${x.asin}&marketplace=eq.${M}`, { concurrents: x.concurrents, concurrents_maj: x.concurrents_maj }).catch(() => null);
   if (essai) {
     const sku = skus[0]?.sku;
     let acces = 'aucun SKU';
-    if (sku) try { const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${FR}&includedData=offers`); acces = 'ok : ' + JSON.stringify(j.offers || []).slice(0, 200); } catch (e) { acces = (e as Error).message.slice(0, 200); }
-    return { essai: true, actif: !!reg?.actif, heure_paris: h, acces_fiches: acces, a_changer: lot, ignores };
+    if (sku) try { const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${M}&includedData=offers`); acces = 'ok : ' + JSON.stringify(j.offers || []).slice(0, 200); } catch (e) { acces = (e as Error).message.slice(0, 200); }
+    return { essai: true, pays: code, actif: !!reg?.actif, heure_paris: h, acces_fiches: acces, a_changer: lot, ignores };
   }
   for (const d of lot) {
     for (const sku of d.skus) {
       let statut = 'envoyé', message = '';
       try {
-        const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${FR}&issueLocale=fr_FR`, { method: 'PATCH', body: JSON.stringify({ productType: 'PRODUCT', patches: [{ op: 'replace', path: '/attributes/purchasable_offer', value: [{ marketplace_id: FR, currency: 'EUR', our_price: [{ schedule: [{ value_with_tax: d.nouveau }] }] }] }] }) });
+        const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${M}&issueLocale=fr_FR`, { method: 'PATCH', body: JSON.stringify({ productType: 'PRODUCT', patches: [{ op: 'replace', path: '/attributes/purchasable_offer', value: [{ marketplace_id: M, currency: P.devise, our_price: [{ schedule: [{ value_with_tax: d.nouveau }] }] }] }] }) });
         statut = j.status === 'ACCEPTED' ? 'accepté' : (j.status || 'inconnu').toLowerCase();
         message = (j.issues || []).map((x: any) => x.message).join(' ; ').slice(0, 300);
       } catch (e) { statut = 'erreur'; message = (e as Error).message.slice(0, 300); }
       resultats.push({ asin: d.asin, sku, statut });
-      await sbEcrire('POST', 'repricer_journal', [{ user_id: u, asin: d.asin, sku, ancien: d.ancien, nouveau: d.nouveau, buybox: d.buybox, raison: `${d.regle} · ${d.raison}`, statut, message }]).catch(() => null);
+      await sbEcrire('POST', 'repricer_journal', [{ user_id: u, marketplace: M, asin: d.asin, sku, ancien: d.ancien, nouveau: d.nouveau, buybox: d.buybox, raison: `${d.regle} · ${d.raison}`, statut, message }]).catch(() => null);
       await pause(250);
     }
     if (resultats.some(x => x.asin === d.asin && x.statut === 'accepté'))
-      await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${d.asin}&marketplace=eq.${FR}`, { dernier_prix: d.nouveau, dernier_envoi: new Date().toISOString(), nuit: d.nuit }).catch(() => null);
+      await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${d.asin}&marketplace=eq.${M}`, { dernier_prix: d.nouveau, dernier_envoi: new Date().toISOString(), nuit: d.nuit }).catch(() => null);
   }
-  for (const asin of nuitFinie) await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${asin}&marketplace=eq.${FR}`, { nuit: false }).catch(() => null);
+  for (const asin of nuitFinie) await sbEcrire('PATCH', `repricer_produits?user_id=eq.${u}&asin=eq.${asin}&marketplace=eq.${M}`, { nuit: false }).catch(() => null);
   const ok = resultats.filter(x => x.statut === 'accepté').length, ko = resultats.length - ok;
-  const resume = lot.length ? `${ok} prix changé(s)${ko ? `, ${ko} refusé(s)` : ''}` : 'aucun prix à changer';
-  await sbEcrire('PATCH', `repricer_reglages?user_id=eq.${u}`, { dernier_passage: new Date().toISOString(), dernier_resume: resume }).catch(() => null);
+  return { pays: code, resume: lot.length ? `${ok} prix changé(s)${ko ? `, ${ko} refusé(s)` : ''}` : 'aucun prix à changer', resultats, ignores };
+}
+
+// Plancher et maximum d'un pays, calculés par le serveur à partir de ceux de la France :
+// même gain net qu'au plancher français, avec la TVA, les frais Amazon et la devise du pays.
+async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff: Map<string, any>, offres: any[], essai: boolean) {
+  const u = compte().user, P = PAYS[code], tFR = PAYS.FR.tva / 100, tM = P.tva / 100;
+  const k = await tauxDevise(P.devise);
+  const aFaire = offres.filter((o: any) => Number(o.mon_prix) > 0).map((o: any) => String(o.asin).toUpperCase()).filter(asin => {
+    const f = affFR.get(asin), a = aff.get(asin);
+    if (!f || !(Number(f.plancher) > 0) || !f.bornes_maj) return false;
+    return !a || !a.bornes_maj || new Date(a.bornes_maj).getTime() < new Date(f.bornes_maj).getTime() || Date.now() - new Date(a.bornes_maj).getTime() > 6 * 864e5;
+  }).slice(0, 20);
+  const lignes: any[] = [];
+  for (let i = 0; i < aFaire.length; i += 10) {
+    const tr = aFaire.slice(i, i + 10);
+    const corps = tr.flatMap((asin, n) => {
+      const pFR = Number(affFR.get(asin).plancher), pM = Math.round(pFR / (1 + tFR) * (1 + tM) * k * 100) / 100;
+      return [[FR, 'EUR', pFR, 'f' + n], [P.m, P.devise, pM, 'm' + n]].map(([m, dev, prix, id]) => ({ IdType: 'ASIN', IdValue: asin, FeesEstimateRequest: { MarketplaceId: m, IsAmazonFulfilled: true, Identifier: id, PriceToEstimateFees: { ListingPrice: { CurrencyCode: dev, Amount: prix } } } }));
+    });
+    const f = await sp(t, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(corps) });
+    const lire = (r: any) => {
+      const est = r?.FeesEstimate; if (r?.Status !== 'Success' || !est) return null;
+      const fba = (est.FeeDetailList || []).filter((q: any) => /FBA/i.test(q.FeeType || '')).reduce((s2: number, q: any) => s2 + (q.FinalFee?.Amount || 0), 0);
+      return { total: est.TotalFeesEstimate?.Amount ?? 0, fba };
+    };
+    tr.forEach((asin, n) => {
+      const fr = affFR.get(asin), pFR = Number(fr.plancher), eFR = lire((f || [])[2 * n]), eM = lire((f || [])[2 * n + 1]);
+      if (!eFR || !eM) return;
+      const pEssai = pFR / (1 + tFR) * (1 + tM);                    // prix d'essai en euros
+      const net = pFR / (1 + tFR) - eFR.total;                       // gain net visé (hors TVA, après frais Amazon)
+      const comm = Math.max(0, (eM.total - eM.fba) / k) / pEssai;    // commission du pays, en part du prix
+      const den = 1 / (1 + tM) - comm; if (den <= 0.05) return;
+      const plancherEur = (net + eM.fba / k) / den;
+      const plancher = Math.ceil(plancherEur * k * 100) / 100;
+      const plafond = Number(fr.plafond) > 0 ? Math.round(plancher * Number(fr.plafond) / pFR * 100) / 100 : null;
+      lignes.push({ user_id: u, asin, marketplace: P.m, plancher, plafond, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
+    });
+    if (i + 10 < aFaire.length) await pause(1200);
+  }
+  if (lignes.length && !essai) await sbEcrire('POST', 'repricer_produits?on_conflict=user_id,asin,marketplace', lignes, 'resolution=merge-duplicates,return=minimal');
+  return lignes;
+}
+
+// Repricer : la France d'abord, puis chaque pays activé dans les réglages (éteints par défaut)
+async function repricer(t: string, essai: boolean, seul = '') {
+  const u = compte().user;
+  const reg = (await sbTout(`repricer_reglages?select=*&user_id=eq.${u}`))[0];
+  if (!reg?.actif && !essai) return { actif: false };
+  const actifs = ['FR', ...Object.keys(PAYS).filter(c => c !== 'FR' && reg?.pays?.[c] === true)].filter(c => !seul || c === seul || essai && seul === c);
+  const liste = seul && PAYS[seul] && essai ? [seul] : actifs;
+  const sorties: any[] = [], debut = Date.now();
+  for (const c of liste) {
+    if (Date.now() - debut > 95e3) { sorties.push({ pays: c, resume: 'reporté au prochain passage (temps écoulé)' }); continue; }
+    try { sorties.push(await repricerPays(t, essai, c, reg)); } catch (e) { sorties.push({ pays: c, resume: 'erreur : ' + (e as Error).message.slice(0, 120) }); }
+  }
+  if (essai) return sorties.length === 1 ? sorties[0] : { essai: true, pays: sorties };
+  const resume = sorties.length === 1 ? sorties[0].resume : sorties.map(x => `${x.pays} : ${x.resume}`).join(' · ');
+  await sbEcrire('PATCH', `repricer_reglages?user_id=eq.${u}`, { dernier_passage: new Date().toISOString(), dernier_resume: resume.slice(0, 400) }).catch(() => null);
   await sbEcrire('DELETE', `repricer_journal?user_id=eq.${u}&created_at=lt.${new Date(Date.now() - 90 * 864e5).toISOString()}`).catch(() => null);
-  return { actif: true, resume, resultats, ignores };
+  return { actif: true, resume, pays: sorties };
 }
 
 // ───────── Mon identifiant vendeur (pour la Buy Box et le droit de vendre) ─────────
@@ -419,14 +506,47 @@ async function idVendeur(t: string): Promise<string> {
 }
 
 // ───────── Buy Box dans les autres pays (un pays par passage, 40 ASIN) ─────────
+// Relevé des offres hors de France. Les pays où le repricer est activé passent à chaque fois (3 au plus par passage,
+// à tour de rôle) : repérage de mes offres dans le pays, puis relevé détaillé de mes offres les plus anciennes.
+// Les autres pays (Allemagne, Italie, Espagne) continuent à tour de rôle, pour comparer les prix.
 async function offresPays(t: string) {
-  const pays = [DE, IT, ES][Math.floor(Date.now() / 1800e3) % 3];
+  const reg = (await sbTout(`repricer_reglages?select=actif,pays&user_id=eq.${compte().user}`).catch(() => []))[0];
+  const rep = reg?.actif ? Object.keys(PAYS).filter(c => c !== 'FR' && reg.pays?.[c] === true).map(c => PAYS[c].m) : [];
+  const tour = Math.floor(Date.now() / 1800e3), autres = [DE, IT, ES].filter(m => !rep.includes(m));
   const moi = await idVendeur(t).catch(() => '');
   const asins = await asinsEnStock();
-  const connus = await sbTout(`offres_amazon?select=asin,maj&user_id=eq.${compte().user}&marketplace=eq.${pays}`);
+  const sorties: any[] = [];
+  const nb = Math.min(3, rep.length);
+  for (let n = 0; n < nb; n++) { sorties.push(await relevePays(t, rep[(tour * nb + n) % rep.length], true, moi, asins, tour)); await pause(10500); }
+  if (autres.length) sorties.push(await relevePays(t, autres[tour % autres.length], false, moi, asins, tour));
+  return sorties.length === 1 ? sorties[0] : { pays: sorties };
+}
+async function relevePays(t: string, pays: string, estRep: boolean, moi: string, asins: string[], tour: number) {
+  const erreurs: string[] = [];
+  // Repérage : dans quels produits ai-je une offre dans ce pays ? (60 produits par passage, à tour de rôle)
+  if (estRep && asins.length) {
+    const debut = (tour * 60) % asins.length, fen = [...asins, ...asins].slice(debut, debut + Math.min(60, asins.length)), vus: any[] = [];
+    for (let i = 0; i < fen.length; i += 20) {
+      try {
+        const mp = await sp(t, `/products/pricing/v0/price?MarketplaceId=${pays}&ItemType=Asin&Asins=${fen.slice(i, i + 20).join(',')}`);
+        for (const x of mp.payload || []) { const o = (x.Product?.Offers || [])[0]; const v = o?.BuyingPrice?.LandedPrice?.Amount ?? o?.BuyingPrice?.ListingPrice?.Amount; if (x.ASIN) vus.push({ user_id: compte().user, asin: x.ASIN, marketplace: pays, mon_prix: v ?? null }); }
+      } catch (e) { erreurs.push('repérage : ' + (e as Error).message.slice(0, 100)); }
+      await pause(2200);
+    }
+    // Nouvelle offre repérée : ligne créée avec une date ancienne, pour que son détail soit relevé en premier.
+    // Offre déjà connue : seul « mon prix » est mis à jour s'il est apparu ou a disparu.
+    const avant = new Map((await sbTout(`offres_amazon?select=asin,mon_prix&user_id=eq.${compte().user}&marketplace=eq.${pays}`)).map((x: any) => [x.asin, x.mon_prix]));
+    const neufs = vus.filter(x => !avant.has(x.asin)).map(x => ({ ...x, maj: '2000-01-01T00:00:00Z' }));
+    const changes = vus.filter(x => avant.has(x.asin) && (avant.get(x.asin) == null) !== (x.mon_prix == null));
+    for (const l of [neufs, changes]) if (l.length) await sbEcrire('POST', 'offres_amazon?on_conflict=user_id,asin,marketplace', l, 'resolution=merge-duplicates,return=minimal').catch(e => erreurs.push('repérage : ' + (e as Error).message.slice(0, 100)));
+  }
+  const connus = await sbTout(`offres_amazon?select=asin,maj,mon_prix&user_id=eq.${compte().user}&marketplace=eq.${pays}`);
   const maj = new Map(connus.map((x: any) => [x.asin, x.maj]));
-  const lot = asins.sort((a, b) => String(maj.get(a) || '').localeCompare(String(maj.get(b) || ''))).slice(0, 40);
-  const lignes: any[] = [], erreurs: string[] = [];
+  const miens = new Set(connus.filter((x: any) => Number(x.mon_prix) > 0).map((x: any) => x.asin));
+  // Pays du repricer : mes offres d'abord (les plus anciennes en tête), puis quelques autres produits
+  const parAge = (l: string[]) => l.sort((a, b) => String(maj.get(a) || '').localeCompare(String(maj.get(b) || '')));
+  const lot = estRep ? [...parAge(asins.filter(a => miens.has(a))).slice(0, 16), ...parAge(asins.filter(a => !miens.has(a))).slice(0, 4)] : parAge(asins).slice(0, 40);
+  const lignes: any[] = [];
   for (let i = 0; i < lot.length; i += 20) {
     const tr = lot.slice(i, i + 20), monPrix = new Map<string, number>();
     try { const mp = await sp(t, `/products/pricing/v0/price?MarketplaceId=${pays}&ItemType=Asin&Asins=${tr.join(',')}`);
@@ -442,7 +562,9 @@ async function offresPays(t: string) {
           buybox_moi: bb ? !!(bb.MyOffer || (moi && bb.SellerId === moi)) : false, buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null,
           mon_prix: mien ? prixOffre(mien) : (monPrix.get(p.ASIN) ?? null),
           nb_offres: (p.Summary?.NumberOfOffers || []).reduce((s: number, x: any) => s + (x.OfferCount || 0), 0) || of.length, nb_fba: fba.length,
-          prix_min_fba: fba.length ? Math.min(...fba.map(prixOffre)) : null, prix_min: of.length ? Math.min(...of.map(prixOffre)) : null });
+          prix_min_fba: fba.length ? Math.min(...fba.map(prixOffre)) : null, prix_min: of.length ? Math.min(...of.map(prixOffre)) : null,
+          buybox_vendeur: bb?.SellerId || null, amazon_present: of.some((o: any) => AMAZON_IDS.has(o.SellerId)),
+          offres_detail: of.slice(0, 12).map((o: any) => ({ v: o.SellerId || '', p: Math.round(prixOffre(o) * 100) / 100, f: !!o.IsFulfilledByAmazon, bb: !!o.IsBuyBoxWinner, n: o.SellerFeedbackRating?.SellerPositiveFeedbackRating ?? null, a: o.SellerFeedbackRating?.FeedbackCount ?? null, c: o.ShipsFrom?.Country || '', m: !!(o.MyOffer || (moi && o.SellerId === moi)) })) });
       }
     } catch (e) { erreurs.push('offres : ' + (e as Error).message.slice(0, 120)); }
     if (i + 20 < lot.length) await pause(10500);
@@ -803,7 +925,8 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'bsr') return json(await bsr(t, Math.min(250, parseInt(u.searchParams.get('n') || '180') || 180)));
     if (action === 'offres_pays') return json(await offresPays(t));
     if (action === 'keepa_stock') return json(await keepaStock());
-    if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1'));
+    if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1', String(u.searchParams.get('pays') || '').toUpperCase()));
+    if (action === 'pays') return json(await paysPossibles(t));
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
     if (action === 'variations') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await variations(t, a)); }
     if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0')); }

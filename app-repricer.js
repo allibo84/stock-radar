@@ -406,6 +406,7 @@ async function displayRepricer() {
             ${liste.length > 300 ? `<p class="kpi-sous">300 premiers produits affichés sur ${liste.length} : affinez avec la recherche.</p>` : ''}
             <p class="kpi-sous" style="margin-top:8px;">Les offres concurrentes sont relevées toutes les 30 minutes. Maximum « Buy Box moyenne 90 j » : Keepa, sinon l'historique relevé par Stock Radar depuis le 8 décembre.</p>
         </div>
+        ${blocBilanRepricer()}
         ${blocJournalRepricer()}`;
     sauverBornesRepricer(toutes).catch(e => console.warn('Repricer bornes :', e));
 }
@@ -477,7 +478,108 @@ function blocInterrupteurRepricer() {
                     : 'Désactivé : rien n\'est changé sur Amazon. Le tableau montre les prix que Stock Radar mettrait.'}</span>
                 ${on ? `<br><span class="kpi-sous">${passage}</span>` : ''}</div>
             <label class="rep-interrupteur"><input type="checkbox" role="switch" ${on ? 'checked' : ''} onchange="basculerRepricer(this.checked, this)" aria-label="Activer le repricer automatique en France"><span>${on ? 'Activé' : 'Désactivé'}</span></label>
-        </div></div>`;
+        </div>
+        ${blocPaysRepricer(on)}</div>`;
+}
+// Autres pays : un interrupteur par pays où le compte vend, tous éteints au départ
+const REP_PAYS = { FR: ['France', 'A13V1IB3VIYZZH', '€'], DE: ['Allemagne', 'A1PA6795UKMFR9', '€'], IT: ['Italie', 'APJ6JRA9NG5V4', '€'], ES: ['Espagne', 'A1RKKUPIHCS9HS', '€'], NL: ['Pays-Bas', 'A1805IZSGTT6HS', '€'], BE: ['Belgique', 'AMEN7PMS3EDWL', '€'], IE: ['Irlande', 'A28R8C7NBKEWEA', '€'], PL: ['Pologne', 'A1C3SOZRARQ6R3', 'zł'], SE: ['Suède', 'A2NODRKZP88ZB9', 'kr'], UK: ['Royaume-Uni', 'A1F83G8C2ARO7P', '£'] };
+const codePaysRep = (m) => Object.keys(REP_PAYS).find(c => REP_PAYS[c][1] === m) || 'FR';
+function blocPaysRepricer(on) {
+    const possibles = repReglage && Array.isArray(repReglage.pays_possibles) ? repReglage.pays_possibles.filter(c => c !== 'FR' && REP_PAYS[c]) : null;
+    const actifs = (repReglage && repReglage.pays) || {};
+    if (!possibles) return `<div class="rep-pays"><strong>Autres pays</strong> <button type="button" class="scan-button export" onclick="chargerPaysRepricer(this)">Voir les pays où je vends</button></div>`;
+    if (!possibles.length) return '<div class="rep-pays"><strong>Autres pays</strong> <span class="kpi-sous">Amazon n\'indique aucun autre pays pour ce compte.</span></div>';
+    return `<div class="rep-pays"><strong>Autres pays</strong> <span class="kpi-sous">${on ? 'Chaque pays s\'active séparément. Le plancher y est recalculé avec la TVA, les frais Amazon et la devise du pays, pour garder le même gain net qu\'en France.' : 'Activez d\'abord le repricer en France.'}</span>
+        <div class="rep-pays-liste">${possibles.map(c => `<label class="${actifs[c] ? 'on' : ''}"><input type="checkbox" role="switch" ${actifs[c] ? 'checked' : ''} ${on ? '' : 'disabled'} onchange="basculerPaysRepricer('${c}', this.checked, this)" aria-label="Repricer en ${REP_PAYS[c][0]}"> ${REP_PAYS[c][0]}</label>`).join('')}
+        <button type="button" class="rep-pays-maj" onclick="chargerPaysRepricer(this)" title="Relire la liste des pays auprès d'Amazon">↻</button></div></div>`;
+}
+async function chargerPaysRepricer(btn) {
+    if (btn) { btn.disabled = true; btn.textContent = '…'; }
+    try {
+        const { data, error } = await sb.functions.invoke('spapi-plus?action=pays&compte=' + compteAmazon(), { method: 'GET' });
+        if (error || data?.erreur) throw new Error(error?.message || data.erreur);
+        await loadRepricer();
+    } catch (e) { toastError('Repricer', 'Liste des pays indisponible : ' + String(e.message || e).slice(0, 120)); }
+    displayRepricer();
+}
+async function basculerPaysRepricer(code, on, el) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    const nom = (REP_PAYS[code] || [code])[0];
+    if (!uid || !repricerActif()) { if (el) el.checked = !on; return; }
+    if (on && !(await srConfirm(`Activer le repricer en ${nom} ?\n\nStock Radar changera vos prix sur Amazon ${nom} pour les produits que vous y vendez, avec les mêmes règles qu'en France. Le plancher est recalculé pour ce pays (TVA, frais Amazon, devise). Les premiers changements arrivent après le repérage de vos offres, sous 1 à 2 heures.\n\nVous pouvez le couper ici à tout moment.`, 'Repricer · ' + nom, false, 'Activer'))) { if (el) el.checked = false; return; }
+    const pays = { ...((repReglage && repReglage.pays) || {}), [code]: !!on };
+    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
+    repReglage = data;
+    toastSuccess('Repricer', on ? `${nom} activé` : `${nom} désactivé : plus aucun prix n'y sera changé`);
+    displayRepricer();
+}
+
+// ───────── Bilan du repricer : ce qu'il a fait et ce que ça a donné ─────────
+let repBilan = null, repBilanJours = 30, repBilanCharge = false;
+async function chargerBilanRepricer(jours) {
+    repBilanJours = jours || repBilanJours;
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid || repBilanCharge) return;
+    repBilanCharge = true;
+    const z = document.getElementById('rep-bilan'); if (z) z.innerHTML = '<p class="kpi-sous">Calcul du bilan…</p>';
+    try {
+        const j = repBilanJours, debut = new Date(Date.now() - j * 864e5), avant = new Date(Date.now() - 2 * j * 864e5);
+        const pages = async (q) => { const out = []; for (let de = 0; de < 20000; de += 1000) { const { data, error } = await q().range(de, de + 999); if (error) throw error; out.push(...(data || [])); if (!data || data.length < 1000) break; } return out; };
+        const jr = await pages(() => sb.from('repricer_journal').select('asin,ancien,nouveau,statut,marketplace,created_at').eq('user_id', uid).gte('created_at', debut.toISOString()).order('created_at'));
+        const ok = jr.filter(x => x.statut === 'accepté');
+        const asins = [...new Set(ok.map(x => x.asin))];
+        // Temps passé avec la Buy Box (France) pour les produits repricés : l'historique note chaque changement d'état
+        let bbAvec = 0, bbTotal = 0, gagnees = 0, perdues = 0;
+        if (asins.length) {
+            const h = await pages(() => sb.from('offres_historique').select('asin,buybox_moi,releve_at').eq('user_id', uid).eq('marketplace', REP_FR).gte('releve_at', avant.toISOString()).order('releve_at'));
+            const set = new Set(asins), par = new Map();
+            h.forEach(x => { if (set.has(x.asin)) { if (!par.has(x.asin)) par.set(x.asin, []); par.get(x.asin).push(x); } });
+            const t0 = debut.getTime(), t1 = Date.now();
+            par.forEach(l => {
+                for (let i = 0; i < l.length; i++) {
+                    const de = Math.max(t0, new Date(l[i].releve_at).getTime()), a = Math.min(t1, i + 1 < l.length ? new Date(l[i + 1].releve_at).getTime() : t1);
+                    if (a > de) { bbTotal += a - de; if (l[i].buybox_moi) bbAvec += a - de; }
+                    if (i > 0 && new Date(l[i].releve_at).getTime() >= t0 && l[i].buybox_moi !== l[i - 1].buybox_moi) { if (l[i].buybox_moi) gagnees++; else perdues++; }
+                }
+            });
+        }
+        // Ventes des produits repricés : période contre la période d'avant
+        const idAsin = new Map(products.map(p => [p.id, String(p.asin || '').toUpperCase()])), setA = new Set(asins);
+        const somme = (de, a) => { let u = 0, ca = 0, b = 0; (ventes || []).forEach(v => { const d = new Date(v.date_vente).getTime(); if (d >= de && d < a && setA.has(idAsin.get(v.produit_id))) { u += Number(v.quantite) || 1; ca += Number(v.prix_total) || 0; b += Number(v.benefice) || 0; } }); return { u, ca, b }; };
+        const parProduit = new Map(); ok.forEach(x => { const e = parProduit.get(x.asin) || { n: 0, premier: x.ancien, dernier: x.nouveau }; e.n++; e.dernier = x.nouveau; parProduit.set(x.asin, e); });
+        const parPays = {}; ok.forEach(x => { const c = codePaysRep(x.marketplace); parPays[c] = (parPays[c] || 0) + 1; });
+        repBilan = { jours: j, total: ok.length, refus: jr.length - ok.length, hausses: ok.filter(x => x.nouveau > x.ancien).length, baisses: ok.filter(x => x.nouveau < x.ancien).length, produits: asins.length,
+            bb: bbTotal ? bbAvec / bbTotal : null, gagnees, perdues, periode: somme(debut.getTime(), Date.now()), avant: somme(avant.getTime(), debut.getTime()), parPays,
+            top: [...parProduit.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 8) };
+    } catch (e) { repBilan = { erreur: String(e.message || e).slice(0, 150) }; }
+    repBilanCharge = false;
+    const z2 = document.getElementById('rep-bilan'); if (z2) z2.innerHTML = contenuBilanRepricer();
+}
+function contenuBilanRepricer() {
+    const b = repBilan;
+    const boutons = `<div class="rep-bilan-jours">${[7, 30, 90].map(j => `<button type="button" class="${b && b.jours === j ? 'actif' : ''}" onclick="chargerBilanRepricer(${j})">${j} jours</button>`).join('')}</div>`;
+    if (!b) return `${boutons}<p class="kpi-sous">Choisissez une période pour calculer le bilan.</p>`;
+    if (b.erreur) return `${boutons}<p class="kpi-sous">Bilan indisponible : ${escapeHtml(b.erreur)}</p>`;
+    if (!b.total) return `${boutons}<p class="kpi-sous">Aucun prix changé par le repricer sur ${b.jours} jours.</p>`;
+    const nf = (n) => Number(n).toLocaleString('fr-FR');
+    const evo = (a, av) => av > 0 ? ` <small style="color:${a >= av ? 'var(--success)' : 'var(--danger)'}">${a >= av ? '+' : '−'}${Math.abs(Math.round((a - av) / av * 100))} %</small>` : '';
+    const tuile = (lib, val, sous) => `<div class="rep-bilan-tuile"><b>${lib}</b><span>${val}</span>${sous ? `<small>${sous}</small>` : ''}</div>`;
+    const nom = (a) => (products.find(p => String(p.asin || '').toUpperCase() === a) || {}).nom || a;
+    const pays = Object.entries(b.parPays).sort((x, y) => y[1] - x[1]).map(([c, n]) => `${(REP_PAYS[c] || [c])[0]} ${nf(n)}`).join(' · ');
+    return `${boutons}<div class="rep-bilan-grille">
+        ${tuile('Prix changés', nf(b.total), `${nf(b.hausses)} hausses · ${nf(b.baisses)} baisses${b.refus ? ` · ${nf(b.refus)} refusés` : ''}`)}
+        ${tuile('Produits concernés', nf(b.produits), pays)}
+        ${tuile('Temps avec la Buy Box', b.bb != null ? Math.round(b.bb * 100) + ' %' : '—', `gagnée ${nf(b.gagnees)} fois · perdue ${nf(b.perdues)} fois (France)`)}
+        ${tuile('Ventes de ces produits', nf(b.periode.u) + ' u.' + evo(b.periode.u, b.avant.u), `${nf(b.avant.u)} u. les ${b.jours} jours d'avant`)}
+        ${tuile('Chiffre d\'affaires', fmtEur(b.periode.ca) + evo(b.periode.ca, b.avant.ca), `${fmtEur(b.avant.ca)} avant`)}
+        ${tuile('Bénéfice', fmtEur(b.periode.b) + evo(b.periode.b, b.avant.b), `${fmtEur(b.avant.b)} avant${b.periode.u ? ` · ${fmtEur(b.periode.b / b.periode.u)}/u` : ''}`)}
+    </div>
+    <details style="margin-top:8px;"><summary>Produits les plus souvent modifiés</summary><div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th class="num">Changements</th><th class="num">Prix au début</th><th class="num">Dernier prix</th></tr></thead><tbody>
+        ${b.top.map(([a, e]) => `<tr style="cursor:default;"><td class="c-prod"><div class="achat-nom">${escapeHtml(nom(a))}</div><div class="sous-prix">${escapeHtml(a)}</div></td><td class="num">${nf(e.n)}</td><td class="num">${e.premier != null ? fmtEur(e.premier) : '—'}</td><td class="num"><strong>${e.dernier != null ? fmtEur(e.dernier) : '—'}</strong></td></tr>`).join('')}</tbody></table></div></details>
+    <p class="kpi-sous" style="margin-top:6px;">Les ventes comparent les ${b.jours} derniers jours aux ${b.jours} jours précédents, pour les seuls produits dont le repricer a changé le prix. La saison et le stock jouent aussi : c'est une indication, pas une preuve.</p>`;
+}
+function blocBilanRepricer() {
+    return `<details class="emp-panneau rep-bilan" ${repBilan ? 'open' : ''} ontoggle="if(this.open && !repBilan) chargerBilanRepricer(30)"><summary><strong>📊 Bilan du repricer</strong> <span class="kpi-sous">ce qu'il a changé et ce que ça a donné</span></summary><div id="rep-bilan">${contenuBilanRepricer()}</div></details>`;
 }
 async function basculerRepricer(on, el) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
@@ -490,14 +592,16 @@ async function basculerRepricer(on, el) {
     toastSuccess('Repricer', on ? 'Activé : premier passage dans les 30 minutes' : 'Désactivé : plus aucun prix ne sera changé');
     displayRepricer();
 }
+// Prix du journal dans la devise du pays (livres, zlotys, couronnes hors zone euro)
+const prixJ = (j, v) => v == null ? '—' : (REP_PAYS[codePaysRep(j.marketplace)][2] === '€' ? fmtEur(v) : Number(v).toFixed(2).replace('.', ',') + ' ' + REP_PAYS[codePaysRep(j.marketplace)][2]);
 function blocJournalRepricer() {
     if (!repJournal.length) return repricerActif() ? '<div class="emp-panneau"><h3 style="margin:0 0 6px;">Prix changés</h3><p class="kpi-sous">Aucun prix changé pour l\'instant.</p></div>' : '';
     const nom = (a) => (products.find(p => String(p.asin || '').toUpperCase() === a) || {}).nom || a;
     return `<div class="emp-panneau"><h3 style="margin:0 0 8px;">Prix changés</h3>
         <div class="products-table"><table class="achats-table"><thead><tr><th>Quand</th><th>Produit</th><th class="num">Buy Box</th><th class="num">Avant</th><th class="num">Après</th><th>Pourquoi</th><th>Amazon</th></tr></thead><tbody>
         ${repJournal.slice(0, 40).map(j => `<tr style="cursor:default;"><td>${new Date(j.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td>
-            <td class="c-prod"><div class="achat-nom">${escapeHtml(nom(j.asin))}</div><div class="sous-prix">${escapeHtml(j.asin)} · ${escapeHtml(j.sku || '')}</div></td>
-            <td class="num">${j.buybox != null ? fmtEur(j.buybox) : '—'}</td><td class="num">${j.ancien != null ? fmtEur(j.ancien) : '—'}</td><td class="num"><strong>${j.nouveau != null ? fmtEur(j.nouveau) : '—'}</strong></td>
+            <td class="c-prod"><div class="achat-nom">${escapeHtml(nom(j.asin))}</div><div class="sous-prix">${escapeHtml(j.asin)} · ${escapeHtml(j.sku || '')}${j.marketplace && j.marketplace !== REP_FR ? ` · <strong>${escapeHtml(REP_PAYS[codePaysRep(j.marketplace)][0])}</strong>` : ''}</div></td>
+            <td class="num">${prixJ(j, j.buybox)}</td><td class="num">${prixJ(j, j.ancien)}</td><td class="num"><strong>${prixJ(j, j.nouveau)}</strong></td>
             <td class="rep-raison">${escapeHtml(j.raison || '')}</td>
             <td><span class="fiche-statut ${j.statut === 'accepté' ? 'ok' : 'alerte'}">${escapeHtml(j.statut || '')}</span>${j.message ? `<div class="sous-prix">${escapeHtml(j.message)}</div>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>`;

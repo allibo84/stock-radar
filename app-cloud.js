@@ -2837,6 +2837,7 @@ function previewAmazonImport(input) {
             // Le port facturé à l'acheteur est encaissé par le vendeur en FBM :
             // sans lui le CA est sous-évalué, alors que les frais Amazon portent sur le total.
             const cShip = cols.find(c => c.includes('shipping-price') || c === 'shipping price');
+            const cShipPromo = cols.find(c => c.includes('ship-promotion-discount'));
             const cChannel = findCol(['fulfillment-channel', 'canal']);
             const cStatus = findCol(['item-status', 'order-status', 'statut']);
             const cCurrency = findCol(['currency', 'devise']);
@@ -2878,7 +2879,8 @@ function previewAmazonImport(input) {
                 const sku = cSku ? r[cSku] : '';
                 const qte = parseInt(r[cQty]) || 0;
                 const prixBrut = parseMontantFR(cPrice ? r[cPrice] : '');
-                const portBrut = parseMontantFR(cShip ? r[cShip] : '');
+                // Port offert par Amazon (remise sur le port) : le vendeur ne le touche pas, il ne compte pas dans le CA
+                const portBrut = Math.max(0, parseMontantFR(cShip ? r[cShip] : '') - Math.abs(parseMontantFR(cShipPromo ? r[cShipPromo] : '')));
                 const status = (cStatus ? r[cStatus] : '').toLowerCase();
                 const canalRaw = (cChannel ? r[cChannel] : '').toLowerCase();
                 const canal = (canalRaw.includes('afn') || canalRaw.includes('amazon')) ? 'Amazon FBA' : 'Amazon FBM';
