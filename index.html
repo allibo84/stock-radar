@@ -1559,8 +1559,21 @@
         .scan-lot-form select { max-width: 180px; }
         .scan-lot-progres { height: 8px; border-radius: 4px; background: var(--border-color, #e5e7eb); overflow: hidden; margin-top: 10px; } .scan-lot-progres > div { height: 100%; background: var(--primary, #2d6a2d); transition: width .3s; }
         .scan-lot-table tr { cursor: pointer; } .scan-lot-table tbody tr:hover { background: rgba(0,0,0,.04); }
-        .scan-lot-table th { white-space: normal !important; font-weight: 500; } .scan-lot-table th:first-child { min-width: 240px; } .scan-lot-table small { display: block; font-size: 11px; opacity: .7; }
+        .scan-lot-table th { white-space: normal !important; font-weight: 500; } .scan-lot-table th.lot-prod { min-width: 240px; } .scan-lot-table small { display: block; font-size: 11px; opacity: .7; }
         .scan-lot-table tr.v-ko, .scan-lot-table tr.v-neutre { opacity: .6; }
+        .scan-lot-table { background: var(--card-bg, #fff); border: 1px solid var(--border-strong, #cfd5dd); border-radius: 8px; overflow: hidden; font-size: 14px; }
+        .scan-lot-table thead th { background: var(--bg-subtle, #f1f3f6); color: var(--text, #222); font-weight: 700; border-bottom: 2px solid var(--border-strong, #cfd5dd); padding: 9px 8px; }
+        .scan-lot-table tbody th, .scan-lot-table tbody td { padding: 10px 8px; border-bottom: 1px solid var(--border-strong, #d3d8df); }
+        .scan-lot-table tbody tr { border-left: 5px solid transparent; }
+        .scan-lot-table tbody tr:nth-child(even) { background-image: linear-gradient(rgba(128,128,128,.07), rgba(128,128,128,.07)); }
+        .scan-lot-table tbody tr.v-ok { background-color: rgba(34,160,90,.13); box-shadow: inset 5px 0 0 var(--success, #1f9d57); }
+        .scan-lot-table tbody tr.v-alerte { background-color: rgba(240,160,0,.12); box-shadow: inset 5px 0 0 #e8a100; }
+        .scan-lot-table tbody tr.v-ko, .scan-lot-table tbody tr.v-neutre { box-shadow: inset 5px 0 0 rgba(128,128,128,.35); }
+        .scan-lot-table tbody tr:hover { background-color: rgba(60,110,200,.14) !important; }
+        .scan-lot-table .lot-radar-h, .scan-lot-table .lot-radar-c { width: 46px; min-width: 46px; text-align: center !important; padding-left: 12px; padding-right: 4px; }
+        .btn-radar { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--border-strong, #b8c0cc); background: var(--card-bg, #fff); color: #8a93a0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; transition: all .15s; }
+        .btn-radar:hover { border-color: var(--brand, #2d6a2d); color: var(--brand, #2d6a2d); transform: scale(1.08); }
+        .btn-radar.on { background: var(--brand, #2d6a2d); border-color: var(--brand, #2d6a2d); color: #fff; box-shadow: 0 0 0 3px rgba(45,106,45,.22); }
         .scan-lot-table tbody th { text-align: left; } .scan-lot-table th small, .scan-lot-table td small { display: block; font-size: 11.5px; opacity: .75; }
         .scan-lot-table td { vertical-align: top; } .scan-lot-table .lien-amazon-lot { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; } .scan-lot-table .lien-amazon-lot:hover { color: var(--brand); }
         .scan-lot-table small.lot-var { color: #9a4a00; opacity: 1; font-weight: 600; }
@@ -3196,7 +3209,7 @@
     <script src="app-stock-fiches.js?v=20261212-9"></script>
     <script src="app-menu.js?v=20261212-6"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
-    <script src="app-amazon-plus.js?v=20261212-24"></script>
+    <script src="app-amazon-plus.js?v=20261212-25"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="app-reachat.js?v=20261212-4"></script>
     <script src="app-repricer.js?v=20261212-13"></script>

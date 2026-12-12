@@ -1090,6 +1090,7 @@ function afficherResultatsLot(duree) {
     const trouves = lotResultats.filter(x => x.asin).length, ok = lotResultats.filter(x => x.verdict === 'ok'), al = lotResultats.filter(x => x.verdict === 'alerte').length;
     const potentiel = ok.reduce((t, x) => t + x.calc.benef * Math.max(1, Math.round(x.part ?? 1)), 0);
     const ico = { ok: '✅', alerte: '⚠️', ko: '❌', neutre: '—' };
+    const gardesRadar = new Set(lireMemoScan('sr-scan-liste').map(y => y.asin));
     z.innerHTML = `<div class="scan-verdict ${ok.length ? 'ok' : 'neutre'}"><strong>${ok.length} produit(s) rentable(s) sur ${lotResultats.length}</strong>
             <span>Pays : <strong>${PAYS_LOT_LIB[paysLot()][0]}</strong> · ${trouves} trouvés sur Amazon · ${al} à surveiller${ok.length ? ` · bénéfice potentiel ≈ ${eur(potentiel)} par mois à votre part du marché` : ''}${duree ? ` · analysé en ${duree > 90 ? Math.round(duree / 60) + ' min' : duree + ' s'}` : ''}</span></div>
         <div class="scan-lot-form" style="margin-top:8px;">
@@ -1097,10 +1098,12 @@ function afficherResultatsLot(duree) {
             <label><input type="checkbox" id="scan-lot-ok" ${seulOk ? 'checked' : ''} onchange="afficherResultatsLot()"> Masquer les ❌ et introuvables</label>
             <button type="button" class="scan-button export" onclick="exporterLot()">Exporter (Excel)</button>
             <button type="button" class="scan-button export" onclick="garderRentablesLot()">☆ Garder les ✅</button></div>
-        <div style="overflow-x:auto;"><table class="scan-sa-table scan-lot-table"><thead><tr><th>Produit</th><th>Achat TTC</th><th>Buy Box</th><th>Ventes / mois</th><th>Bénéf. / u</th><th>Prix max</th><th>Vendeurs</th></tr></thead><tbody>
+        <div style="overflow-x:auto;"><table class="scan-sa-table scan-lot-table"><thead><tr><th class="lot-radar-h" title="Radar : gardez les produits qui vous intéressent"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg></th><th class="lot-prod">Produit</th><th>Achat TTC</th><th>Buy Box</th><th>Ventes / mois</th><th>Bénéf. / u</th><th>Prix max</th><th>Vendeurs</th></tr></thead><tbody>
         ${lignes.slice(0, 500).map(x => { const titre = escapeHtml((x.titre || 'Introuvable').slice(0, 90)), bb90 = x.keepa?.bb90;
+            const garde = x.asin && gardesRadar.has(x.asin);
             return `<tr class="v-${x.verdict}" onclick="rescannerMemo('${escapeHtml(x.asin || x.code)}')" title="Ouvrir la fiche complète">
-            <th><span class="scan-lot-titre">${ico[x.verdict]} ${x.asin ? `<a class="lien-amazon-lot" href="https://www.amazon.${PAYS_LOT_LIB[paysLot()][1]}/dp/${encodeURIComponent(x.asin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Ouvrir la fiche sur Amazon">${titre} ↗</a>` : titre}</span><small>${escapeHtml(x.code)}${x.asin && x.asin !== x.code ? ' · ' + escapeHtml(x.asin) : ''}${x.nb_fiches > 1 ? ` · ${x.nb_fiches} fiches` : ''}</small>${x.variations ? `<small class="lot-var">⚠ ${x.nb_variations ? x.nb_variations + ' variantes' : 'produit à variations'}</small>` : ''}${x.raison ? `<small>${escapeHtml(x.raison)}</small>` : ''}</th>
+            <td class="lot-radar-c">${x.asin ? `<button type="button" class="btn-radar${garde ? ' on' : ''}" onclick="event.stopPropagation();radarLot('${escapeHtml(x.asin)}',this)" title="${garde ? 'Gardé dans « À acheter » (cliquer pour retirer)' : 'Garder ce produit dans « À acheter »'}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg></button>` : ''}</td>
+            <th class="lot-prod"><span class="scan-lot-titre">${ico[x.verdict]} ${x.asin ? `<a class="lien-amazon-lot" href="https://www.amazon.${PAYS_LOT_LIB[paysLot()][1]}/dp/${encodeURIComponent(x.asin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Ouvrir la fiche sur Amazon">${titre} ↗</a>` : titre}</span><small>${escapeHtml(x.code)}${x.asin && x.asin !== x.code ? ' · ' + escapeHtml(x.asin) : ''}${x.nb_fiches > 1 ? ` · ${x.nb_fiches} fiches` : ''}</small>${x.variations ? `<small class="lot-var">⚠ ${x.nb_variations ? x.nb_variations + ' variantes' : 'produit à variations'}</small>` : ''}${x.raison ? `<small>${escapeHtml(x.raison)}</small>` : ''}</th>
             <td>${eur(x.cout)}${isFinite(x.dispo) ? `<small>dispo ${x.dispo}</small>` : ''}</td>
             <td>${x.prix ? eur(x.prix) : '—'}${bb90 ? `<small>moy. 90 j ${eur(bb90)}</small>` : ''}</td>
             <td>${x.ventes != null ? '<b>' + (x.keepa.mois ? x.ventes + '+' : '≈ ' + x.ventes) + '</b>' + (x.part != null ? `<small>≈ ${Math.round(x.part)} pour vous</small>` : '') : '—'}</td>
@@ -1118,6 +1121,17 @@ function exporterLot() {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), 'Analyse');
     XLSX.writeFile(wb, 'Analyse ' + String(analyseCourante?.nom || lotFichier?.nom || 'fournisseur').replace(/\.[a-z]+$/i, '') + '.xlsx');
 }
+// Radar : garde (ou retire) un produit du fichier dans la liste « À acheter » du scan
+function radarLot(asin, bouton) {
+    const x = lotResultats.find(y => y.asin === asin); if (!x) return;
+    const l = lireMemoScan('sr-scan-liste'), k = l.findIndex(y => y.asin === asin);
+    if (k >= 0) l.splice(k, 1);
+    else l.unshift({ code: x.code, asin: x.asin, titre: (x.titre || '').slice(0, 80), image: x.image, cout: x.cout != null ? Math.round(x.cout * 100) / 100 : null, qte: Math.max(1, Math.round((x.part ?? 1) * 1.5)), prix: x.prix || null, benef: x.calc ? Math.round(x.calc.benef * 100) / 100 : null, t: Date.now() });
+    ecrireMemoScan('sr-scan-liste', l.slice(0, 100), true);
+    if (bouton) { bouton.classList.toggle('on', k < 0); bouton.title = k < 0 ? 'Gardé dans « À acheter » (cliquer pour retirer)' : 'Garder ce produit dans « À acheter »'; }
+    afficherMemoScan();
+    toastInfo('Radar', k >= 0 ? 'Retiré de « À acheter »' : 'Gardé dans « À acheter » (page Scan avant achat)');
+}
 function garderRentablesLot() {
     const l = lireMemoScan('sr-scan-liste');
     let n = 0;
@@ -1126,6 +1140,6 @@ function garderRentablesLot() {
         l.unshift({ code: x.code, asin: x.asin, titre: (x.titre || '').slice(0, 80), image: x.image, cout: Math.round(x.cout * 100) / 100, qte: Math.max(1, Math.round((x.part ?? 1) * 1.5)), prix: x.prix, benef: Math.round(x.calc.benef * 100) / 100, t: Date.now() }); n++;
     });
     ecrireMemoScan('sr-scan-liste', l.slice(0, 100), true);
-    afficherMemoScan();
+    afficherMemoScan(); afficherResultatsLot();
     toastInfo('Liste à acheter', n + ' produit(s) ajouté(s), avec 45 jours de ventes en quantité');
 }
