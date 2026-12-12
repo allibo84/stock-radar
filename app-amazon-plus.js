@@ -765,7 +765,13 @@ async function chargerFichierLot(input) {
     const f = input.files && input.files[0]; if (!f) return;
     const z = document.getElementById('scan-lot-reglages');
     try {
-        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        const octets = new Uint8Array(await f.arrayBuffer());
+        let wb;
+        if (/\.(csv|txt)$/i.test(f.name)) {
+            // CSV : accents (UTF-8, sinon Windows) et virgules décimales gardés tels quels
+            let texte; try { texte = new TextDecoder('utf-8', { fatal: true }).decode(octets); } catch (e) { texte = new TextDecoder('windows-1252').decode(octets); }
+            wb = XLSX.read(texte, { type: 'string', raw: true });
+        } else wb = XLSX.read(octets, { type: 'array' });
         const lignes = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true }).filter(l => l.some(c => String(c).trim() !== ''));
         if (!lignes.length) throw new Error('fichier vide');
         // Ligne d'en-tête : la première des 15 qui contient un mot « code » et qui est surtout du texte
