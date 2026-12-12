@@ -328,6 +328,169 @@ function planningCompact(texte: string) {
   return [garder.join('\t'), ...lignes.map(o => garder.map(h => o[h] || '').join('\t'))].join('\n');
 }
 
+// ───────── Import des ventes « à blanc » ─────────
+// Le serveur refait le calcul de l'application (quelle fiche, quelle quantité, quel montant) pour chaque commande,
+// SANS rien écrire dans les ventes ni dans le stock : il note sa prévision dans import_blanc, puis la compare
+// à ce que l'application a réellement enregistré. Quand les deux concordent durablement, l'import pourra passer côté serveur.
+const dateParis = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(d);
+function dateCommande(raw: string) {
+  const s = String(raw || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return '';
+  if (/[T ]\d{2}:/.test(s)) { const d = new Date(s); if (!isNaN(d.getTime())) return dateParis(d); }
+  return s.slice(0, 10);
+}
+const montant = (v: string) => { const n = parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; };
+let tauxBce: Record<string, [string, number][]> | null = null;
+async function chargerTaux() {
+  if (tauxBce) return tauxBce;
+  const r = await fetch(`https://data-api.ecb.europa.eu/service/data/EXR/D.GBP+PLN+SEK+USD+TRY.EUR.SP00.A?startPeriod=${new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10)}&format=csvdata`);
+  if (!r.ok) throw new Error('BCE ' + r.status);
+  const L = (await r.text()).trim().split('\n'), h = L[0].split(',');
+  const ic = h.indexOf('CURRENCY'), ip = h.indexOf('TIME_PERIOD'), iv = h.indexOf('OBS_VALUE');
+  const t: Record<string, [string, number][]> = {};
+  for (const l of L.slice(1)) { const x = l.split(','); const v = parseFloat(x[iv]); if (v > 0) (t[x[ic]] ||= []).push([x[ip], v]); }
+  Object.values(t).forEach(a => a.sort((x, y) => x[0].localeCompare(y[0])));
+  return (tauxBce = t);
+}
+function unitesParEuro(devise: string, jour: string) {
+  if (!devise || devise === 'EUR') return 1;
+  const serie = tauxBce?.[devise]; if (!serie?.length) return null;
+  let res: number | null = null;
+  for (const [d, v] of serie) { if (d <= jour) res = v; else break; }
+  return res ?? serie[0][1];
+}
+async function importBlanc(texte: string, retro = false): Promise<any> {
+  const u = compte().user;
+  const { entetes: cols, lignes: rows } = tableau(texte);
+  if (!rows.length) return { lignes: 0 };
+  const trouver = (kws: string[]) => cols.find(c => kws.some(k => c.includes(k)));
+  const cOrder = trouver(['amazon-order-id', 'order-id']), cItem = trouver(['order-item-id']), cDate = trouver(['purchase-date', 'payments-date', 'date']);
+  const cAsin = trouver(['asin']), cSku = cols.find(c => c === 'sku' || c.endsWith('-sku') || c === 'seller-sku');
+  const cQty = trouver(['quantity-purchased', 'quantity-shipped', 'quantity']), cPrice = trouver(['item-price', 'price']);
+  const cShip = cols.find(c => c.includes('shipping-price')), cChannel = trouver(['fulfillment-channel']), cStatus = trouver(['item-status', 'order-status']), cCur = trouver(['currency']);
+  if (!cOrder || !cQty || (!cAsin && !cSku)) return { erreur: 'colonnes non reconnues' };
+  const [produits, achats, alias, ventes, prevus] = await Promise.all([
+    sbTout(`produits?select=id,asin,ean,qte_fba,qte_fbm,date_ajout,invendable,vendu,prix_achat&user_id=eq.${u}`),
+    sbTout(`achats?select=asin,ean&user_id=eq.${u}&asin=not.is.null`),
+    sbTout(`alias_produits?select=code,ean&user_id=eq.${u}`).catch(() => []),
+    sbTout(`ventes?select=amazon_order_id&user_id=eq.${u}&amazon_order_id=neq.&order=id.asc`),
+    sbTout(`import_blanc?select=cle,etat,parts,canal,resultat&user_id=eq.${u}&created_at=gte.${new Date(Date.now() - 20 * 864e5).toISOString()}`),
+  ]);
+  const deja = new Set(ventes.map((v: any) => v.amazon_order_id));
+  const dejaPrevu = new Set(prevus.map((x: any) => x.cle));
+  const asinVersEan: Record<string, string> = {};
+  achats.forEach((a: any) => { if (a.asin && a.ean) asinVersEan[String(a.asin).toUpperCase()] = a.ean; });
+  const aliasEan = (c: string) => { const k = String(c || '').trim().toUpperCase(); return k ? (alias.find((x: any) => String(x.code).toUpperCase() === k)?.ean || '') : ''; };
+  const stockCanal = (p: any, canal: string) => canal === 'Amazon FBA' ? (p.qte_fba || 0) : (p.qte_fbm || 0);
+  const trier = (cands: any[], canal: string) => {
+    const anc = (p: any) => p.date_ajout || '';
+    return [...cands].sort((a, b) => {
+      const sa = stockCanal(a, canal) > 0 ? 0 : 1, sb2 = stockCanal(b, canal) > 0 ? 0 : 1;
+      if (sa !== sb2) return sa - sb2;
+      const ia = a.invendable ? 1 : 0, ib = b.invendable ? 1 : 0;
+      if (ia !== ib) return ia - ib;
+      if (sa === 0) return anc(a).localeCompare(anc(b)) || (a.id - b.id);
+      const va = a.vendu ? 1 : 0, vb = b.vendu ? 1 : 0;
+      if (va !== vb) return va - vb;
+      return anc(b).localeCompare(anc(a)) || (b.id - a.id);
+    });
+  };
+  // Stock restant par fiche : les prévisions encore en attente (pas encore enregistrées par l'application) ont déjà pris leur part
+  const reste: Record<string, number> = {};
+  const parId = new Map(produits.map((p: any) => [p.id, p]));
+  for (const x of prevus) {
+    if (x.resultat || deja.has(x.cle) || !Array.isArray(x.parts)) continue;
+    for (const pt of x.parts) { const p: any = parId.get(pt.id); if (!p) continue; const k = p.id + '|' + x.canal; if (!(k in reste)) reste[k] = stockCanal(p, x.canal); reste[k] = Math.max(0, reste[k] - (pt.qte || 0)); }
+  }
+  if (cCur && rows.some(r => { const d = String(r[cCur] || '').toUpperCase(); return d && d !== 'EUR'; })) await chargerTaux().catch(() => null);
+  const aEcrire: any[] = [];
+  for (const r of rows) {
+    const asin = (cAsin ? r[cAsin] : '').toUpperCase(), sku = cSku ? r[cSku] : '';
+    const cle = r[cOrder] + '|' + ((cItem && r[cItem]) || asin || sku);
+    if (!retro && (deja.has(cle) || dejaPrevu.has(cle))) continue;
+    const qte = parseInt(r[cQty]) || 0, prixBrut = montant(cPrice ? r[cPrice] : ''), port = montant(cShip ? r[cShip] : '');
+    const statut = (cStatus ? r[cStatus] : '').toLowerCase();
+    const cr = (cChannel ? r[cChannel] : '').toLowerCase();
+    const canal = (cr.includes('afn') || cr.includes('amazon')) ? 'Amazon FBA' : 'Amazon FBM';
+    let cands = asin ? produits.filter((x: any) => String(x.asin || '').toUpperCase() === asin) : [];
+    if (!cands.length && sku) { const k = sku.toUpperCase(); cands = produits.filter((x: any) => (x.ean || '') === sku || String(x.asin || '').toUpperCase() === k); }
+    if (!cands.length && asin && asinVersEan[asin]) cands = produits.filter((x: any) => x.ean === asinVersEan[asin]);
+    if (!cands.length) { const e = aliasEan(asin) || aliasEan(sku); if (e) cands = produits.filter((x: any) => x.ean === e); }
+    const jour = dateCommande(cDate ? r[cDate] : ''), devise = (cCur ? r[cCur] || '' : '').toUpperCase();
+    let etat = 'ok';
+    if (statut.includes('cancel') || statut.includes('annul')) continue;            // annulée : rien à prévoir
+    else if (!jour || qte <= 0 || prixBrut <= 0) continue;                          // en attente sans prix : reviendra complète
+    else if (devise && devise !== 'EUR' && !unitesParEuro(devise, jour)) etat = 'devise';
+    else if (!cands.length) etat = 'introuvable';
+    let produitId: number | null = null, parts: any[] = [], manque = 0;
+    if (etat === 'ok') {
+      const avant = cands.filter((p: any) => !p.date_ajout || String(p.date_ajout).slice(0, 10) <= jour);
+      const tries = trier(avant.length ? avant : cands, canal);
+      let aPlacer = qte;
+      for (const p of tries) {
+        if (aPlacer <= 0) break;
+        const k = p.id + '|' + canal; if (!(k in reste)) reste[k] = stockCanal(p, canal);
+        const pris = Math.min(reste[k], aPlacer); if (pris <= 0) continue;
+        reste[k] -= pris; aPlacer -= pris; parts.push({ id: p.id, qte: pris });
+      }
+      produitId = parts.length ? parts[0].id : tries[0].id; manque = aPlacer;
+    }
+    const brut = prixBrut + port, k = devise && devise !== 'EUR' ? unitesParEuro(devise, jour) : 1;
+    const totalLigne = k ? brut / k : brut;
+    const total = Math.round(parseFloat((qte > 0 ? totalLigne / qte : totalLigne).toFixed(2)) * qte * 100) / 100;
+    aEcrire.push({ user_id: u, cle, date_vente: jour, asin, sku, canal, qte, total, produit_id: produitId, parts, manque, etat });
+    dejaPrevu.add(cle);
+  }
+  // Essai rétroactif : on rejoue un ancien rapport et on compare tout de suite aux ventes déjà enregistrées (rien n'est écrit)
+  if (retro) {
+    const vs = new Map((await sbTout(`ventes?select=amazon_order_id,produit_id,quantite,prix_total&user_id=eq.${u}&amazon_order_id=neq.&date_vente=gte.${new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10)}`)).map((v: any) => [v.amazon_order_id, v]));
+    const bilan: any = { lignes: rows.length, prevues: aEcrire.length, identiques: 0, fiche_differente: 0, montant_different: 0, quantite_differente: 0, pas_dans_ventes: 0, introuvables: 0, exemples: [] as any[] };
+    for (const x of aEcrire) {
+      const v: any = vs.get(x.cle);
+      if (x.etat !== 'ok') { bilan.introuvables++; continue; }
+      if (!v) { bilan.pas_dans_ventes++; continue; }
+      const e: string[] = [];
+      if (Number(v.produit_id) !== Number(x.produit_id)) { bilan.fiche_differente++; e.push(`fiche ${x.produit_id}/${v.produit_id}`); }
+      if (Number(v.quantite) !== Number(x.qte)) { bilan.quantite_differente++; e.push(`qté ${x.qte}/${v.quantite}`); }
+      if (Math.abs(Number(v.prix_total) - Number(x.total)) > 0.02) { bilan.montant_different++; e.push(`montant ${x.total}/${v.prix_total}`); }
+      if (!e.length) bilan.identiques++; else if (bilan.exemples.length < 8) bilan.exemples.push({ cle: x.cle, asin: x.asin, ecart: e.join(' ; ') });
+    }
+    return bilan;
+  }
+  if (aEcrire.length) await sbEcrire('POST', 'import_blanc?on_conflict=user_id,cle', aEcrire, 'resolution=ignore-duplicates,return=minimal');
+  return { lignes: rows.length, prevues: aEcrire.length };
+}
+// Compare les prévisions à ce que l'application a enregistré
+async function comparerImportBlanc() {
+  const u = compte().user;
+  const att = await sbTout(`import_blanc?select=id,cle,etat,qte,total,produit_id,created_at&user_id=eq.${u}&resultat=is.null`);
+  if (!att.length) return { compares: 0 };
+  const cles = new Map<string, any>();
+  for (let i = 0; i < att.length; i += 60) {
+    const lot = att.slice(i, i + 60).map((x: any) => `"${String(x.cle).replace(/"/g, '')}"`).join(',');
+    for (const v of await sbTout(`ventes?select=amazon_order_id,produit_id,quantite,prix_total&user_id=eq.${u}&amazon_order_id=in.(${encodeURIComponent(lot)})`)) cles.set(v.amazon_order_id, v);
+  }
+  let compares = 0;
+  for (const x of att) {
+    const v = cles.get(x.cle), age = Date.now() - new Date(x.created_at).getTime();
+    let resultat = '', ecart = '';
+    if (v) {
+      const e: string[] = [];
+      if (x.etat !== 'ok') e.push(`le serveur n'aurait pas importé (${x.etat}), l'application oui`);
+      else {
+        if (Number(v.produit_id) !== Number(x.produit_id)) e.push(`fiche ${x.produit_id} prévue, fiche ${v.produit_id} enregistrée`);
+        if (Number(v.quantite) !== Number(x.qte)) e.push(`quantité ${x.qte} prévue, ${v.quantite} enregistrée`);
+        if (Math.abs(Number(v.prix_total) - Number(x.total)) > 0.02) e.push(`montant ${x.total} € prévu, ${v.prix_total} € enregistré`);
+      }
+      resultat = e.length ? 'ecart' : 'identique'; ecart = e.join(' ; ');
+    } else if (age > 72 * 36e5) { resultat = x.etat === 'ok' ? 'absente' : 'identique'; ecart = x.etat === 'ok' ? "prévue par le serveur, jamais enregistrée par l'application (annulée ensuite, ou application pas ouverte)" : ''; }
+    if (!resultat) continue;
+    await sbEcrire('PATCH', `import_blanc?id=eq.${x.id}`, { resultat, ecart: ecart || null, compare_at: new Date().toISOString() }, 'return=minimal');
+    compares++;
+  }
+  return { compares };
+}
+
 // complet = false : commandes seules (synchro rapide entre deux synchros complètes)
 async function demanderAuto(token: string, complet = true) {
   const debut = new Date(Date.now() - (complet ? 3 : 1) * 864e5).toISOString();
@@ -375,6 +538,7 @@ async function collecter(token: string) {
       const r = await lireRapport(token, id);
       if (r.etat === 'DONE') {
         donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : k === 'plan' ? planningCompact(r.texte!) : r.texte;
+        if (k === 'cmd' && !l.rapports?.annul) { try { await importBlanc(r.texte!); } catch (e) { console.warn('import à blanc :', (e as Error).message); } }
         if (k === 'inv') { try { await enregistrerEtiquettes(r.texte!); } catch (e) { erreurs.push('étiquettes : ' + (e as Error).message); } }
       }
       // Les rapports remboursements et planification sont parfois longs : passé 20 minutes, on ne les attend plus
@@ -397,6 +561,7 @@ async function collecter(token: string) {
     await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; ') });
     res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, inventaire: !!donnees.inventaire, remboursements: !!donnees.remboursements, envois: donnees.envois?.length || 0, frais: donnees.frais?.length || 0, erreurs });
   }
+  try { await comparerImportBlanc(); } catch (e) { console.warn('comparaison à blanc :', (e as Error).message); }
   return res;
 }
 
@@ -591,6 +756,12 @@ async function traiter(req: Request): Promise<Response> {
       return json(res);
     }
     if (action === 'envois') return json(await comparerEnvois(token));
+    if (action === 'import_blanc') return json(await comparerImportBlanc());
+    if (action === 'import_blanc_essai') {   // rejoue le dernier rapport complet des commandes, sans rien écrire
+      const l = (await sbTout(`synchro_attente?select=id,donnees&user_id=eq.${compte().user}&donnees->>commandes=not.is.null&order=id.desc&limit=4`)).sort((a: any, b: any) => (b.donnees?.commandes?.length || 0) - (a.donnees?.commandes?.length || 0))[0];
+      if (!l) return json({ erreur: 'aucun rapport de commandes disponible' });
+      return json({ synchro: l.id, ...(await importBlanc(l.donnees.commandes, true)) });
+    }
     if (action === 'demander_auto') return json(await demanderAuto(token));
     if (action === 'demander_commandes') return json(await demanderAuto(token, false));
     if (action === 'suivi_offres') {
