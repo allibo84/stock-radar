@@ -2422,7 +2422,7 @@
                     <div class="section-header"><div><h2>Scan avant achat</h2><div class="resume-ligne">Scannez ou tapez un code-barres (EAN/UPC) ou un ASIN : Buy Box, classement, frais exacts, bénéfice et droit de vendre.</div></div></div>
                     <form class="emp-panneau" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;" onsubmit="event.preventDefault();lancerScanAchat();">
                         <input type="text" id="scan-achat-code" class="search-input" placeholder="EAN, UPC ou ASIN" autocomplete="off" inputmode="text" style="max-width:260px;" aria-label="Code produit">
-                        <input type="text" id="scan-achat-cout" class="search-input" placeholder="Prix d'achat (€)" inputmode="decimal" style="max-width:150px;" aria-label="Prix d'achat" oninput="majCoutScan(this.value)">
+                        <input type="text" id="scan-achat-cout" class="search-input" placeholder="Prix d'achat (€)" inputmode="decimal" style="max-width:150px;" aria-label="Prix d'achat" oninput="saisieCoutScan(this)">
                         <select id="scan-achat-cout-type" class="search-input" style="max-width:90px;" aria-label="Prix d'achat TTC ou HT" onchange="majCoutTypeScan(this.value)"><option value="ttc">TTC</option><option value="ht">HT</option></select>
                         <label class="kpi-sous" style="display:flex;align-items:center;gap:4px;">ROI visé <input type="text" inputmode="decimal" id="scan-achat-roi" class="search-input" style="width:56px;" onchange="setReglageRenta('scan-roi', parseFloat(this.value.replace(',', '.')) || 30); afficherScanAchat();"> %</label>
                         <button type="submit" class="scan-button">Chercher</button>
@@ -3166,7 +3166,7 @@
     <script src="app-stock-fiches.js?v=20261212-9"></script>
     <script src="app-menu.js?v=20261212-6"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
-    <script src="app-amazon-plus.js?v=20261212-15"></script>
+    <script src="app-amazon-plus.js?v=20261212-16"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="app-reachat.js?v=20261212-4"></script>
     <script src="app-repricer.js?v=20261212-13"></script>

@@ -471,9 +471,9 @@ function afficherScanAchat() {
                 <div class="info"><b>Ventes est.</b><span>${ventesM != null ? (k.mois ? nf(k.mois) + '+' : '≈ ' + nf(ventesM)) + '/mois' : '—'}</span></div>
                 <div data-zone="bb90" class="info" title="Prix moyen de la Buy Box sur les 90 derniers jours (Keepa). Touchez le prix pour calculer avec."><b>Buy Box moy. 90 j</b><span>${bb90Scan(p) ? `<button type="button" class="scan-bb90" onclick="mettrePrixVenteScan(${i}, ${bb90Scan(p)})">${eur(bb90Scan(p))}</button>` : '—'}</span><small data-calc="bb90sous"></small></div>
                 <div class="info"><b>Prix max</b><span data-calc="coutmax">—</span><small>ROI ${roiCibleScan()} %</small></div>
-                <div class="saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="majCoutScan(this.value)" aria-label="Prix d'achat">
+                <div class="saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="saisieCoutScan(this)" aria-label="Prix d'achat">
                     <select onchange="majCoutTypeScan(this.value)" aria-label="TTC ou HT"><option value="ttc">TTC</option><option value="ht"${document.getElementById('scan-achat-cout-type')?.value === 'ht' ? ' selected' : ''}>HT</option></select></span></div>
-                <div class="saisie"><b>Prix de vente</b><span><input type="text" inputmode="decimal" value="${prixVenteScan(p) ? String(prixVenteScan(p).toFixed(2)).replace('.', ',') : ''}" oninput="majPrixScan(${i}, this.value)" aria-label="Prix de vente"></span></div>
+                <div class="saisie"><b>Prix de vente</b><span><input type="text" inputmode="decimal" value="${prixVenteScan(p) ? String(prixVenteScan(p).toFixed(2)).replace('.', ',') : ''}" oninput="saisiePrixScan(this, ${i})" aria-label="Prix de vente"></span></div>
                 <div class="saisie"><b>Quantité</b><span><input type="text" inputmode="numeric" value="${qteScan(p)}" oninput="majQteScan(${i}, this.value)" aria-label="Quantité" style="max-width:70px;"></span><small data-calc="qteconseil"></small></div>
                 <div data-zone="benef"><b>Bénéfice / u</b><span data-calc="benef">—</span></div>
                 <div data-zone="marge"><b>Marge</b><span data-calc="marge">—</span></div>
@@ -689,7 +689,26 @@ async function chargerVariationsScan(i) {
     maj();
 }
 function majQteScan(i, v) { const p = scanResultat?.produits?.[i]; if (!p) return; const n = parseInt(v, 10); if (n > 0) scanQte[p.asin] = n; else delete scanQte[p.asin]; majCalculsScan(); }
+// Saisie « caisse enregistreuse » : on tape les chiffres, la virgule se place seule (1250 → 12,50).
+// Si on tape soi-même une virgule ou un point dans un champ vide, on garde la saisie telle quelle.
+function formaterCentimes(el) {
+    const brut = String(el.value || ''), chiffres = brut.replace(/\D/g, '');
+    if (!chiffres.replace(/^0+/, '')) { el.dataset.auto = ''; return brut; }
+    const dec = (brut.split(/[.,]/)[1] || '').length;
+    if (el.dataset.auto !== '1' && /[.,]/.test(brut) && dec <= 2) return brut;
+    const c = chiffres.replace(/^0+/, '').padStart(3, '0');
+    const v = c.slice(0, -2) + ',' + c.slice(-2);
+    el.value = v; el.dataset.auto = '1';
+    return v;
+}
+function saisieCoutScan(el) {
+    const v = formaterCentimes(el), auto = el.dataset.auto;
+    majCoutScan(v);
+    document.querySelectorAll('#scan-achat-cout, #scan-achat-resultat .scan-sa-cout').forEach(x => { x.dataset.auto = auto; });
+}
+function saisiePrixScan(el, i) { majPrixScan(i, formaterCentimes(el)); }
 function majCoutScan(v) {
+    document.querySelectorAll('#scan-achat-cout, #scan-achat-resultat .scan-sa-cout').forEach(x => { x.dataset.auto = ''; });
     const top = document.getElementById('scan-achat-cout'); if (top) top.value = v;
     document.querySelectorAll('#scan-achat-resultat .scan-sa-cout').forEach(x => { if (x !== document.activeElement) x.value = v; });
     majCalculsScan();
