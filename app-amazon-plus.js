@@ -957,6 +957,9 @@ async function chargerFichierLot(input) {
         lotFichier = { lignes: donnees, colonnes, nom: f.name };
         const sel = (id, lib, choisi, vide) => `<label>${lib} <select id="${id}" class="search-input">${vide ? '<option value="-1">—</option>' : ''}${colonnes.map((c, i) => `<option value="${i}"${i === choisi ? ' selected' : ''}>${escapeHtml(c.slice(0, 30))}</option>`).join('')}</select></label>`;
         z.innerHTML = `<div class="scan-lot-form">${sel('scan-lot-col-code', 'Code (EAN / ASIN)', cCode)}${sel('scan-lot-col-prix', 'Prix d\'achat', cPrix)}${sel('scan-lot-col-qte', 'Quantité dispo', cQte, true)}
+            <label>Rentable si <select id="scan-lot-critere" class="search-input" title="Critère pour qu'un produit soit jugé rentable"><option value="roi">ROI</option><option value="marge">Marge</option><option value="les2">ROI et marge</option></select></label>
+            <label>ROI min. <input type="number" id="scan-lot-roimin" class="search-input" min="0" step="1" value="${roiCibleScan()}" style="width:64px"> %</label>
+            <label>Marge min. <input type="number" id="scan-lot-margemin" class="search-input" min="0" step="1" value="15" style="width:64px"> %</label>
             <label>Pays <select id="scan-lot-pays" class="search-input" title="Place de marché Amazon où chercher les offres, les frais et les ventes">${Object.entries(PAYS_LOT_LIB).map(([c, [n]]) => `<option value="${c}">${n}</option>`).join('')}</select></label>
             <label>Prix <select id="scan-lot-ht" class="search-input"><option value="ht">HT</option><option value="ttc">TTC</option></select></label>
             <label>Remise <input type="text" id="scan-lot-remise" class="search-input" inputmode="decimal" placeholder="0" style="width:60px;"> %</label>
@@ -971,7 +974,7 @@ async function analyserFichierLot() {
     if (lotEnCours || !lotFichier) return;
     const val = (id) => document.getElementById(id);
     const cCode = +val('scan-lot-col-code').value, cPrix = +val('scan-lot-col-prix').value, cQte = +val('scan-lot-col-qte').value;
-    const ht = val('scan-lot-ht').value === 'ht', remise = Math.min(95, Math.max(0, nombreLot(val('scan-lot-remise').value) || 0)), avecKeepa = val('scan-lot-keepa').checked, avecBB = avecKeepa && !!document.getElementById('scan-lot-bb')?.checked, pays = val('scan-lot-pays')?.value || 'FR';
+    const ht = val('scan-lot-ht').value === 'ht', remise = Math.min(95, Math.max(0, nombreLot(val('scan-lot-remise').value) || 0)), avecKeepa = val('scan-lot-keepa').checked, avecBB = avecKeepa && !!document.getElementById('scan-lot-bb')?.checked, pays = val('scan-lot-pays')?.value || 'FR', critere = val('scan-lot-critere')?.value || 'roi', roiMin = parseFloat(val('scan-lot-roimin')?.value) || roiCibleScan(), margeMin = parseFloat(val('scan-lot-margemin')?.value) || 15;
     const ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
     const vus = new Map();
     lotFichier.lignes.forEach(l => {
@@ -983,7 +986,7 @@ async function analyserFichierLot() {
     const z = document.getElementById('scan-lot-resultat');
     if (!liste.length) { z.innerHTML = '<p class="kpi-sous" style="color:var(--danger)">Aucune ligne avec un code valide et un prix. Vérifiez les colonnes choisies.</p>'; return; }
     z.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    await lancerAnalyseLot({ nom: lotFichier.nom || 'fichier', liste, options: { ht, remise, keepa: avecKeepa, bb: avecBB, pays }, avecKeepa, avecBB, reprise: false });
+    await lancerAnalyseLot({ nom: lotFichier.nom || 'fichier', liste, options: { ht, remise, keepa: avecKeepa, bb: avecBB, pays, critere, roiMin, margeMin }, avecKeepa, avecBB, reprise: false });
 }
 // Lance (ou reprend) l'analyse d'une liste de codes. Chaque paquet de 100 lignes est sauvegardé dans la base au fur et à mesure.
 async function lancerAnalyseLot(ctx) {
@@ -1058,7 +1061,7 @@ async function completerLotKeepa(avecBB) {
 }
 // Bénéfice, ROI et verdict d'une ligne du fichier (même calcul que la fiche de scan)
 function evaluerLigneLot(x) {
-    const roiCible = roiCibleScan() / 100;
+    const o = analyseCourante?.options || {}, critere = o.critere || 'roi', roiMin = (o.roiMin ?? roiCibleScan()) / 100, margeMin = (o.margeMin ?? 15) / 100;
     const prix = x.buybox || x.prix_min_fba || 0;
     const P = paysLot(), c = x.asin && x.frais != null ? calculScan({ pays: { [P]: { frais: x.frais, frais_fba: x.frais_fba, frais_prix: x.frais_prix } } }, P, prix, x.cout) : null;
     const ventes = x.keepa ? (x.keepa.mois || x.keepa.baisses30) : null;
@@ -1068,7 +1071,10 @@ function evaluerLigneLot(x) {
     else if (!c) { raison = 'pas de prix sur Amazon'; }
     else if (x.vente === 'restreint') { verdict = 'ko'; raison = 'autorisation nécessaire'; }
     else if (c.benef < 0) { verdict = 'ko'; raison = 'à perte'; }
-    else if (c.roi < roiCible) { verdict = c.roi < roiCible / 2 ? 'ko' : 'alerte'; raison = 'ROI sous l\'objectif'; }
+    else if ((critere !== 'marge' && c.roi < roiMin) || (critere !== 'roi' && c.marge < margeMin)) {
+        const mq = critere !== 'roi' && c.marge < margeMin, rq = critere !== 'marge' && c.roi < roiMin;
+        verdict = (rq && c.roi < roiMin / 2) || (mq && c.marge < margeMin / 2) ? 'ko' : 'alerte';
+        raison = rq && mq ? 'ROI et marge sous l\'objectif' : rq ? 'ROI sous l\'objectif' : 'marge sous l\'objectif'; }
     else if (x.buybox_amazon) { verdict = 'alerte'; raison = 'Amazon a la Buy Box'; }
     else if (ventes != null && ventes < 5) { verdict = 'alerte'; raison = 'peu de ventes'; }
     else { verdict = 'ok'; raison = x.amazon ? 'Amazon vend aussi' : ''; }
