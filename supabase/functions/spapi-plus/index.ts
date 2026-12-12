@@ -735,7 +735,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'keepa_stock') return json(await keepaStock());
     if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1'));
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
-    if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || [], c.keepa !== false)); }
+    if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0')); }
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }
