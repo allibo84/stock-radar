@@ -22,7 +22,7 @@ const MENU_SECTIONS = [
     { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
     { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
     { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },
-    { id: 'repricer', titre: 'Repricer', pages: [['repricer', 'Dashboard', 'menu-badge-repricer']] },
+    { id: 'repricer', titre: 'Repricer', pages: [['repricer', 'Dashboard', 'menu-badge-repricer'], ['repricer-regles', 'Prix et règles'], ['repricer-journal', 'Prix changés']] },
     { id: 'argent', titre: 'Argent', pages: [['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA & rentabilité'], ['tresorerie', 'Trésorerie']] },
     { id: 'reglages', titre: 'Réglages', pages: [['import-amazon', 'Synchro Amazon'], ['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']] },
 ];

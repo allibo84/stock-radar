@@ -427,7 +427,7 @@ function blocTableauBordRepricer(toutes) {
     ${aRevoir.length ? `<div class="emp-panneau"><h3 style="margin:0 0 8px;">Règles à revoir</h3><div class="rep-conseils">${aRevoir.map(e => { const bloque = e.s.bloqMin / e.s.n > 0.5; return `<div class="rep-conseil alerte">
             <div class="rep-conseil-tete"><span>La règle « ${escapeHtml(e.regle.nom)} » gagne peu la Buy Box</span><strong>${nf(e.s.n)} offres · ${pct(e.s.gagne, e.s.n)} % de Buy Box</strong></div>
             <div><b>Ce que ça veut dire</b>${bloque ? `Sur ${nf(e.s.bloqMin)} de ces offres, votre plancher est au-dessus du prix gagnant : la règle ne peut pas descendre plus bas.` : 'Cette règle ajuste vos prix, mais ses offres ne gagnent pas la Buy Box : vous cédez de la marge sans résultat.'}</div>
-            <div><b>Ce que vous pouvez faire</b>${bloque ? 'Vérifiez le minimum de la règle et le prix d\'achat de ces produits.' : 'Revoyez les réglages de la règle : écart avec la Buy Box, concurrents retenus, Amazon.'} <button type="button" class="rep-lien" onclick="repOnglet='regles';editerRegle(${e.regle.id})">Ouvrir la règle</button></div></div>`; }).join('')}</div></div>` : ''}
+            <div><b>Ce que vous pouvez faire</b>${bloque ? 'Vérifiez le minimum de la règle et le prix d\'achat de ces produits.' : 'Revoyez les réglages de la règle : écart avec la Buy Box, concurrents retenus, Amazon.'} <button type="button" class="rep-lien" onclick="switchTab('repricer-regles');editerRegle(${e.regle.id})">Ouvrir la règle</button></div></div>`; }).join('')}</div></div>` : ''}
     <div class="emp-panneau">
         <h3 style="margin:0 0 4px;">Pourquoi vous ne gagnez pas la Buy Box</h3>
         <p class="kpi-sous" style="margin:0 0 8px;">${nf(S.n)} offre(s) suivie(s). Chaque offre est dans un seul groupe. ${S.vrai != null ? `<strong>${pct(S.gagne + S.aligne, S.peut)} %</strong> gagnent ou sont au prix de la Buy Box, parmi les ${nf(S.peut)} qui peuvent gagner.` : ''}</p>
@@ -475,8 +475,9 @@ async function displayRepricer() {
         .sort((a, b) => Math.abs(b.change || 0) - Math.abs(a.change || 0));
     const gain = toutes.filter(FILTRES[0][2]).reduce((s, d) => s + d.change, 0);
     const optsRegle = (sel) => repRegles.map(r => `<option value="${r.id}"${r.id === sel ? ' selected' : ''}>${escapeHtml(r.nom)}${r.par_defaut ? ' (défaut)' : ''}</option>`).join('');
-    const onglets = [['bord', '📊 Tableau de bord'], ['regles', '🏷️ Prix et règles'], ['journal', '📜 Prix changés']];
-    const barreOnglets = `<div class="rep-onglets" role="tablist">${onglets.map(([k, lib]) => `<button type="button" role="tab" aria-selected="${repOnglet === k}" onclick="repOnglet='${k}';displayRepricer()">${lib}</button>`).join('')}</div>`;
+    const onglets = [['bord', '📊 Dashboard'], ['regles', '🏷️ Prix et règles'], ['journal', '📜 Prix changés']];
+    // Les trois vues s'ouvrent depuis le menu de gauche (Repricer → Dashboard, Prix et règles, Prix changés)
+    const barreOnglets = `<h3 class="rep-titre-vue">${(onglets.find(x => x[0] === repOnglet) || onglets[0])[1]}</h3>`;
     if (repOnglet === 'bord') { z.innerHTML = `${barreOnglets}${blocInterrupteurRepricer()}${blocTableauBordRepricer(toutes)}${blocBilanRepricer()}`; sauverBornesRepricer(toutes).catch(e => console.warn('Repricer bornes :', e)); return; }
     if (repOnglet === 'journal') { z.innerHTML = `${barreOnglets}${blocJournalRepricer() || '<div class="emp-panneau"><p class="kpi-sous">Aucun prix changé pour l\'instant.</p></div>'}`; return; }
     z.innerHTML = `
@@ -761,7 +762,7 @@ function lignesAFaireRepricer(ligne) {
     try {
         if (!repricerActif()) return;
         const n = [...repProduits.values()].filter(x => x.alerte_bornes && x.actif !== false).length;
-        if (n) ligne(n, 'warn', `Repricer : maximum sous le plancher sur ${n} produit${n > 1 ? 's' : ''}`, 'Le prix reste bloqué au plancher : revoyez le maximum de la règle ou le prix d\'achat', 'Voir', "switchTab('repricer');repFiltre='alerte';displayRepricer()");
+        if (n) ligne(n, 'warn', `Repricer : maximum sous le plancher sur ${n} produit${n > 1 ? 's' : ''}`, 'Le prix reste bloqué au plancher : revoyez le maximum de la règle ou le prix d\'achat', 'Voir', "repFiltre='alerte';switchTab('repricer-regles')");
     } catch (e) { console.warn('À faire (repricer):', e); }
 }
 // Au chargement de Stock Radar : si le repricer est activé, on rafraîchit ses bornes sans ouvrir la page
@@ -918,3 +919,17 @@ async function enregistrerRegle(id) {
     toastSuccess('Règle enregistrée', ligne.nom);
     await loadRepricer(); displayRepricer();
 }
+
+
+// ───────── Menu : Dashboard, Prix et règles, Prix changés sont trois vues de la même page ─────────
+const REP_VUES = { 'repricer': 'bord', 'repricer-regles': 'regles', 'repricer-journal': 'journal' };
+(function () {
+    const ouvrir = switchTab;
+    switchTab = function (tab, ...reste) {
+        if (!REP_VUES[tab]) return ouvrir.call(this, tab, ...reste);
+        repOnglet = REP_VUES[tab];
+        const r = ouvrir.call(this, 'repricer', ...reste);
+        if (typeof majMenuActif === 'function') majMenuActif(tab);
+        return r;
+    };
+})();
