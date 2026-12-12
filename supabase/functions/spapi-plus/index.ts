@@ -959,11 +959,11 @@ async function graphiqueKeepa(asin: string, jours = 90) {
   return `data:${r.headers.get('content-type')};base64,${btoa(s)}`;
 }
 
-// Courbes Keepa exactes (Buy Box, Amazon, neuf FBA, classement) pour le graphique interactif du scan : 1 jeton, sur demande
+// Courbes Keepa exactes (Buy Box, Amazon, neuf FBA, classement) pour le graphique interactif du scan : 3 jetons, sur demande
 async function courbeKeepa(asin: string, jours = 90) {
   const cle = Deno.env.get('KEEPA_API_KEY');
   if (!cle) return { erreur: 'cle_absente' };
-  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asin}&stats=0&history=1&days=${jours}`);
+  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asin}&stats=0&history=1&buybox=1&days=${jours}`);
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim() };
   const p = (j.products || [])[0];
