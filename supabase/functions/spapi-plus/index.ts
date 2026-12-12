@@ -458,7 +458,7 @@ async function scan(t: string, code: string) {
   code = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
   if (!code) return { erreur: 'code vide' };
   let items: any[] = [];
-  const inclus = 'summaries,images,salesRanks,identifiers,attributes,relationships';
+  const inclus = 'summaries,images,salesRanks,identifiers,attributes,relationships,dimensions';
   if (/^B0[A-Z0-9]{8}$/.test(code)) {
     items = [await sp(t, `/catalog/2022-04-01/items/${code}?marketplaceIds=${FR}&includedData=${inclus}`)];
   } else {
@@ -477,6 +477,13 @@ async function scan(t: string, code: string) {
     const imgs = ((it.images || [])[0]?.images || []).filter((x: any) => x.variant === 'MAIN').sort((a: any, b: any) => (b.width || 0) - (a.width || 0));
     const sr = (it.salesRanks || [])[0] || {}, rg = (sr.displayGroupRanks || [])[0] || (sr.classificationRanks || [])[0];
     const x: any = { asin, titre: s.itemName || '', marque: s.brand || '', image: imgs[0]?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '', alertes: [] as string[] };
+    // Taille et poids du colis (cm, kg), pour la catégorie de frais FBA et le stockage
+    const pk = ((it.dimensions || [])[0] || {}).package || ((it.dimensions || [])[0] || {}).item || null;
+    if (pk) {
+      const cm = (d: any) => d?.value == null ? null : /inch/i.test(d.unit || '') ? d.value * 2.54 : /milli/i.test(d.unit || '') ? d.value / 10 : /^m/i.test(d.unit || '') && !/centi/i.test(d.unit || '') ? d.value * 100 : d.value;
+      const kg = (d: any) => d?.value == null ? null : /pound/i.test(d.unit || '') ? d.value * 0.4536 : /gram/i.test(d.unit || '') && !/kilo/i.test(d.unit || '') ? d.value / 1000 : /ounce/i.test(d.unit || '') ? d.value * 0.02835 : d.value;
+      x.colis = { l: cm(pk.length), w: cm(pk.width), h: cm(pk.height), kg: kg(pk.weight) };
+    }
     // Alertes tirées de la fiche : marchandise dangereuse, piles, variations
     const at = it.attributes || {};
     const val = (k: string) => ((at[k] || [])[0] || {}).value;
@@ -574,6 +581,12 @@ async function keepa(asins: string[], historique = false) {
       const nb = (v: any) => (typeof v === 'number' && v >= 0 ? v : null);
       out[p.asin].histo = { rang: serie(3, moy), buybox: serie(18, prix), amazon: serie(0, prix), fba: serie(10, prix), fbm: serie(7, prix), vendeurs: serie(11, nb) };
       out[p.asin].baisses180 = typeof st.salesRankDrops180 === 'number' && st.salesRankDrops180 >= 0 ? st.salesRankDrops180 : null;
+      // Présence d'Amazon sur 90 jours (100 − % de rupture) et part de Buy Box gagnée par Amazon
+      const rupt = (st.outOfStockPercentage90 || [])[0];
+      out[p.asin].amazon_presence90 = typeof rupt === 'number' && rupt >= 0 ? 100 - rupt : null;
+      const bbs = st.buyBoxStats || {};
+      const amz = ['A1X6FK5RDHNB96', 'A3JWKAKR8XB7XF'].map(id => bbs[id]?.percentageWon).find(v => typeof v === 'number');
+      out[p.asin].amazon_bb90 = typeof amz === 'number' ? amz : null;
     }
   }
   return out;

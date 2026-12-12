@@ -238,8 +238,9 @@ async function lancerScanAchat() {
     if (error && !msg) { try { msg = (await error.context?.json())?.erreur || error.message; } catch (e) { msg = error.message; } }
     if (/NOT_FOUND|not found/i.test(msg)) { scanResultat = { code, trouves: 0, produits: [] }; afficherScanAchat(); return; }
     if (error || data?.erreur) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">${escapeHtml(msg || 'Erreur')}</p>`; return; }
-    scanResultat = data; scanPrixVente = {};
+    scanResultat = data; scanPrixVente = {}; scanQte = {};
     afficherScanAchat();
+    noterScan(data);
     inp.select();
 }
 // ───── Fiche de scan façon SellerAmp : infos rapides, calcul (prix max, seuil, bénéfice, ROI), historique, pays ─────
@@ -278,58 +279,161 @@ function calculScan(p, pays, prix, cout) {
     return { prix, ...r, roi: cout > 0 ? r.benef / cout : NaN, marge: r.benef / prix, coutMax, seuil };
 }
 function prixVenteScan(p) { return scanPrixVente[p.asin] || p.buybox || p.prix_min_fba || 0; }
+let scanQte = {};                                                   // quantité envisagée, par ASIN
+const qteScan = (p) => scanQte[p.asin] || 1;
+
+// ───── Ce que Stock Radar sait déjà de ce produit (stock, achats, ventes, retours) ─────
+function chezVousScan(p, code) {
+    const a = String(p.asin || '').toUpperCase(), ean = /^\d{8,14}$/.test(code) ? code : '';
+    const fiches = products.filter(x => String(x.asin || '').toUpperCase() === a || (ean && x.ean === ean));
+    const ids = new Set(fiches.map(x => x.id));
+    const stock = { fba: 0, fbm: 0, ent: 0 };
+    fiches.forEach(x => { stock.fba += x.qte_fba || 0; stock.fbm += x.qte_fbm || 0; stock.ent += x.qte_entrepot || 0; });
+    const mesAchats = achats.filter(x => String(x.asin || '').toUpperCase() === a || (ean && x.ean === ean) || (x.produit_genere_id && ids.has(x.produit_genere_id)))
+        .sort((x, y) => String(y.date_achat || '').localeCompare(String(x.date_achat || '')));
+    const enRoute = mesAchats.reduce((t, x) => t + Math.max(0, (x.quantite || 0) - (x.recu ? (x.quantite_recue ?? x.quantite ?? 0) : (x.quantite_recue || 0))), 0);
+    const d90 = dateLocaleISO(new Date(Date.now() - 90 * 864e5));
+    const v = ventes.filter(x => ids.has(x.produit_id));
+    const v90 = v.filter(x => String(x.date_vente || '') >= d90);
+    const q = (l) => l.reduce((t, x) => t + (x.quantite || 1), 0);
+    const u90 = q(v90), uTout = q(v);
+    const prixMoy = uTout ? v.reduce((t, x) => t + (Number(x.prix_total) || 0), 0) / uTout : null;
+    const benefMoy = uTout ? v.reduce((t, x) => t + ((Number(x.benefice) || 0) - (typeof tvaDansBenefice === 'function' && tvaDansBenefice() && typeof tvaVente === 'function' ? tvaVente(x) : 0)), 0) / uTout : null;
+    const ret = retours.filter(x => (x.produit_id && ids.has(x.produit_id)) || String(x.asin || '').toUpperCase() === a);
+    const uRet = q(ret);
+    return { fiches, stock, total: stock.fba + stock.fbm + stock.ent, enRoute, dernierAchat: mesAchats[0] || null, nbAchats: mesAchats.length,
+        u90, uTout, prixMoy, benefMoy, uRet, tauxRetour: uTout ? uRet / uTout : null };
+}
+// Ventes par mois que vous pouvez espérer : marché ÷ vendeurs FBA (+ vous)
+function partMoisScan(p) {
+    const k = p.keepa || {}, marche = k.mois || k.baisses30;
+    if (marche == null) return null;
+    const fba = (p.nb_fba || 0) + (p.deja_vendeur ? 0 : 1);
+    return fba > 0 ? marche / fba : marche;
+}
+function tailleScan(c) {
+    if (!c || !(c.l > 0)) return null;
+    const d = [c.l, c.w, c.h].filter(x => x > 0).sort((x, y) => y - x);
+    const kg = c.kg || 0;
+    const cat = d[0] <= 33 && d[1] <= 23 && (d[2] || 0) <= 2.5 && kg <= 0.46 ? 'Petite enveloppe'
+        : d[0] <= 45 && d[1] <= 34 && (d[2] || 0) <= 26 && kg <= 12 ? 'Standard' : 'Encombrant';
+    const vol = d.length === 3 ? d[0] * d[1] * d[2] / 1e6 : null;            // m³
+    return { dims: d.map(x => Math.round(x)).join(' × ') + ' cm', kg, cat, vol };
+}
+// Stockage FBA estimé par unité et par mois (tarif standard, plus cher d'octobre à décembre)
+const stockageMoisScan = (vol) => vol ? vol * ([9, 10, 11].includes(new Date().getMonth()) ? 36 : 26) : null;
+
+// ───── Mémo du scan : derniers scans (cet appareil) et liste « à acheter » (sur le compte) ─────
+function lireMemoScan(cle) { try { return JSON.parse(localStorage.getItem(cle) || '[]'); } catch (e) { return []; } }
+function ecrireMemoScan(cle, liste, compte) {
+    try { localStorage.setItem(cle, JSON.stringify(liste)); } catch (e) { /* plein */ }
+    if (compte && typeof sauverReglageCompte === 'function') sauverReglageCompte(cle, JSON.stringify(liste));
+}
+function noterScan(d) {
+    if (!d || !d.trouves) return;
+    const p = d.produits[0];
+    const h = lireMemoScan('sr-scan-historique').filter(x => x.code !== d.code);
+    h.unshift({ code: d.code, asin: p.asin, titre: p.titre.slice(0, 80), image: p.image, prix: p.buybox || p.prix_min_fba || null, t: Date.now() });
+    ecrireMemoScan('sr-scan-historique', h.slice(0, 20));
+    afficherMemoScan();
+}
+function garderScan(i) {
+    const p = scanResultat?.produits?.[i]; if (!p) return;
+    const l = lireMemoScan('sr-scan-liste');
+    const c = calculScan(p, 'FR', prixVenteScan(p), coutScanTtc());
+    const x = { code: scanResultat.code, asin: p.asin, titre: p.titre.slice(0, 80), image: p.image, cout: coutScanTtc() || null, qte: qteScan(p), prix: prixVenteScan(p) || null, benef: c && coutScanTtc() > 0 ? Math.round(c.benef * 100) / 100 : null, t: Date.now() };
+    const k = l.findIndex(y => y.asin === p.asin);
+    if (k >= 0) l.splice(k, 1); else l.unshift(x);
+    ecrireMemoScan('sr-scan-liste', l.slice(0, 100), true);
+    afficherMemoScan();
+    const b = document.querySelector(`.scan-sa[data-i="${i}"] .garder`); if (b) b.textContent = k >= 0 ? '☆ Garder' : '★ Gardé';
+    toastInfo('Liste à acheter', k >= 0 ? 'Retiré de la liste' : 'Ajouté à la liste');
+}
+function rescannerMemo(code) { const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat(); } }
+function viderMemoScan(cle) { ecrireMemoScan(cle, [], cle === 'sr-scan-liste'); afficherMemoScan(); }
+function afficherMemoScan() {
+    const z = document.getElementById('scan-achat-memo'); if (!z) return;
+    const h = lireMemoScan('sr-scan-historique'), l = lireMemoScan('sr-scan-liste');
+    const puce = (x) => `<button type="button" class="scan-puce" onclick="rescannerMemo('${escapeHtml(x.code)}')" title="${escapeHtml(x.titre)}">${x.image ? `<img src="${escapeHtml(x.image.replace(/(\.[a-z]+)$/i, '._SL60_$1'))}" alt="">` : ''}<span>${escapeHtml(x.titre.slice(0, 26))}${x.titre.length > 26 ? '…' : ''}</span></button>`;
+    const total = l.reduce((t, x) => t + (x.benef || 0) * (x.qte || 1), 0), cout = l.reduce((t, x) => t + (x.cout || 0) * (x.qte || 1), 0);
+    z.innerHTML = (h.length ? `<div class="scan-memo"><b>Derniers scans</b><div class="scan-puces">${h.slice(0, 10).map(puce).join('')}</div></div>` : '')
+        + (l.length ? `<details class="scan-memo"><summary><b>À acheter · ${l.length} produit(s)</b>${cout ? ` · ${fmtEur(cout)} d'achat` : ''}${total ? ` · bénéfice prévu <strong style="color:var(--success)">+${fmtEur(total)}</strong>` : ''}</summary>
+            <table class="scan-sa-table"><tbody>${l.map(x => `<tr><th><a href="#" onclick="event.preventDefault();rescannerMemo('${escapeHtml(x.code)}')">${escapeHtml(x.titre.slice(0, 40))}</a></th><td>${x.qte || 1} u.</td><td>${x.cout ? fmtEur(x.cout) : '—'}</td><td>${x.benef != null ? (x.benef >= 0 ? '+' : '') + fmtEur(x.benef) + '/u' : '—'}</td></tr>`).join('')}</tbody></table>
+            <button type="button" class="scan-lien" onclick="viderMemoScan('sr-scan-liste')">Vider la liste</button></details>` : '');
+}
+
+// ───── Fiche ─────
 function afficherScanAchat() {
     const z = document.getElementById('scan-achat-resultat'), d = scanResultat;
+    afficherMemoScan();
     if (!z || !d) return;
     if (!d.trouves) { z.innerHTML = `<div class="emp-panneau"><strong>Aucun produit Amazon pour ${escapeHtml(d.code)}</strong><p class="kpi-sous">Vérifiez le code, ou cherchez-le avec l'ASIN.</p></div>`; return; }
     const nf = (n) => n == null ? '—' : Number(n).toLocaleString('fr-FR');
     const eur = (n) => n == null || !isFinite(n) ? '—' : fmtEur(n);
+    const liste = lireMemoScan('sr-scan-liste');
     z.innerHTML = d.produits.map((p, i) => {
         const k = p.keepa || {};
         const elig = p.vente === 'autorise' ? ['ok', 'Oui'] : p.vente === 'restreint' ? ['ko', 'Autorisation'] : ['neutre', 'Inconnu'];
         const alertes = (p.alertes || []).concat(k.amazon_vend && !(p.alertes || []).some(a => a.code === 'amazon') ? [{ code: 'amazon', texte: 'Amazon vend ce produit (Keepa)' }] : []);
         const lettres = { dangereux: 'D', piles: 'P', variation: 'V', amazon: 'A' };
-        const ventes = k.mois || k.baisses30;
+        const ventesM = k.mois || k.baisses30;
         const h = k.histo || null;
         const ligneHisto = (lib, serie, fmt) => serie && serie.some(v => v != null) ? `<tr><th>${lib}</th>${serie.map(v => `<td>${v == null ? '—' : fmt(v)}</td>`).join('')}</tr>` : '';
         const fr = (p.pays || {}).FR || {};
         const offres = (fr.offres || []).map(o => `<span class="scan-offre${o.bb ? ' bb' : ''}${o.m ? ' moi' : ''}" title="${o.bb ? 'Buy Box · ' : ''}${o.a ? 'Amazon · ' : ''}${o.m ? 'vous · ' : ''}${o.f ? 'FBA' : 'FBM'}">${eur(o.p)} <small>${o.a ? 'AMZ' : o.f ? 'FBA' : 'FBM'}</small></span>`).join('');
+        const cv = chezVousScan(p, d.code), ta = tailleScan(p.colis);
+        const garde = liste.some(x => x.asin === p.asin);
+        const tuile = (lib, val, sous, cls = '') => `<div class="${cls}"><b>${lib}</b><span>${val}</span>${sous ? `<small>${sous}</small>` : ''}</div>`;
+        const da = cv.dernierAchat;
+        const chezVous = cv.fiches.length || cv.nbAchats ? `<div class="scan-chezvous">
+            ${tuile('En stock', nf(cv.total), cv.total ? [cv.stock.fba ? cv.stock.fba + ' FBA' : '', cv.stock.fbm ? cv.stock.fbm + ' FBM' : '', cv.stock.ent ? cv.stock.ent + ' entrepôt' : ''].filter(Boolean).join(' · ') : 'aucun', cv.total ? 'info' : '')}
+            ${tuile('En route', nf(cv.enRoute), cv.enRoute ? 'achat(s) pas encore reçus' : 'rien', cv.enRoute ? 'alerte' : '')}
+            ${tuile('Dernier achat', da ? eur(Number(da.prix_ttc) || Number(da.prix_ht) * 1.2) : '—', da ? `${escapeHtml(da.fournisseur_nom || 'fournisseur ?')} · ${new Date(da.date_achat).toLocaleDateString('fr-FR')}` : 'jamais acheté')}
+            ${tuile('Mes ventes', nf(cv.u90) + ' en 90 j', cv.uTout ? `moy. ${eur(cv.prixMoy)} · ${cv.benefMoy >= 0 ? '+' : ''}${eur(cv.benefMoy)}/u${cv.tauxRetour ? ` · retours ${Math.round(cv.tauxRetour * 100)} %` : ''}` : 'jamais vendu', cv.tauxRetour > 0.1 ? 'alerte' : '')}
+        </div>` : '';
         return `<article class="scan-sa" data-i="${i}">
             <header class="scan-sa-tete">
                 ${p.image ? `<img src="${escapeHtml(p.image.replace(/(\.[a-z]+)$/i, '._SL200_$1'))}" alt="">` : '<div class="fiche-img vide"></div>'}
                 <div><h3>${escapeHtml(p.titre)}</h3>
-                    <div class="kpi-sous">${p.marque ? escapeHtml(p.marque) + ' · ' : ''}${escapeHtml(p.categorie || '')}</div>
+                    <div class="kpi-sous">${p.marque ? escapeHtml(p.marque) + ' · ' : ''}${escapeHtml(p.categorie || '')}${ta ? ` · ${ta.cat}` : ''}</div>
                     <div class="fiche-codes"><span class="code-copiable">${boutonCopier(p.asin, 'ASIN')}<span class="code-lib">ASIN</span><span>${escapeHtml(p.asin)}</span></span>${/^\d{8,14}$/.test(d.code) ? `<span class="code-copiable">${boutonCopier(d.code, 'EAN')}<span class="code-lib">EAN</span><span>${escapeHtml(d.code)}</span></span>` : ''}</div>
-                    <div class="scan-sa-liens"><button type="button" onclick="openAmazon('${escapeHtml(p.asin)}')">Amazon</button><button type="button" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" onclick="window.open('https://www.google.com/search?q=${encodeURIComponent(d.code)}','_blank','noopener')">Google</button><button type="button" class="acheter" onclick="acheterDepuisScan(${i})">+ Achat</button></div>
+                    <div class="scan-sa-liens"><button type="button" onclick="openAmazon('${escapeHtml(p.asin)}')">Amazon</button><button type="button" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" onclick="window.open('https://www.google.com/search?q=${encodeURIComponent(d.code)}','_blank','noopener')">Google</button><button type="button" class="garder" onclick="garderScan(${i})">${garde ? '★ Gardé' : '☆ Garder'}</button><button type="button" class="acheter" onclick="acheterDepuisScan(${i})">+ Achat</button></div>
                 </div>
             </header>
+            <div class="scan-verdict" data-calc="verdict"></div>
+            ${chezVous}
             <div class="scan-sa-grille">
                 <div class="c2 ${elig[0]}"><b>Éligible</b><span>${elig[1]}</span></div>
                 <div class="${alertes.length ? 'alerte' : 'ok'}"><b>Alertes</b><span>${alertes.length ? alertes.map(a => `<i title="${escapeHtml(a.texte)}">${lettres[a.code] || '!'}</i>`).join('') : 'Aucune'}</span></div>
                 <div class="${p.rang && p.rang < 50000 ? 'ok' : ''}"><b>BSR</b><span>${p.rang ? nf(p.rang) : '—'}</span></div>
-                <div class="info"><b>Ventes est.</b><span>${ventes != null ? (k.mois ? nf(k.mois) + '+' : '≈ ' + nf(ventes)) + '/mois' : '—'}</span></div>
+                <div class="info"><b>Ventes est.</b><span>${ventesM != null ? (k.mois ? nf(k.mois) + '+' : '≈ ' + nf(ventesM)) + '/mois' : '—'}</span></div>
                 <div class="info"><b>Prix max</b><span data-calc="coutmax">—</span><small>ROI ${roiCibleScan()} %</small></div>
-                <div class="c3 saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="majCoutScan(this.value)" aria-label="Prix d'achat">
+                <div class="c2 saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="majCoutScan(this.value)" aria-label="Prix d'achat">
                     <select onchange="majCoutTypeScan(this.value)" aria-label="TTC ou HT"><option value="ttc">TTC</option><option value="ht"${document.getElementById('scan-achat-cout-type')?.value === 'ht' ? ' selected' : ''}>HT</option></select></span></div>
-                <div class="c3 saisie"><b>Prix de vente</b><span><input type="text" inputmode="decimal" value="${prixVenteScan(p) ? String(prixVenteScan(p).toFixed(2)).replace('.', ',') : ''}" oninput="majPrixScan(${i}, this.value)" aria-label="Prix de vente"> <small>TTC</small></span></div>
-                <div data-zone="benef"><b>Bénéfice</b><span data-calc="benef">—</span></div>
+                <div class="c2 saisie"><b>Prix de vente</b><span><input type="text" inputmode="decimal" value="${prixVenteScan(p) ? String(prixVenteScan(p).toFixed(2)).replace('.', ',') : ''}" oninput="majPrixScan(${i}, this.value)" aria-label="Prix de vente"></span></div>
+                <div class="c2 saisie"><b>Quantité</b><span><input type="text" inputmode="numeric" value="${qteScan(p)}" oninput="majQteScan(${i}, this.value)" aria-label="Quantité" style="max-width:70px;"></span><small data-calc="qteconseil"></small></div>
+                <div data-zone="benef"><b>Bénéfice / u</b><span data-calc="benef">—</span></div>
                 <div data-zone="marge"><b>Marge</b><span data-calc="marge">—</span></div>
                 <div data-zone="roi"><b>ROI</b><span data-calc="roi">—</span></div>
-                <div class="c3 info"><b>Seuil de rentabilité</b><span data-calc="seuil">—</span><small data-calc="detail"></small></div>
+                <div data-zone="total" class="c2"><b>Bénéfice total</b><span data-calc="total">—</span><small data-calc="immo"></small></div>
+                <div class="c2 info"><b>Écoulement</b><span data-calc="ecoul">—</span><small data-calc="ecoulsous"></small></div>
+                <div class="c2 info"><b>Seuil</b><span data-calc="seuil">—</span><small data-calc="detail"></small></div>
             </div>
-            ${alertes.length ? `<div class="scan-sa-alertes">${alertes.map(a => `<div>⚠ ${escapeHtml(a.texte)}</div>`).join('')}${(p.vente_detail || []).filter(x => x.message).map(x => `<div>${escapeHtml(x.message)}${x.lien ? ` · <a href="${escapeHtml(x.lien)}" target="_blank" rel="noopener">demander l'autorisation</a>` : ''}</div>`).join('')}</div>`
-              : (p.vente_detail || []).filter(x => x.message).length ? `<div class="scan-sa-alertes">${p.vente_detail.filter(x => x.message).map(x => `<div>${escapeHtml(x.message)}${x.lien ? ` · <a href="${escapeHtml(x.lien)}" target="_blank" rel="noopener">demander l'autorisation</a>` : ''}</div>`).join('')}</div>` : ''}
+            <details class="scan-sa-bloc" data-calc-open="risques"><summary>Risques <span data-calc="risquesresume"></span></summary><ul class="scan-risques" data-calc="risques"></ul></details>
             <details class="scan-sa-bloc" open><summary>Offres en France · ${nf(p.nb_offres)} vendeur(s) dont ${nf(p.nb_fba)} FBA${p.deja_vendeur ? ' · <strong>vous le vendez déjà</strong>' : ''}</summary>
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${eur(p.buybox)}</strong>${p.buybox_fba != null ? ` <span class="kpi-sous">${fr.buybox_amazon ? 'Amazon' : p.buybox_fba ? 'FBA' : 'FBM'}</span>` : ''}</dd><dt>FBA le moins cher</dt><dd>${eur(p.prix_min_fba)}</dd><dt>FBM le moins cher</dt><dd>${eur(p.prix_min_fbm)}</dd></dl>
                 ${offres ? `<div class="scan-offres">${offres}</div>` : ''}</details>
             ${p.keepa_graph ? `<details class="scan-sa-bloc" open><summary>Graphique Keepa</summary>
                 <div class="scan-graph-jours">${[30, 90, 180, 365].map(j => `<button type="button" class="${j === 90 ? 'actif' : ''}" onclick="changerGraphKeepa(${i}, ${j}, this)">${j === 365 ? '1 an' : j + ' j'}</button>`).join('')}</div>
                 <img class="scan-graph" src="${p.keepa_graph}" alt="Historique Keepa : Buy Box, Amazon, prix neuf et classement" onclick="openKeepa('${escapeHtml(p.asin)}')"></details>` : ''}
-            ${h ? `<details class="scan-sa-bloc" open><summary>Classement et prix · Keepa</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Actuel</th><th>30 j</th><th>90 j</th><th>180 j</th></tr></thead><tbody>
+            ${h ? `<details class="scan-sa-bloc"><summary>Classement et prix · 30 / 90 / 180 j</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Actuel</th><th>30 j</th><th>90 j</th><th>180 j</th></tr></thead><tbody>
                 ${ligneHisto('BSR', h.rang, v => nf(Math.round(v)))}${ligneHisto('Buy Box', h.buybox, eur)}${ligneHisto('Amazon', h.amazon, eur)}${ligneHisto('FBA', h.fba, eur)}${ligneHisto('FBM', h.fbm, eur)}${ligneHisto('Vendeurs', h.vendeurs, nf)}
                 ${k.baisses30 != null || k.baisses90 != null ? `<tr><th>Baisses BSR</th><td>—</td><td>${nf(k.baisses30)}</td><td>${nf(k.baisses90)}</td><td>${nf(k.baisses180)}</td></tr>` : ''}</tbody></table></div></details>` : ''}
-            ${blocVentesScan(p)}
-            <details class="scan-sa-bloc"><summary>Autres pays (au prix de la Buy Box locale)</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Buy Box</th><th>Vendeurs</th><th>Frais</th><th>Bénéfice</th><th>ROI</th></tr></thead><tbody data-calc="pays"></tbody></table></div></details>
+            <details class="scan-sa-bloc"><summary>Autres pays</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Buy Box</th><th>Vendeurs</th><th>Frais</th><th>Bénéfice</th><th>ROI</th></tr></thead><tbody data-calc="pays"></tbody></table></div></details>
+            ${alertes.length || (p.vente_detail || []).some(x => x.message) || ta ? `<details class="scan-sa-bloc"><summary>Détails du produit</summary><div class="scan-details">
+                ${alertes.map(a => `<div>⚠ ${escapeHtml(a.texte)}</div>`).join('')}
+                ${(p.vente_detail || []).filter(x => x.message).map(x => `<div>${escapeHtml(x.message)}${x.lien ? ` · <a href="${escapeHtml(x.lien)}" target="_blank" rel="noopener">demander l'autorisation</a>` : ''}</div>`).join('')}
+                ${ta ? `<div>Colis : ${ta.dims}${ta.kg ? ` · ${String(Math.round(ta.kg * 100) / 100).replace('.', ',')} kg` : ''} · catégorie FBA <strong>${ta.cat}</strong></div>` : ''}</div></details>` : ''}
         </article>`;
     }).join('') + (d.keepa_jetons != null ? `<p class="kpi-sous" style="margin-top:6px;">Jetons Keepa restants : ${nf(d.keepa_jetons)}</p>` : '');
     majCalculsScan();
@@ -340,41 +444,87 @@ function majCalculsScan() {
     const cout = coutScanTtc();
     const pc = (x) => isFinite(x) ? Math.round(x * 100) + ' %' : '—';
     const eur = (n) => n == null || !isFinite(n) ? '—' : fmtEur(n);
+    const roiCible = roiCibleScan() / 100;
     document.querySelectorAll('#scan-achat-resultat .scan-sa').forEach(el => {
         const p = d.produits[+el.dataset.i]; if (!p) return;
+        const k = p.keepa || {}, h = k.histo || {}, fr = (p.pays || {}).FR || {};
         const c = calculScan(p, 'FR', prixVenteScan(p), cout);
-        const set = (k, v) => { const x = el.querySelector(`[data-calc="${k}"]`); if (x) x.innerHTML = v; };
-        const zone = (k, cls) => { const x = el.querySelector(`[data-zone="${k}"]`); if (x) x.className = cls; };
-        if (!c) { ['coutmax', 'benef', 'marge', 'roi', 'seuil'].forEach(k => set(k, '—')); set('detail', 'pas de prix de vente'); }
+        const set = (key, v) => { const x = el.querySelector(`[data-calc="${key}"]`); if (x) x.innerHTML = v; };
+        const zone = (key, cls) => { const x = el.querySelector(`[data-zone="${key}"]`); if (x) x.className = cls + (key === 'total' ? ' c2' : ''); };
+        const q = qteScan(p), avecCout = cout > 0;
+        const cv = chezVousScan(p, d.code), part = partMoisScan(p), ta = tailleScan(p.colis);
+        // Écoulement : votre stock + en route + la quantité envisagée, à votre part du marché
+        const aEcouler = cv.total + cv.enRoute + q;
+        const jours = part > 0 ? Math.round(aEcouler / part * 30) : null;
+        const conseil = part > 0 ? Math.max(0, Math.round(part * 1.5) - cv.total - cv.enRoute) : null;   // ≈ 45 jours de ventes
+        set('qteconseil', conseil != null ? `conseillé : ${conseil}` : '');
+        set('ecoul', jours != null ? `≈ ${jours} j` : '—');
+        set('ecoulsous', part > 0 ? `${String(Math.round(part * 10) / 10).replace('.', ',')} ventes/mois pour vous${cv.total + cv.enRoute ? ` · ${cv.total + cv.enRoute} déjà chez vous` : ''}` : 'ventes inconnues');
+        // Calcul
+        if (!c) { ['coutmax', 'benef', 'marge', 'roi', 'seuil', 'total'].forEach(x => set(x, '—')); set('detail', 'pas de prix de vente'); set('immo', ''); }
         else {
             set('coutmax', eur(c.coutMax));
-            const avecCout = cout > 0, bon = c.benef >= 0;
+            const bon = c.benef >= 0;
             set('benef', avecCout ? (bon ? '+' : '') + eur(c.benef) : '—');
             set('marge', avecCout ? pc(c.marge) : '—');
             set('roi', avecCout ? pc(c.roi) : '—');
+            set('total', avecCout ? (bon ? '+' : '') + eur(c.benef * q) : '—');
+            set('immo', avecCout ? `${eur(cout * q)} immobilisés` : '');
             set('seuil', c.seuil ? eur(c.seuil) : '—');
             set('detail', `frais ${eur(c.frais)}${c.tva ? ' · TVA ' + eur(c.tva) : ''}`);
-            const etat = !avecCout ? '' : !bon ? 'ko' : c.roi >= roiCibleScan() / 100 ? 'ok' : 'alerte';
-            ['benef', 'marge', 'roi'].forEach(k => zone(k, etat));
+            const etat = !avecCout ? '' : !bon ? 'ko' : c.roi >= roiCible ? 'ok' : 'alerte';
+            ['benef', 'marge', 'roi', 'total'].forEach(x => zone(x, etat));
         }
-        const lignes = Object.keys(PAYS_SCAN_NOMS).map(cp => {
+        // Risques
+        const risques = [];   // [niveau 0 info / 1 attention / 2 danger, texte]
+        if (jours != null) risques.push([jours > 120 ? 2 : jours > 60 ? 1 : 0, `Écoulement de ${aEcouler} u. en ≈ ${jours} jours${conseil != null ? ` · quantité conseillée ≈ ${conseil} (45 jours de ventes)` : ''}`]);
+        const stockMois = ta ? stockageMoisScan(ta.vol) : null;
+        if (stockMois && jours != null) { const cu = stockMois * Math.max(1, jours / 2 / 30); risques.push([c && c.benef > 0 && cu > c.benef * 0.25 ? 1 : 0, `Stockage FBA ≈ ${eur(stockMois)}/u par mois, ≈ ${eur(cu)}/u le temps de tout vendre (${ta.cat.toLowerCase()})`]); }
+        const vNow = (h.vendeurs || [])[0], v90 = (h.vendeurs || [])[2];
+        if (vNow != null && v90 != null && v90 > 0 && vNow >= v90 * 1.5 && vNow - v90 >= 2) risques.push([1, `Vendeurs en hausse : ${vNow} aujourd'hui contre ${Math.round(v90)} en moyenne sur 90 j`]);
+        const bbNow = (h.buybox || [])[0] ?? p.buybox, bb30 = (h.buybox || [])[1];
+        if (bbNow && bb30 && bbNow < bb30 * 0.9) risques.push([1, `Buy Box en baisse : ${eur(bbNow)} contre ${eur(bb30)} en moyenne sur 30 j`]);
+        if (bbNow && bb30 && bbNow > bb30 * 1.15) risques.push([1, `Buy Box au-dessus de sa moyenne : ${eur(bbNow)} contre ${eur(bb30)} sur 30 j (risque de retomber)`]);
+        if (fr.buybox_amazon) risques.push([2, 'Amazon détient la Buy Box']);
+        else if (k.amazon_presence90 != null && k.amazon_presence90 > 0) risques.push([k.amazon_presence90 >= 50 ? 2 : 1, `Amazon présent ${Math.round(k.amazon_presence90)} % du temps sur 90 j${k.amazon_bb90 != null ? `, Buy Box Amazon ${Math.round(k.amazon_bb90)} % du temps` : ''}`]);
+        else if (fr.amazon) risques.push([1, 'Amazon vend ce produit']);
+        if (k.bb_min90 && avecCout && k.bb_min90 < prixVenteScan(p) - 0.01) { const r = calculScan(p, 'FR', k.bb_min90, cout); if (r) risques.push([r.benef < 0 ? 2 : r.roi < roiCible ? 1 : 0, `Si la Buy Box retombe à son plus bas des 90 j (${eur(k.bb_min90)}) : ${r.benef >= 0 ? '+' : ''}${eur(r.benef)}/u, ROI ${pc(r.roi)}`]); }
+        if (cv.tauxRetour > 0.05) risques.push([cv.tauxRetour > 0.1 ? 2 : 1, `Taux de retour chez vous : ${Math.round(cv.tauxRetour * 100)} % (${cv.uRet} sur ${cv.uTout} vendus)`]);
+        if (cv.enRoute) risques.push([1, `${cv.enRoute} u. déjà achetée(s), pas encore reçue(s)`]);
+        if (p.vente === 'restreint') risques.push([2, 'Vente soumise à autorisation (voir Détails du produit)']);
+        (p.alertes || []).filter(a => a.code === 'dangereux').forEach(a => risques.push([2, a.texte]));
+        risques.sort((x, y) => y[0] - x[0]);
+        const ico = ['ℹ️', '⚠️', '⛔'];
+        set('risques', risques.length ? risques.map(r => `<li class="n${r[0]}">${ico[r[0]]} ${r[1]}</li>`).join('') : '<li>Aucun risque particulier repéré.</li>');
+        const nbR = risques.filter(r => r[0] > 0).length;
+        set('risquesresume', nbR ? `<span class="scan-badge ${risques[0][0] === 2 ? 'ko' : 'alerte'}">${nbR}</span>` : '<span class="scan-badge ok">0</span>');
+        const det = el.querySelector('[data-calc-open="risques"]'); if (det && risques.some(r => r[0] === 2) && !det.dataset.vu) { det.open = true; det.dataset.vu = '1'; }
+        // Verdict en une ligne
+        let v, raisons = [];
+        if (p.vente === 'restreint') { v = 'ko'; raisons.push('vente soumise à autorisation'); }
+        else if (!c) { v = 'neutre'; raisons.push('pas de prix de vente connu'); }
+        else if (!avecCout) { v = 'neutre'; raisons.push(`saisissez le prix d'achat · prix max ${eur(c.coutMax)} pour ${roiCibleScan()} % de ROI`); }
+        else if (c.benef < 0) { v = 'ko'; raisons.push(`à perte (${eur(c.benef)}/u)`); }
+        else if (c.roi < roiCible / 2) { v = 'ko'; raisons.push(`ROI ${pc(c.roi)}, trop faible`); }
+        else {
+            v = c.roi >= roiCible ? 'ok' : 'alerte';
+            raisons.push(`ROI ${pc(c.roi)} · +${eur(c.benef)}/u`);
+            if (risques.some(r => r[0] === 2)) v = 'alerte';
+            risques.filter(r => r[0] > 0).slice(0, 2).forEach(r => raisons.push(r[1].split(' : ')[0].split(' (')[0].toLowerCase()));
+        }
+        const titres = { ok: '✅ Acheter', alerte: '⚠️ À surveiller', ko: '❌ Non', neutre: '🔎 À compléter' };
+        set('verdict', `<strong>${titres[v]}</strong><span>${raisons.join(' · ')}</span>`);
+        el.querySelector('.scan-verdict').className = 'scan-verdict ' + v;
+        // Autres pays
+        set('pays', Object.keys(PAYS_SCAN_NOMS).map(cp => {
             const x = (p.pays || {})[cp]; if (!x) return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td colspan="5" class="kpi-sous">pas d'offre</td></tr>`;
             const r = calculScan(p, cp, x.buybox || x.prix_min_fba, cout);
             return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td>${eur(x.buybox || x.prix_min_fba)}</td><td>${x.nb_offres ?? '—'}${x.amazon ? ' <small>+AMZ</small>' : ''}</td><td>${r ? eur(r.frais) : '—'}</td>
-                <td>${r && cout > 0 ? `<strong style="color:${r.benef >= 0 ? 'var(--success)' : 'var(--danger)'}">${r.benef >= 0 ? '+' : ''}${eur(r.benef)}</strong>` : '—'}</td><td>${r && cout > 0 ? pc(r.roi) : '—'}</td></tr>`;
-        }).join('');
-        set('pays', lignes);
+                <td>${r && avecCout ? `<strong style="color:${r.benef >= 0 ? 'var(--success)' : 'var(--danger)'}">${r.benef >= 0 ? '+' : ''}${eur(r.benef)}</strong>` : '—'}</td><td>${r && avecCout ? pc(r.roi) : '—'}</td></tr>`;
+        }).join(''));
     });
 }
-async function changerGraphKeepa(i, jours, btn) {
-    const p = scanResultat?.produits?.[i]; if (!p) return;
-    const bloc = btn.closest('.scan-sa-bloc'), img = bloc.querySelector('img');
-    bloc.querySelectorAll('.scan-graph-jours button').forEach(b => b.classList.toggle('actif', b === btn));
-    img.style.opacity = '.4';
-    const { data } = await sb.functions.invoke(`spapi-plus?action=keepa_graph&asin=${p.asin}&jours=${jours}&compte=${compteAmazon()}`, { method: 'GET' });
-    if (data?.image) img.src = data.image;
-    img.style.opacity = '1';
-}
+function majQteScan(i, v) { const p = scanResultat?.produits?.[i]; if (!p) return; const n = parseInt(v, 10); if (n > 0) scanQte[p.asin] = n; else delete scanQte[p.asin]; majCalculsScan(); }
 function majCoutScan(v) {
     const top = document.getElementById('scan-achat-cout'); if (top) top.value = v;
     document.querySelectorAll('#scan-achat-resultat .scan-sa-cout').forEach(x => { if (x !== document.activeElement) x.value = v; });
@@ -392,6 +542,7 @@ function acheterDepuisScan(i) {
         if (/^\d{8,14}$/.test(code)) mettre('a-ean', code);
         mettre('a-asin', p.asin); mettre('a-nom', p.titre);
         if (cout > 0) mettre('a-prix-ttc', cout.toFixed(2));
+        mettre('a-quantite', String(qteScan(p)));
         document.getElementById('a-quantite')?.focus();
     }, 150);
 }
@@ -421,7 +572,7 @@ function afficherAmazonPlus(tab) {
     if (tab === 'tva') mettre('tva-amazon', blocTvaAmazon());
     if (tab === 'recuperer') mettre('recuperer-auto', grandLivre?.auto ? `Pertes et dommages vérifiés automatiquement avec le grand livre Amazon (relevé du ${escapeHtml(grandLivre.auto)}) : plus besoin de le déposer.` : '');
     if (tab !== 'scan-achat' && typeof arreterCameraScanAchat === 'function') arreterCameraScanAchat();
-    if (tab === 'scan-achat') { const r = document.getElementById('scan-achat-roi'); if (r && !r.value) r.value = roiCibleScan(); }
+    if (tab === 'scan-achat') { const r = document.getElementById('scan-achat-roi'); if (r && !r.value) r.value = roiCibleScan(); afficherMemoScan(); }
     if (tab === 'scan-achat') setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches && !(typeof modePanneau === 'function' && modePanneau())) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
 }
 // Virement échoué → alerte dans « À faire »

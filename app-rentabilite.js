@@ -12,7 +12,7 @@ function setReglageRenta(cle, v) { try { localStorage.setItem('sr-renta-' + cle,
 
 // ───────── Réglages enregistrés sur le compte (les mêmes sur téléphone et ordinateur) ─────────
 // Gardés aussi dans le navigateur pour un affichage immédiat ; le compte fait foi au chargement.
-const estCleReglage = (k) => k === 'sr-tva-taux' || String(k).startsWith('sr-renta-');
+const estCleReglage = (k) => k === 'sr-tva-taux' || k === 'sr-scan-liste' || String(k).startsWith('sr-renta-');
 function sauverReglageCompte(cle, valeur) {
     const uid = typeof getEffectiveUserId === 'function' && getEffectiveUserId();
     if (!uid || typeof sb === 'undefined') return;

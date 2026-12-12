@@ -1474,6 +1474,26 @@
         body.mode-panneau .container { padding: 8px !important; margin: 0 !important; max-width: none !important; }
         body.mode-panneau #scan-achat .section-header h2 { font-size: 16px; margin: 0; }
         body.mode-panneau .scan-sa-grille span { font-size: 15px; }
+        .scan-verdict { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+        .scan-verdict strong { font-size: 17px; }
+        .scan-verdict.ok { background: #dcfce7; color: #166534; } .scan-verdict.alerte { background: #fef3c7; color: #92400e; }
+        .scan-verdict.ko { background: #fee2e2; color: #991b1b; } .scan-verdict.neutre { background: #e0f2fe; color: #075985; }
+        .scan-chezvous { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+        .scan-chezvous > div { border: 1px dashed var(--border-color, #cbd5e1); border-radius: 8px; padding: 4px 6px; text-align: center; display: flex; flex-direction: column; }
+        .scan-chezvous b { font-size: 11px; font-weight: 600; opacity: .8; } .scan-chezvous span { font-size: 15px; font-weight: 700; } .scan-chezvous small { font-size: 11px; opacity: .8; line-height: 1.25; }
+        .scan-chezvous .info span { color: #075985; } .scan-chezvous .alerte span { color: #b45309; }
+        @media (max-width: 520px) { .scan-chezvous { grid-template-columns: repeat(2, 1fr); } }
+        .scan-risques { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; } .scan-risques li { padding: 4px 0; border-bottom: 1px solid var(--border-color, #eee); }
+        .scan-risques li.n2 { color: #991b1b; } .scan-risques li.n1 { color: #92400e; }
+        .scan-badge { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; font-size: 12px; text-align: center; margin-left: 4px; }
+        .scan-badge.ok { background: #dcfce7; color: #166534; } .scan-badge.alerte { background: #fef3c7; color: #92400e; } .scan-badge.ko { background: #fee2e2; color: #991b1b; }
+        .scan-details { font-size: 13px; display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+        .scan-memo { margin-bottom: 8px; font-size: 13px; } .scan-memo summary { cursor: pointer; }
+        .scan-puces { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; scrollbar-width: none; }
+        .scan-puce { display: flex; align-items: center; gap: 6px; flex: none; max-width: 210px; border: 1px solid var(--border-color, #d1d5db); background: var(--card-bg); color: inherit; border-radius: 999px; padding: 3px 10px 3px 3px; font-size: 12px; cursor: pointer; }
+        .scan-puce img { width: 26px; height: 26px; object-fit: contain; border-radius: 50%; background: #fff; }
+        .scan-lien { border: 0; background: none; color: var(--danger, #b91c1c); cursor: pointer; font-size: 12px; margin-top: 4px; }
+        .scan-sa-liens button.garder { color: #b45309; border-color: #f59e0b; }
         .scan-sa { background: var(--card-bg); border: 1px solid var(--border-color, #e5e7eb); border-radius: 14px; padding: 12px; margin-bottom: 14px; }
         .scan-sa-tete { display: flex; gap: 12px; align-items: flex-start; }
         .scan-sa-tete img, .scan-sa-tete .fiche-img { width: 84px; height: 84px; object-fit: contain; background: #fff; border-radius: 8px; flex: none; }
@@ -2317,6 +2337,7 @@
                         <div class="scan-achat-viseur" aria-hidden="true"></div>
                         <div class="kpi-sous" id="scan-achat-camera-info">Visez le code-barres du produit</div>
                     </div>
+                    <div id="scan-achat-memo" style="max-width:760px;"></div>
                     <div id="scan-achat-resultat" style="margin-top:12px;max-width:760px;"></div>
                 </div>
 
@@ -3024,14 +3045,14 @@
     <script src="app-synchro.js?v=20261210-14"></script>
     <script src="app-pilotage.js?v=20261208-11"></script>
     <script src="app-recuperer.js?v=20261208-11"></script>
-    <script src="app-rentabilite.js?v=20261210-12"></script>
+    <script src="app-rentabilite.js?v=20261212-1"></script>
     <script src="app-offres.js?v=20261210-9"></script>
     <script src="app-images.js?v=20261208-2"></script>
     <script src="app-accueil.js?v=20261209-1"></script>
     <script src="app-stock-fiches.js?v=20261210-10"></script>
     <script src="app-menu.js?v=20261209-4"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
-    <script src="app-amazon-plus.js?v=20261212-3"></script>
+    <script src="app-amazon-plus.js?v=20261212-4"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="app-repricer.js?v=20261209-10"></script>
     <script src="auth.js?v=20261209-3"></script>
