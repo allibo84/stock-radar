@@ -279,10 +279,29 @@ function calculScan(p, pays, prix, cout) {
     return { prix, ...r, roi: cout > 0 ? r.benef / cout : NaN, marge: r.benef / prix, coutMax, seuil };
 }
 function prixVenteScan(p) { return scanPrixVente[p.asin] || p.buybox || p.prix_min_fba || 0; }
-let scanQte = {};                                                   // quantité envisagée, par ASIN
+let scanQte = {};
+const receptionsScan = new Map();                                   // produit_id → dates de réception (triées)                                                   // quantité envisagée, par ASIN
 const qteScan = (p) => scanQte[p.asin] || 1;
 
 // ───── Ce que Stock Radar sait déjà de ce produit (stock, achats, ventes, retours) ─────
+function detailChezVousScan(cv) {
+    const eur = (n) => n == null || !isFinite(n) ? '—' : fmtEur(n);
+    return [cv.joursStock != null ? `stock = <b>${cv.joursStock} j</b> à votre rythme` : '',
+        cv.fraisMoy != null ? `frais réels moy. <b>${eur(cv.fraisMoy)}</b>/u` : '',
+        cv.delaiMoy != null ? `vendu en moy. <b>${Math.round(cv.delaiMoy)} j</b> après réception` : '',
+        cv.uRet ? `<b>${cv.uRet}</b> retour(s)${cv.rembRetours ? `, ${eur(cv.rembRetours)} remboursés` : ''}` : ''].filter(Boolean).join(' · ');
+}
+// Dates de réception des fiches du produit (lues à la demande : seuls les derniers mouvements sont chargés)
+async function chargerReceptionsScan() {
+    const d = scanResultat; if (!d || !d.produits) return;
+    const ids = [...new Set(d.produits.flatMap(p => chezVousScan(p, d.code).fiches.map(x => x.id)))].filter(id => !receptionsScan.has(id));
+    if (!ids.length) return;
+    const { data, error } = await sb.from('mouvements').select('produit_id,created_at').eq('type', 'reception').in('produit_id', ids).order('created_at', { ascending: true }).limit(2000);
+    if (error) return;
+    ids.forEach(id => receptionsScan.set(id, []));
+    (data || []).forEach(m => receptionsScan.get(m.produit_id)?.push(dateLocaleISO(new Date(m.created_at))));
+    d.produits.forEach((p, i) => { const z = document.querySelector(`[data-detail="${i}"]`); if (z) z.innerHTML = detailChezVousScan(chezVousScan(p, d.code)); });
+}
 function chezVousScan(p, code) {
     const a = String(p.asin || '').toUpperCase(), ean = /^\d{8,14}$/.test(code) ? code : '';
     const fiches = products.filter(x => String(x.asin || '').toUpperCase() === a || (ean && x.ean === ean));
@@ -303,8 +322,12 @@ function chezVousScan(p, code) {
     const uRet = q(ret);
     // Frais réels moyens, délai entre la mise en stock et la vente, coût des retours, stock en jours à votre rythme
     const fraisMoy = uTout ? v.reduce((t, x) => t + (Number(x.frais) || 0), 0) / uTout : null;
-    const ajout = new Map(fiches.map(x => [x.id, x.date_ajout]));
-    const delais = v.map(x => { const a = ajout.get(x.produit_id); return a && x.date_vente ? (new Date(x.date_vente) - new Date(String(a).slice(0, 10))) / 864e5 : null; }).filter(d => d != null && d >= 0);
+    // Délai avant vente : depuis la dernière réception chez vous avant la vente (mouvements « réception »)
+    const delais = v.map(x => {
+        const recs = (receptionsScan.get(x.produit_id) || []).filter(d => d <= String(x.date_vente || ''));
+        const r = recs[recs.length - 1];
+        return r && x.date_vente ? (new Date(x.date_vente) - new Date(r)) / 864e5 : null;
+    }).filter(d => d != null && d >= 0);
     const delaiMoy = delais.length ? delais.reduce((t, d) => t + d, 0) / delais.length : null;
     const rembRetours = ret.reduce((t, x) => t + Math.abs(Number(x.total) || Number(x.montant_produit) || 0), 0);
     const total = stock.fba + stock.fbm + stock.ent;
@@ -398,11 +421,7 @@ function afficherScanAchat() {
             ${tuile('En route', nf(cv.enRoute), cv.enRoute ? 'achat(s) pas encore reçus' : 'rien', cv.enRoute ? 'alerte' : '')}
             ${tuile('Dernier achat', da ? eur(Number(da.prix_ttc) || Number(da.prix_ht) * 1.2) : '—', da ? `${escapeHtml(da.fournisseur_nom || 'fournisseur ?')} · ${new Date(da.date_achat).toLocaleDateString('fr-FR')}` : 'jamais acheté')}
             ${tuile('Mes ventes', nf(cv.u90) + ' en 90 j', cv.uTout ? `moy. ${eur(cv.prixMoy)} · ${cv.benefMoy >= 0 ? '+' : ''}${eur(cv.benefMoy)}/u${cv.tauxRetour ? ` · retours ${Math.round(cv.tauxRetour * 100)} %` : ''}` : 'jamais vendu', cv.tauxRetour > 0.1 ? 'alerte' : '')}
-        </div>${cv.uTout || cv.joursStock ? `<div class="scan-chezvous-detail">${[
-            cv.joursStock != null ? `stock = <b>${cv.joursStock} j</b> à votre rythme` : '',
-            cv.fraisMoy != null ? `frais réels moy. <b>${eur(cv.fraisMoy)}</b>/u` : '',
-            cv.delaiMoy != null ? `vendu en moy. <b>${Math.round(cv.delaiMoy)} j</b> après mise en stock` : '',
-            cv.uRet ? `<b>${cv.uRet}</b> retour(s)${cv.rembRetours ? `, ${eur(cv.rembRetours)} remboursés` : ''}` : ''].filter(Boolean).join(' · ')}</div>` : ''}` : '';
+        </div><div class="scan-chezvous-detail" data-detail="${i}">${detailChezVousScan(cv)}</div>` : '';
         return `<article class="scan-sa" data-i="${i}">
             <header class="scan-sa-tete">
                 ${p.image ? `<img src="${escapeHtml(p.image.replace(/(\.[a-z]+)$/i, '._SL200_$1'))}" alt="">` : '<div class="fiche-img vide"></div>'}
@@ -449,6 +468,7 @@ function afficherScanAchat() {
         </article>`;
     }).join('') + (d.keepa_jetons != null ? `<p class="kpi-sous" style="margin-top:6px;">Jetons Keepa restants : ${nf(d.keepa_jetons)}</p>` : '');
     majCalculsScan();
+    chargerReceptionsScan().catch(() => {});
 }
 // Mise à jour des seuls chiffres calculés (la saisie garde le curseur)
 function majCalculsScan() {
