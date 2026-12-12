@@ -993,8 +993,14 @@
         .retours-bilan strong { font-size: 19px; font-variant-numeric: tabular-nums; color: var(--text-1); }
         .retours-bilan strong.neg { color: var(--danger); } .retours-bilan strong.pos { color: var(--success); }
         .retours-bilan small { font-size: 11.5px; color: var(--text-2); }
-        .retours-actions { white-space: nowrap; text-align: right; }
-        .retours-actions .pill-btn { margin-left: 4px; }
+        .retours-table { width: 100%; }
+        .retours-table th { white-space: normal; line-height: 1.25; vertical-align: bottom; }
+        .retours-table th.num { white-space: normal; max-width: 92px; }
+        .retours-table td:nth-child(2) { min-width: 230px; }
+        .retours-table td:nth-child(3) { white-space: nowrap; }
+        .retours-actions { white-space: normal; text-align: right; width: 150px; min-width: 150px; }
+        .retours-actions .pill-btn { display: block; width: 100%; margin: 0 0 5px; text-align: center; white-space: nowrap; }
+        .retours-actions .pill-btn:last-child { margin-bottom: 0; }
         .devenir-liste { border: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
         .devenir-liste legend { font-weight: 700; font-size: 14px; margin-bottom: 6px; color: var(--text-1); }
         .devenir-choix { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
@@ -1005,7 +1011,7 @@
         .devenir-revente label { display: flex; flex-direction: column; gap: 4px; }
         label.devenir-revente { gap: 4px; }
         .scan-retour-ligne { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
-        @media (max-width: 760px) { .retours-bilan { grid-template-columns: repeat(2, minmax(0, 1fr)); } .retours-actions { text-align: left; } }
+        @media (max-width: 760px) { .retours-bilan { grid-template-columns: repeat(2, minmax(0, 1fr)); } .retours-actions { text-align: left; width: auto; min-width: 0; } .retours-actions .pill-btn { display: inline-block; width: auto; margin: 0 6px 0 0; } }
         .pastilles-sep { align-self: center; color: var(--text-2); font-size: 13px; padding: 0 2px 0 8px; }
         .pill-info { background: #e1ecf7; color: #173f66; }
         .pill-neutre { background: var(--bg-hover, #eef1f4); color: var(--text-1); }
@@ -3153,7 +3159,7 @@
     <script src="vendor/xlsx-0.20.3.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT"></script>
     <!-- Numéro de version à incrémenter à chaque mise en ligne pour forcer le rechargement -->
     <script src="config.js?v=20261208-11"></script>
-    <script src="app-cloud.js?v=20261212-6"></script>
+    <script src="app-cloud.js?v=20261212-7"></script>
     <script src="app-devises.js?v=20261210-1"></script>
     <script src="app-analyse.js?v=20261212-1"></script>
     <script src="app-entrepot.js?v=20261208-12"></script>
