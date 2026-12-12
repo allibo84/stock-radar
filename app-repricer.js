@@ -491,7 +491,8 @@ function blocPaysRepricer(on) {
     if (!possibles.length) return '<div class="rep-pays"><strong>Autres pays</strong> <span class="kpi-sous">Amazon n\'indique aucun autre pays pour ce compte.</span></div>';
     return `<div class="rep-pays"><strong>Autres pays</strong> <span class="kpi-sous">${on ? 'Chaque pays s\'active séparément. Le plancher y est recalculé avec la TVA, les frais Amazon et la devise du pays, pour garder le même gain net qu\'en France.' : 'Activez d\'abord le repricer en France.'}</span>
         <div class="rep-pays-liste">${possibles.map(c => `<label class="${actifs[c] ? 'on' : ''}"><input type="checkbox" role="switch" ${actifs[c] ? 'checked' : ''} ${on ? '' : 'disabled'} onchange="basculerPaysRepricer('${c}', this.checked, this)" aria-label="Repricer en ${REP_PAYS[c][0]}"> ${REP_PAYS[c][0]}</label>`).join('')}
-        <button type="button" class="rep-pays-maj" onclick="chargerPaysRepricer(this)" title="Relire la liste des pays auprès d'Amazon">↻</button></div></div>`;
+        <button type="button" class="rep-pays-maj" onclick="chargerPaysRepricer(this)" title="Relire la liste des pays auprès d'Amazon">↻</button></div>
+        <label class="rep-pays-sup" title="Si votre stock part de France (pas de programme pan-européen), Amazon facture l'envoi à l'étranger plus cher : indiquez ce surcoût par unité, il s'ajoute au plancher des autres pays.">Supplément de frais hors France <input type="text" inputmode="decimal" value="${actifs.supplement ? String(actifs.supplement).replace('.', ',') : ''}" placeholder="0" ${on ? '' : 'disabled'} onchange="reglerSupplementPays(this.value)" aria-label="Supplément de frais par unité hors France"> € par unité</label></div>`;
 }
 async function chargerPaysRepricer(btn) {
     if (btn) { btn.disabled = true; btn.textContent = '…'; }
@@ -501,6 +502,15 @@ async function chargerPaysRepricer(btn) {
         await loadRepricer();
     } catch (e) { toastError('Repricer', 'Liste des pays indisponible : ' + String(e.message || e).slice(0, 120)); }
     displayRepricer();
+}
+async function reglerSupplementPays(v) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+    const n = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0);
+    const pays = { ...((repReglage && repReglage.pays) || {}), supplement: n };
+    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    if (error) return toastError('Repricer', error.message);
+    repReglage = data;
+    toastSuccess('Repricer', n ? `Supplément de ${String(n).replace('.', ',')} € ajouté au plancher des autres pays` : 'Supplément retiré');
 }
 async function basculerPaysRepricer(code, on, el) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;

@@ -332,7 +332,7 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
   let bornesEssai: any[] = [];
   const affFR = code === 'FR' ? affect : new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${FR}`)).map((x: any) => [x.asin, x]));
   if (code !== 'FR') {
-    try { bornesEssai = (await bornesPays(t, code, affFR, affect, offres, essai)).map((x: any) => ({ asin: x.asin, plancher_fr: Number(affFR.get(x.asin)?.plancher), plancher: x.plancher, plafond_fr: affFR.get(x.asin)?.plafond, plafond: x.plafond })); } catch (e) { bornesEssai = [{ erreur: (e as Error).message.slice(0, 200) }]; }
+    try { bornesEssai = (await bornesPays(t, code, affFR, affect, offres, essai, Math.max(0, Number(reg?.pays?.supplement) || 0))).map((x: any) => ({ asin: x.asin, plancher_fr: Number(affFR.get(x.asin)?.plancher), plancher: x.plancher, plafond_fr: affFR.get(x.asin)?.plafond, plafond: x.plafond })); } catch (e) { bornesEssai = [{ erreur: (e as Error).message.slice(0, 200) }]; }
     affect = new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${M}`)).map((x: any) => [x.asin, x]));
   }
   const skus = await sbTout(`etiquettes_fba?select=sku,asin,etat&user_id=eq.${u}`);
@@ -426,13 +426,14 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
 
 // Plancher et maximum d'un pays, calculés par le serveur à partir de ceux de la France :
 // même gain net qu'au plancher français, avec la TVA, les frais Amazon et la devise du pays.
-async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff: Map<string, any>, offres: any[], essai: boolean) {
+async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff: Map<string, any>, offres: any[], essai: boolean, supplement = 0) {
   const u = compte().user, P = PAYS[code], tFR = PAYS.FR.tva / 100, tM = P.tva / 100;
   const k = await tauxDevise(P.devise);
+  const regM = (await sbTout(`repricer_reglages?select=maj&user_id=eq.${u}`))[0], depuisReglage = regM?.maj ? new Date(regM.maj).getTime() : 0;
   const aFaire = offres.filter((o: any) => Number(o.mon_prix) > 0).map((o: any) => String(o.asin).toUpperCase()).filter(asin => {
     const f = affFR.get(asin), a = aff.get(asin);
     if (!f || !(Number(f.plancher) > 0) || !f.bornes_maj) return false;
-    return !a || !a.bornes_maj || new Date(a.bornes_maj).getTime() < new Date(f.bornes_maj).getTime() || Date.now() - new Date(a.bornes_maj).getTime() > 6 * 864e5;
+    return !a || !a.bornes_maj || new Date(a.bornes_maj).getTime() < Math.max(new Date(f.bornes_maj).getTime(), depuisReglage) || Date.now() - new Date(a.bornes_maj).getTime() > 6 * 864e5;
   }).slice(0, 20);
   const lignes: any[] = [];
   for (let i = 0; i < aFaire.length; i += 10) {
@@ -454,7 +455,9 @@ async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff:
       const net = pFR / (1 + tFR) - eFR.total;                       // gain net visé (hors TVA, après frais Amazon)
       const comm = Math.max(0, (eM.total - eM.fba) / k) / pEssai;    // commission du pays, en part du prix
       const den = 1 / (1 + tM) - comm; if (den <= 0.05) return;
-      const plancherEur = (net + eM.fba / k) / den;
+      // Prudence : jamais sous l'équivalent du plancher français (Amazon annonce les frais d'un stock placé dans le pays ;
+      // expédié depuis la France, l'envoi coûte plus cher), plus le supplément par unité réglé pour l'étranger.
+      const plancherEur = Math.max((net + eM.fba / k) / den, pEssai) + supplement;
       const plancher = Math.ceil(plancherEur * k * 100) / 100;
       const plafond = Number(fr.plafond) > 0 ? Math.round(plancher * Number(fr.plafond) / pFR * 100) / 100 : null;
       lignes.push({ user_id: u, asin, marketplace: P.m, plancher, plafond, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
