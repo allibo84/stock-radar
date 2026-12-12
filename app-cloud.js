@@ -429,7 +429,7 @@ function setupRealtimeSync() {
 
 // ═══════ NAVIGATION ═══════
 const GROUPES_MENU = {
-    'achats': [['achats', 'Achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
+    'achats': [['achats', 'Achats'], ['scan-achat', 'Scan avant achat'], ['analyses-fichiers', 'Analyse de fichiers'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
     'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['offres', 'Offres & Buy Box'], ['repricer', 'Repricer'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
     'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
@@ -499,6 +499,7 @@ function switchTab(tabName) {
     if (tabName === 'decisions' && typeof displayDecisions === 'function') displayDecisions();
     if (tabName === 'tresorerie' && typeof displayTresorerie === 'function') displayTresorerie();
     if (tabName === 'recuperer' && typeof displayRecuperer === 'function') displayRecuperer();
+    if (tabName === 'analyses-fichiers' && typeof chargerAnalyses === 'function') chargerAnalyses().then(displayAnalysesFichiers);
     if (tabName === 'fournitures') displayChargesAmazon();
     if (typeof afficherAmazonPlus === 'function') afficherAmazonPlus(tabName, true);
     if (tabName === 'repricer' && typeof displayRepricer === 'function') displayRepricer();

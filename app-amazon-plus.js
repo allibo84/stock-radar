@@ -404,7 +404,7 @@ function garderScan(i) {
     const b = document.querySelector(`.scan-sa[data-i="${i}"] .garder`); if (b) b.textContent = k >= 0 ? '☆ Garder' : '★ Gardé';
     toastInfo('Liste à acheter', k >= 0 ? 'Retiré de la liste' : 'Ajouté à la liste');
 }
-function rescannerMemo(code) { const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat().then(() => document.getElementById('scan-achat-resultat')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } }
+function rescannerMemo(code) { if (!document.getElementById('scan-achat')?.classList.contains('active')) switchTab('scan-achat'); const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat().then(() => document.getElementById('scan-achat-resultat')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } }
 function viderMemoScan(cle) { ecrireMemoScan(cle, [], cle === 'sr-scan-liste'); afficherMemoScan(); }
 function afficherMemoScan() {
     const z = document.getElementById('scan-achat-memo'); if (!z) return;
@@ -979,12 +979,26 @@ async function analyserFichierLot() {
     const liste = [...vus.values()].slice(0, 12000);
     const z = document.getElementById('scan-lot-resultat');
     if (!liste.length) { z.innerHTML = '<p class="kpi-sous" style="color:var(--danger)">Aucune ligne avec un code valide et un prix. Vérifiez les colonnes choisies.</p>'; return; }
-    lotEnCours = true; lotStop = false; lotResultats = [];
+    z.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    await lancerAnalyseLot({ nom: lotFichier.nom || 'fichier', liste, options: { ht, remise, keepa: avecKeepa, bb: avecBB }, avecKeepa, avecBB, reprise: false });
+}
+// Lance (ou reprend) l'analyse d'une liste de codes. Chaque paquet de 100 lignes est sauvegardé dans la base au fur et à mesure.
+async function lancerAnalyseLot(ctx) {
+    const { liste, avecKeepa, avecBB } = ctx;
+    const z = document.getElementById('scan-lot-resultat');
+    lotEnCours = true; lotStop = false;
+    if (!ctx.reprise) {
+        lotResultats = [];
+        analyseCourante = { id: null, nom: ctx.nom, options: ctx.options, keepa: {} };
+        if (typeof creerAnalyse === 'function') analyseCourante.id = await creerAnalyse(ctx.nom, liste, ctx.options);
+    }
+    const id = analyseCourante?.id || null;
     const debut = Date.now();
-    for (let i = 0; i < liste.length && !lotStop; i += 20) {
+    const sauver = async () => { if (id && lotResultats.length && typeof sauverLotAnalyse === 'function') { const n = Math.floor((lotResultats.length - 1) / TAILLE_LOT_SAUVE); await sauverLotAnalyse(id, n, lotResultats.slice(n * TAILLE_LOT_SAUVE), lotResultats.length); } };
+    for (let i = lotResultats.length; i < liste.length && !lotStop; i += 20) {
         const tranche = liste.slice(i, i + 20), t0 = Date.now();
         const reste = Math.ceil((liste.length - i) / 20) * 13;
-        z.innerHTML = `<div class="scan-lot-progres"><div style="width:${Math.round(i / liste.length * 100)}%"></div></div><p class="kpi-sous">${i} / ${liste.length} produits analysés · reste ≈ ${reste > 90 ? Math.ceil(reste / 60) + ' min' : reste + ' s'} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${lotResultats.length ? ` · ${lotResultats.filter(x => x.verdict === 'ok').length} rentable(s) pour l'instant` : ''}</p>`;
+        z.innerHTML = `<div class="scan-lot-progres"><div style="width:${Math.round(i / liste.length * 100)}%"></div></div><p class="kpi-sous">${i} / ${liste.length} produits analysés · reste ≈ ${reste > 90 ? Math.ceil(reste / 60) + ' min' : reste + ' s'}${id ? ' · sauvegardé au fur et à mesure' : ''} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${lotResultats.length ? ` · ${lotResultats.filter(x => x.verdict === 'ok').length} rentable(s) pour l'instant` : ''}</p>`;
         let data = null, erreur = '';
         for (let essai = 0; essai < 2 && !data; essai++) {
             const r = await sb.functions.invoke('spapi-plus?action=scan_lot&compte=' + compteAmazon(), { body: { codes: tranche.map(x => x.code), keepa: false } });
@@ -992,21 +1006,32 @@ async function analyserFichierLot() {
         }
         const parCode = new Map((data?.lignes || []).map(x => [x.code, x]));
         tranche.forEach(x => lotResultats.push(evaluerLigneLot({ ...x, ...(parCode.get(x.code) || { erreur: erreur || 'sans réponse' }) })));
+        if (lotResultats.length % TAILLE_LOT_SAUVE === 0 || lotResultats.length >= liste.length) await sauver();
         const attente = 11500 - (Date.now() - t0);
         if (i + 20 < liste.length && !lotStop && attente > 0) await new Promise(ok => setTimeout(ok, attente));
     }
+    await sauver();
     const duree1 = Math.round((Date.now() - debut) / 1000);
     afficherResultatsLot(duree1);
+    const fini1 = lotResultats.length >= liste.length;
+    if (typeof majAnalyse === 'function') await majAnalyse(id, { nb_faites: lotResultats.length, resume: resumeLot(), statut: lotStop ? 'interrompue' : (avecKeepa && fini1 ? 'phase_keepa' : 'terminee') });
     // 2e temps : Keepa (ventes, Buy Box moyenne) seulement pour les produits rentables ou à surveiller, pour économiser les jetons
     if (avecKeepa && !lotStop) await completerLotKeepa(avecBB);
     lotEnCours = false;
     afficherResultatsLot(Math.round((Date.now() - debut) / 1000));
+    if (typeof majAnalyse === 'function') await majAnalyse(id, { resume: resumeLot(), ...(lotStop ? { statut: 'interrompue' } : { statut: 'terminee' }), keepa: analyseCourante?.keepa || {} });
+    if (typeof chargerAnalyses === 'function') { await chargerAnalyses(); displayAnalysesFichiers(); }
+}
+function resumeLot() {
+    const ok = lotResultats.filter(x => x.verdict === 'ok' && x.calc);
+    return { ok: ok.length, alerte: lotResultats.filter(x => x.verdict === 'alerte').length, trouves: lotResultats.filter(x => x.asin).length,
+        potentiel: Math.round(ok.reduce((t, x) => t + x.calc.benef * Math.max(1, Math.round(x.part ?? 1)), 0)) };
 }
 async function completerLotKeepa(avecBB) {
     const z = document.getElementById('scan-lot-resultat'); if (!z) return;
     let etat = document.getElementById('scan-lot-etat');
     if (!etat) { etat = document.createElement('p'); etat.id = 'scan-lot-etat'; etat.className = 'kpi-sous'; z.insertAdjacentElement('beforebegin', etat); }
-    const cand = lotResultats.filter(x => x.asin && (x.verdict === 'ok' || x.verdict === 'alerte') && x.calc).sort((a, b) => (b.calc.roi || 0) - (a.calc.roi || 0)).slice(0, 1500);
+    const cand = lotResultats.filter(x => x.asin && !x.keepa && (x.verdict === 'ok' || x.verdict === 'alerte') && x.calc).sort((a, b) => (b.calc.roi || 0) - (a.calc.roi || 0)).slice(0, 1500);
     if (!cand.length) { etat.textContent = ''; return; }
     const parAsin = new Map(); lotResultats.forEach((x, i) => { if (x.asin) parAsin.set(x.asin, [...(parAsin.get(x.asin) || []), i]); });
     const TAILLE = 40; let faits = 0, manque = 0;
@@ -1021,8 +1046,9 @@ async function completerLotKeepa(avecBB) {
             else await attendre(Math.min(90000, Math.max(8000, (r.data?.attente_ms || 0) + 2000)));
         }
         if (!data) { manque = cand.length - faits; break; }
-        lot.forEach(a => { const d = data.donnees[a]; if (d) (parAsin.get(a) || []).forEach(k => { lotResultats[k] = evaluerLigneLot({ ...lotResultats[k], keepa: d }); }); });
+        lot.forEach(a => { const d = data.donnees[a]; if (d) { if (analyseCourante) (analyseCourante.keepa ||= {})[a] = d; (parAsin.get(a) || []).forEach(k => { lotResultats[k] = evaluerLigneLot({ ...lotResultats[k], keepa: d }); }); } });
         faits += lot.length;
+        if (analyseCourante?.id && (faits / TAILLE >= 1) && Math.round(faits / TAILLE) % 3 === 0 && typeof majAnalyse === 'function') await majAnalyse(analyseCourante.id, { keepa: analyseCourante.keepa });
     }
     etat.textContent = manque ? `Keepa n'a pas pu répondre pour ${manque} produits (plus de jetons) : leurs ventes ne sont pas affichées. Relancez l'analyse plus tard pour les compléter.`
         : lotStop && faits < cand.length ? `Analyse Keepa arrêtée : ${faits} produits sur ${cand.length} ont leurs ventes.` : `Ventes et Buy Box moyenne récupérées pour ${faits} produits rentables ou à surveiller.`;
@@ -1081,7 +1107,7 @@ function exporterLot() {
         'Ventes / mois': x.ventes ?? '', 'Buy Box moy. 90 j': a2(x.keepa?.bb90), Variantes: x.variations ? (x.nb_variations || 'oui') : '', 'Lien Amazon': x.asin ? 'https://www.amazon.fr/dp/' + x.asin : '', 'Ventes pour vous / mois': x.part != null ? Math.round(x.part) : '', Classement: x.rang ?? '', Catégorie: x.categorie || '', Vendeurs: x.nb_offres ?? '', 'Vendeurs FBA': x.nb_fba ?? '', 'Amazon vend': x.amazon ? 'oui' : '', Éligible: { autorise: 'oui', restreint: 'autorisation', inconnu: '?' }[x.vente] || '', 'Dispo fournisseur': isFinite(x.dispo) ? x.dispo : '' }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), 'Analyse');
-    XLSX.writeFile(wb, 'Analyse ' + String(lotFichier?.nom || 'fournisseur').replace(/\.[a-z]+$/i, '') + '.xlsx');
+    XLSX.writeFile(wb, 'Analyse ' + String(analyseCourante?.nom || lotFichier?.nom || 'fournisseur').replace(/\.[a-z]+$/i, '') + '.xlsx');
 }
 function garderRentablesLot() {
     const l = lireMemoScan('sr-scan-liste');
