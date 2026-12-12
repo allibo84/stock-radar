@@ -52,9 +52,30 @@ function rendreMenu() {
 }
 
 // ───────── Nouveautés de la version ─────────
-const VERSION_SR = '6.1';
+const VERSION_SR = '6.2';
 function nouveautesVues() { try { return localStorage.getItem('sr-nouveautes-vues') === VERSION_SR; } catch (e) { return true; } }
 const NOUVEAUTES_SR = [
+    ['Nouveau en 6.2 : analyser de gros fichiers fournisseurs', [
+        'Nouvelle page « Analyse de fichiers » (menu Achats), séparée du scan avant achat : un tableau de bord avec vos analyses, leur nombre de produits rentables et le bénéfice potentiel',
+        'Les 10 dernières analyses sont gardées sur votre compte, donc retrouvables depuis n\'importe quel appareil : Ouvrir, Reprendre si elle a été interrompue, Exporter en Excel, Épingler pour ne jamais la perdre, Supprimer',
+        'Fichiers jusqu\'à 12 000 lignes : un premier passage rapide et gratuit sur toutes les lignes, puis Keepa seulement sur les produits rentables ou à surveiller, en attendant les jetons si besoin',
+        'Choix du pays où chercher : France, Allemagne, Espagne ou Italie (offres, frais, ventes et liens Amazon de ce pays)',
+        'Choix du critère de rentabilité : ROI, marge, ou les deux, avec vos seuils ; la raison d\'un ⚠️ ou d\'un ❌ le dit clairement',
+        'Tableau plus lisible : lignes colorées selon le verdict, séparées par un trait, avec les ventes par mois, la Buy Box moyenne sur 90 jours (case à cocher, décochée au départ), le nombre de variantes et le prix d\'achat maximum',
+        'Le nom du produit mène directement à sa fiche Amazon',
+        'Petit radar sur chaque ligne : un clic garde le produit dans la liste « À acheter » du scan avant achat, un second clic le retire',
+        'Bouton « Scan » sur chaque ligne : la fiche complète du scan avant achat s\'ouvre dans un panneau à droite, avec votre prix d\'achat déjà rempli, sans quitter la page']],
+    ['Nouveau en 6.2 : suivi des envois et retours', [
+        'Envois FBA : colonne « Réclamation à Amazon » pour noter la réclamation (avec le numéro de dossier), le remboursement obtenu (avec le montant), un refus, ou « rien à réclamer » ; le suivi complet est dans la page « À récupérer », onglet « Demandes en cours »',
+        'Retours : le tableau est lisible en entier, les boutons d\'action sont empilés dans leur colonne',
+        'Lien « Voir sur Amazon » sur chaque envoi pour ouvrir directement le dossier dans Seller Central',
+        'L\'application retient la page où vous étiez : après une actualisation, ou avec le bouton Retour du navigateur, vous revenez sur la bonne page']],
+    ['Nouveau en 6.2 : scan et achats', [
+        'Achats : bouton « + » qui ouvre la création de l\'offre dans Seller Central',
+        'Colonne Marge dans les tableaux, EAN et ventes mensuelles par pays sur les fiches',
+        'Courbe Keepa interactive, et nombre de variantes d\'un produit',
+        'Saisie du prix « façon caisse » : on tape les chiffres, les centimes se placent tout seuls',
+        'Extensions Chrome : « Stock Radar Express » (remplissage rapide d\'une offre) et « Stock Radar – Scan » (bouton Scanner sur les fiches Amazon, raccourci Alt+Maj+S)']],
     ['Nouveau en 6.1 : savoir quoi racheter, avec les vrais frais', [
         'Estimateur de réachat (menu Ventes) : vitesse de vente sur 90 jours dans tous les pays, quantité à racheter pour 7, 15 ou 30 jours',
         'Les jours de rupture sont retirés du calcul : la vitesse est comptée sur les seuls jours où le produit était en vente',
@@ -148,7 +169,7 @@ function ouvrirNouveautes() {
     }
     m.innerHTML = `<div class="modal-content wide nouveautes" role="dialog" aria-labelledby="nouveautes-titre">
         <span class="close-modal" onclick="fermerNouveautes()" aria-label="Fermer">&times;</span>
-        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec le rappel des versions 6.0, 5.0.1 et 5.0</span></h2>
+        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec le rappel des versions 6.1, 6.0, 5.0.1 et 5.0</span></h2>
         ${NOUVEAUTES_SR.map(([t, l]) => `<h3>${escapeHtml(t)}</h3><ul>${l.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`).join('')}
         <div style="text-align:right;margin-top:14px;"><button type="button" class="scan-button" onclick="fermerNouveautes()">C'est noté</button></div>
     </div>`;
