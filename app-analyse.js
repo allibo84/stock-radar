@@ -621,7 +621,7 @@ function displayEnvoisFba() {
     const actifs = envoisFba.filter(e => !['CANCELLED', 'DELETED'].includes(e.statut));
     const clotures = actifs.filter(e => e.statut === 'CLOSED');
     const avecEcart = actifs.filter(e => ecartEnvoi(e) > 0 && ['CLOSED', 'RECEIVING', 'CHECKED_IN', 'DELIVERED'].includes(e.statut));
-    const aTraiter = avecEcart.filter(e => e.statut === 'CLOSED' && !e.traite);
+    const aTraiter = avecEcart.filter(e => e.statut === 'CLOSED' && envoiARegler(e));
     const set = (id, html) => { const x = document.getElementById(id); if (x) x.innerHTML = html; };
     set('envois-pastilles', pastillesHtml([['ecart', 'Écart à vérifier', aTraiter.length], ['reception', 'En réception', actifs.filter(e => ['RECEIVING', 'CHECKED_IN', 'DELIVERED'].includes(e.statut)).length], ['tous_ecarts', 'Tous les écarts', avecEcart.length], ['tous', 'Tous', actifs.length]], envoisFiltre, 'setEnvoisFiltre'));
     const manq = clotures.reduce((s, e) => s + ecartEnvoi(e), 0);
@@ -633,7 +633,7 @@ function displayEnvoisFba() {
     if (!liste.length) { c.innerHTML = `<div class="empty-state"><h3>${envoisFiltre === 'ecart' && actifs.length ? 'Aucun écart à vérifier' : 'Aucun envoi dans ce filtre'}</h3></div>`; return; }
     const { tranche, page, barre } = paginer(liste, envoisPage, 50, 'envoisGoPage');
     envoisPage = page;
-    let h = '<div class="products-table"><table class="achats-table"><thead><tr><th>Envoi</th><th>Statut</th><th>Créé</th><th>Mis à jour</th><th class="num">SKU</th><th class="num">Envoyés</th><th class="num">Reçus</th><th class="num">Écart</th><th>Vérifié</th></tr></thead><tbody>';
+    let h = '<div class="products-table"><table class="achats-table"><thead><tr><th>Envoi</th><th>Statut</th><th>Créé</th><th>Mis à jour</th><th class="num">SKU</th><th class="num">Envoyés</th><th class="num">Reçus</th><th class="num">Écart</th><th>Réclamation à Amazon</th></tr></thead><tbody>';
     tranche.forEach(e => {
         const ec = ecartEnvoi(e);
         const pill = e.statut === 'CLOSED' ? 'pill-ok' : ['RECEIVING', 'CHECKED_IN', 'DELIVERED'].includes(e.statut) ? 'pill-info' : 'pill-neutre';
@@ -646,10 +646,48 @@ function displayEnvoisFba() {
             <td class="num" data-l="Envoyés">${e.qte_envoyee || 0}</td>
             <td class="num" data-l="Reçus">${e.qte_recue || 0}</td>
             <td class="num" data-l="Écart">${ec ? `<span class="pill ${e.statut === 'CLOSED' ? 'pill-danger' : 'pill-warn'}">−${ec}</span>` : '–'}</td>
-            <td class="c-statut">${ec ? `<label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;"><input type="checkbox" ${e.traite ? 'checked' : ''} onchange="toggleEnvoiTraite(${e.id}, this.checked)"> ${e.traite ? 'Oui' : 'Non'}</label>` : ''}</td>
+            <td class="c-statut">${ec && e.statut === 'CLOSED' ? suiviEnvoiHtml(e) : ''}</td>
         </tr>`;
     });
     c.innerHTML = h + '</tbody></table></div>' + barre;
+}
+// ───────── Suivi de la réclamation d'un envoi incomplet (même table « reclamations » que la page À récupérer) ─────────
+const cleEnvoi = (e) => 'envoi_manquant|' + e.shipment_id;
+const reclaEnvoi = (e) => (typeof reclaPour === 'function' ? reclaPour(cleEnvoi(e)) : null);
+// Un écart reste « à vérifier » tant qu'on n'a ni réclamé, ni décidé qu'il n'y a rien à réclamer
+const envoiARegler = (e) => !e.traite && !reclaEnvoi(e);
+function suiviEnvoiHtml(e) {
+    const r = reclaEnvoi(e);
+    const btn = (act, lib, titre) => `<button type="button" class="btn-suivi" onclick="suiviEnvoi(${e.id},'${act}')" title="${titre}">${lib}</button>`;
+    const date = (d) => d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR') : '';
+    if (r) {
+        const lib = ({ reclame: 'Réclamé', rembourse: 'Remboursé', refuse: 'Refusé', ignore: 'Ignoré' })[r.statut] || r.statut;
+        const cls = r.statut === 'rembourse' ? 'pill-ok' : r.statut === 'reclame' ? 'pill-info' : 'pill-neutre';
+        const det = [r.date_reclamation ? 'le ' + date(r.date_reclamation) : '', r.numero_dossier ? 'dossier ' + escapeHtml(r.numero_dossier) : '', r.statut === 'rembourse' && r.montant_obtenu != null ? 'Amazon a payé ' + fmtEur(r.montant_obtenu) : ''].filter(Boolean).join(' · ');
+        return `<span class="pill ${cls}">${lib}</span>${det ? `<div class="sous-prix">${det}</div>` : ''}<div class="suivi-btns">${r.statut === 'reclame' ? btn('rembourse', 'Remboursé', 'Amazon a payé quelque chose : saisir le montant') + btn('refuse', 'Refusé', 'Amazon a refusé la demande') : ''}${btn('annuler', 'Annuler', 'Effacer ce suivi')}</div>`;
+    }
+    if (e.traite) return `<span class="pill pill-neutre">Rien à réclamer</span><div class="suivi-btns">${btn('annuler', 'Annuler', 'Remettre cet écart dans les écarts à vérifier')}</div>`;
+    return `<span class="pill pill-warn">Pas encore réclamé</span><div class="suivi-btns">${btn('reclame', "J'ai réclamé", 'Noter que la demande a été faite à Amazon (n° de dossier facultatif)')}${btn('rembourse', 'Amazon a remboursé', 'Amazon a déjà payé : saisir le montant')}${btn('ignore', 'Rien à réclamer', 'Unités retrouvées, ou écart normal : retire cet envoi des écarts à vérifier')}</div>`;
+}
+async function suiviEnvoi(id, act) {
+    const e = envoisFba.find(x => x.id === id); if (!e) return;
+    if (typeof reclamationsTableAbsente !== 'undefined' && reclamationsTableAbsente) return toastWarning('Migration à exécuter', 'Lancez migration-reclamations.sql dans Supabase.');
+    const r = reclaEnvoi(e);
+    if (act === 'ignore') return toggleEnvoiTraite(id, true);
+    if (act === 'annuler') {
+        if (r) { const { error } = await sb.from('reclamations').delete().eq('id', r.id); if (error) return toastError('Non enregistré', error.message); }
+        if (e.traite) { const { error } = await sb.from('envois_fba').update({ traite: false }).eq('id', id); if (error) return toastError('Erreur', error.message); e.traite = false; }
+    } else {
+        let numero = '', obtenu = null;
+        if (act === 'reclame') { const v = prompt('Numéro du dossier Amazon (facultatif) :', ''); if (v === null) return; numero = v.trim(); }
+        if (act === 'rembourse') { const v = prompt('Montant remboursé par Amazon (€) :', ''); if (v === null) return; obtenu = parseFloat(String(v).replace(',', '.')) || 0; }
+        const ligne = { user_id: getEffectiveUserId(), cle: cleEnvoi(e), type: 'envoi_manquant', statut: act, reference: e.shipment_id, ...(numero ? { numero_dossier: numero } : {}), ...(obtenu !== null ? { montant_obtenu: obtenu } : {}), ...(!r ? { date_reclamation: dateLocaleISO(new Date()) } : {}) };
+        const { error } = await sb.from('reclamations').upsert([ligne], { onConflict: 'user_id,cle' });
+        if (error) return toastError('Non enregistré', error.message);
+    }
+    if (typeof loadReclamations === 'function') await loadReclamations();
+    displayEnvoisFba();
+    updateDashboard();
 }
 async function toggleEnvoiTraite(id, val) {
     const { error } = await sb.from('envois_fba').update({ traite: !!val }).eq('id', id);
@@ -854,7 +892,7 @@ function lignesAFaireAnalyse(ligne) {
         const r = calculerReassort();
         const aRacheter = r.filter(l => l.statut === 'a_racheter' || l.statut === 'rupture');
         if (aRacheter.length) ligne(aRacheter.length, 'warn', `Référence${aRacheter.length > 1 ? 's' : ''} à racheter`, `Moins de ${reassortCouverture} jours de stock au rythme des 30 derniers jours`, 'Voir le réassort', "switchTab('reassort');setReassortFiltre('a_racheter')");
-        const ecarts = envoisFba.filter(e => e.statut === 'CLOSED' && !e.traite && ecartEnvoi(e) > 0);
+        const ecarts = envoisFba.filter(e => e.statut === 'CLOSED' && envoiARegler(e) && ecartEnvoi(e) > 0);
         if (ecarts.length) ligne(ecarts.length, 'danger', `Envoi${ecarts.length > 1 ? 's' : ''} FBA avec des unités non reçues`, `${ecarts.reduce((s, e) => s + ecartEnvoi(e), 0)} unité(s) envoyée(s) qu'Amazon n'a pas réceptionnée(s)`, 'Vérifier', "switchTab('envois-fba');setEnvoisFiltre('ecart')");
     } catch (e) { console.warn('À faire (analyse):', e); }
 }
