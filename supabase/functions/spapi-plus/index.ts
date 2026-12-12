@@ -376,10 +376,13 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
     if (!r) { passe('aucune règle'); continue; }
     if ((a && a.actif === false) || (af && af.actif === false)) { passe('repricer coupé sur ce produit'); continue; }
     const suivi = suivre(o, a);
-    if (!a || !(Number(a.plancher) > 0) || !a.bornes_maj || maintenant - new Date(a.bornes_maj).getTime() > 7 * 864e5) { passe(code === 'FR' ? 'plancher à recalculer (ouvrir Stock Radar)' : 'plancher du pays pas encore calculé'); continue; }
+    if (!a || (!(Number(a.prix_min) > 0) && (!(Number(a.plancher) > 0) || !a.bornes_maj || maintenant - new Date(a.bornes_maj).getTime() > 7 * 864e5))) { passe(code === 'FR' ? 'plancher à recalculer (ouvrir Stock Radar)' : 'plancher du pays pas encore calculé'); continue; }
     if (maintenant - new Date(o.maj).getTime() > 200 * 60e3) { passe('offres trop anciennes'); continue; }
     if (!(Number(o.mon_prix) > 0)) { passe('mon prix inconnu'); continue; }
-    const plancher = Number(a.plancher), plafond = Number(a.plafond) > 0 ? Number(a.plafond) : null;
+    // Minimum et maximum forcés sur ce produit dans ce pays : ils passent devant ceux de la règle
+    const plancher = Number(a.prix_min) > 0 ? Number(a.prix_min) : Number(a.plancher);
+    let plafond = Number(a.prix_max) > 0 ? Number(a.prix_max) : (Number(a.plafond) > 0 ? Number(a.plafond) : null);
+    if (plafond != null && plafond < plancher) plafond = plancher;
     let d: { prix: number; raison: string } | null, nuit = false;
     if (dansLaNuit(r, h)) {
       if (!plafond) { passe('pause de nuit sans maximum connu'); continue; }
@@ -393,7 +396,11 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
     if (a.dernier_envoi && Math.abs(Number(a.dernier_prix) - d.prix) < 0.005 && maintenant - new Date(a.dernier_envoi).getTime() < 60 * 60e3) { passe('déjà envoyé, en attente chez Amazon'); continue; }
     const s = skus.filter((x: any) => String(x.asin).toUpperCase() === asin && /neuf|new/i.test(x.etat || 'neuf')).map((x: any) => x.sku);
     if (!s.length) { passe('SKU inconnu'); continue; }
-    decisions.push({ asin, skus: s, ancien: Number(o.mon_prix), nouveau: d.prix, raison: d.raison, buybox: o.buybox_prix, nuit, regle: r.nom });
+    const det = Array.isArray(o.offres_detail) ? o.offres_detail.filter((x: any) => !x.m) : [];
+    const moins = (l: any[]) => l.length ? Math.min(...l.map((x: any) => Number(x.p))) : null;
+    // Photo de la concurrence au moment du changement, pour le journal
+    const contexte = { nb: o.nb_offres ?? null, min_fba: moins(det.filter((x: any) => x.f)) ?? o.prix_min_fba ?? null, min_fbm: moins(det.filter((x: any) => !x.f)) ?? o.prix_min_fbm ?? null, bb_fba: o.buybox_fba ?? null, bb_amazon: AMAZON_IDS.has(String(o.buybox_vendeur || '')), bb_moi: !!o.buybox_moi, plancher, plafond };
+    decisions.push({ asin, skus: s, ancien: Number(o.mon_prix), nouveau: d.prix, raison: d.raison, buybox: o.buybox_prix, nuit, regle: r.nom, contexte });
   }
   const lot = decisions.slice(0, 40);
   const resultats: any[] = [];
@@ -413,7 +420,7 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
         message = (j.issues || []).map((x: any) => x.message).join(' ; ').slice(0, 300);
       } catch (e) { statut = 'erreur'; message = (e as Error).message.slice(0, 300); }
       resultats.push({ asin: d.asin, sku, statut });
-      await sbEcrire('POST', 'repricer_journal', [{ user_id: u, marketplace: M, asin: d.asin, sku, ancien: d.ancien, nouveau: d.nouveau, buybox: d.buybox, raison: `${d.regle} · ${d.raison}`, statut, message }]).catch(() => null);
+      await sbEcrire('POST', 'repricer_journal', [{ user_id: u, marketplace: M, asin: d.asin, sku, ancien: d.ancien, nouveau: d.nouveau, buybox: d.buybox, raison: `${d.regle} · ${d.raison}`, statut, message, contexte: d.contexte }]).catch(() => null);
       await pause(250);
     }
     if (resultats.some(x => x.asin === d.asin && x.statut === 'accepté'))

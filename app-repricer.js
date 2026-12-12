@@ -257,8 +257,11 @@ function decisionRepricer(o, g) {
     const m = modeleProfit(g.produit, o.asin);
     if (!m) return { ...base, etat: 'sans-cout', raison: "pas de prix d'achat" };
     if (!(g.stock > 0)) return { ...base, etat: 'sans-stock', raison: 'plus de stock' };
-    const { plancher, plafond, source, alerte } = bornesRegle(regle, m, o.asin);
+    let { plancher, plafond, source, alerte } = bornesRegle(regle, m, o.asin);
     const aff = repProduits.get(o.asin + '|' + REP_FR);
+    // Minimum forcé sur ce produit : il passe devant celui de la règle
+    if (aff && Number(aff.prix_min) > 0) { plancher = Number(aff.prix_min); source = (source ? source + ' · ' : '') + 'minimum forcé'; if (plafond != null && plafond < plancher) plafond = plancher; }
+    if (aff && Number(aff.prix_max) > 0 && regle.max_type !== 'fixe') { plafond = Math.max(Number(aff.prix_max), plancher); source = (source ? source + ' · ' : '') + 'maximum forcé'; }
     const guerre = vendeursEnGuerreRep(regle, aff?.concurrents);
     base.guerre = guerre; base.alerteBornes = alerte;
     if (aff && aff.actif === false) return { ...base, etat: 'coupe', raison: 'repricer coupé sur ce produit', plancher, plafond, source, m, prix: base.mon, change: 0 };
@@ -362,7 +365,8 @@ function lignesPaysRep(code, toutes) {
     return (typeof offresToutes !== 'undefined' ? offresToutes : []).filter(o => o.marketplace === M && Number(o.mon_prix) > 0).map(o => {
         const fr = parAsin.get(o.asin); if (!fr || !(fr.g.stock > 0)) return null;
         const b = repProduits.get(o.asin + '|' + M) || {};
-        return { asin: o.asin, o, g: fr.g, regle: fr.regle, mon: Number(o.mon_prix), plancher: b.plancher != null ? Number(b.plancher) : null, plafond: b.plafond != null ? Number(b.plafond) : null, pays: code, etat: 'pays', coupe: fr.etat === 'coupe' };
+        const pl = Number(b.prix_min) > 0 ? Number(b.prix_min) : (b.plancher != null ? Number(b.plancher) : null), pf = Number(b.prix_max) > 0 ? Number(b.prix_max) : (b.plafond != null ? Number(b.plafond) : null);
+        return { asin: o.asin, o, g: fr.g, regle: fr.regle, mon: Number(o.mon_prix), plancher: pl, plafond: pf != null && pl != null && pf < pl ? pl : pf, pays: code, etat: 'pays', coupe: fr.etat === 'coupe' || b.actif === false };
     }).filter(Boolean);
 }
 function statsRep(l) {
@@ -402,7 +406,7 @@ function blocTableauBordRepricer(toutes) {
         </div>
         <div class="emp-panneau">
         <h3 style="margin:0 0 4px;">Repricer aujourd'hui${repPaysVue === 'TOUS' ? '' : ' · ' + REP_PAYS[repPaysVue][0]}</h3>
-        <p class="kpi-sous" style="margin:0 0 10px;"><strong>${nf(st.total)}</strong> prix changé(s) aujourd'hui (${nf(hier.total)} hier) sur <strong>${nf(S.reprices)}</strong> offre(s) repricée(s) parmi ${nf(S.n)} suivie(s)${st.refus ? ` · ${st.refus} refusé(s) par Amazon` : ''}.${repricerActif() ? '' : ' <strong>Repricer désactivé : simulation.</strong>'}</p>
+        <p class="kpi-sous" style="margin:0 0 10px;"><strong>${nf(st.total)}</strong> prix changé(s) aujourd'hui (${nf(hier.total)} hier) sur <strong>${nf(S.reprices)}</strong> offre(s) repricée(s) parmi ${nf(S.n)} suivie(s)${st.refus ? ` · ${st.refus} refusé(s) par Amazon` : ''}.${repricerActif() ? '' : ' <strong>Repricer désactivé : simulation.</strong>'}${majOffresRep(suivis)}</p>
         <div class="rep-kpis">
             ${cercle(nf(S.n), 'offres suivies', null)}
             ${cercle(nf(S.reprices), 'repricées', pct(S.reprices))}
@@ -475,10 +479,12 @@ async function displayRepricer() {
         .sort((a, b) => Math.abs(b.change || 0) - Math.abs(a.change || 0));
     const gain = toutes.filter(FILTRES[0][2]).reduce((s, d) => s + d.change, 0);
     const optsRegle = (sel) => repRegles.map(r => `<option value="${r.id}"${r.id === sel ? ' selected' : ''}>${escapeHtml(r.nom)}${r.par_defaut ? ' (défaut)' : ''}</option>`).join('');
-    const onglets = [['bord', '📊 Dashboard'], ['regles', '🏷️ Prix et règles'], ['journal', '📜 Prix changés']];
+    const onglets = [['bord', '📊 Dashboard'], ['suivi', '🎯 Suivi Buy Box'], ['regles', '🏷️ Prix et règles'], ['journal', '📜 Prix changés'], ['audit', '🗂️ Historique des réglages']];
     // Les trois vues s'ouvrent depuis le menu de gauche (Repricer → Dashboard, Prix et règles, Prix changés)
     const barreOnglets = `<h3 class="rep-titre-vue">${(onglets.find(x => x[0] === repOnglet) || onglets[0])[1]}</h3>`;
     if (repOnglet === 'bord') { z.innerHTML = `${barreOnglets}${blocInterrupteurRepricer()}${blocTableauBordRepricer(toutes)}${blocBilanRepricer()}`; sauverBornesRepricer(toutes).catch(e => console.warn('Repricer bornes :', e)); return; }
+    if (repOnglet === 'suivi') { z.innerHTML = `${barreOnglets}${blocSuiviRepricer(toutes)}`; return; }
+    if (repOnglet === 'audit') { z.innerHTML = `${barreOnglets}<div class="emp-panneau" id="rep-audit"><p class="kpi-sous">Chargement…</p></div>`; afficherAuditRepricer(); return; }
     if (repOnglet === 'journal') { z.innerHTML = `${barreOnglets}${blocJournalRepricer() || '<div class="emp-panneau"><p class="kpi-sous">Aucun prix changé pour l\'instant.</p></div>'}`; return; }
     z.innerHTML = `
         ${barreOnglets}
@@ -637,6 +643,7 @@ async function basculerPaysRepricer(code, on, el) {
     const { data, error } = await majPaysRepricer(uid, { [code]: !!on });
     if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
     repReglage = data;
+    noterReglageRep('Repricer du pays', nom, on ? 'désactivé' : 'activé', on ? 'activé' : 'désactivé');
     toastSuccess('Repricer', on ? `${nom} activé` : `${nom} désactivé : plus aucun prix n'y sera changé`);
     displayRepricer();
 }
@@ -714,6 +721,7 @@ async function basculerRepricer(on, el) {
     const { data, error } = await sb.from('repricer_reglages').upsert({ user_id: uid, actif: !!on, maj: new Date().toISOString() }, { onConflict: 'user_id' }).select().single();
     if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
     repReglage = data;
+    noterReglageRep('Repricer automatique', 'France', on ? 'désactivé' : 'activé', on ? 'activé' : 'désactivé');
     majBadgeRepricer();
     toastSuccess('Repricer', on ? 'Activé : premier passage dans les 30 minutes' : 'Désactivé : plus aucun prix ne sera changé');
     displayRepricer();
@@ -728,7 +736,7 @@ function blocJournalRepricer() {
         ${repJournal.slice(0, 40).map(j => `<tr style="cursor:default;"><td>${new Date(j.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td>
             <td class="c-prod"><div class="achat-nom">${escapeHtml(nom(j.asin))}</div><div class="sous-prix">${escapeHtml(j.asin)} · ${escapeHtml(j.sku || '')}${j.marketplace && j.marketplace !== REP_FR ? ` · <strong>${escapeHtml(REP_PAYS[codePaysRep(j.marketplace)][0])}</strong>` : ''}</div></td>
             <td class="num">${prixJ(j, j.buybox)}</td><td class="num">${prixJ(j, j.ancien)}</td><td class="num"><strong>${prixJ(j, j.nouveau)}</strong></td>
-            <td class="rep-raison">${escapeHtml(j.raison || '')}</td>
+            <td class="rep-raison">${escapeHtml(j.raison || '')}${j.contexte ? `<div class="sous-prix">${[j.contexte.bb_moi ? 'vous aviez la Buy Box' : j.contexte.bb_amazon ? 'Buy Box à Amazon' : j.contexte.bb_fba === false ? 'Buy Box à un vendeur FBM' : j.contexte.bb_fba ? 'Buy Box à un vendeur FBA' : '', j.contexte.min_fba != null ? 'moins cher FBA ' + prixJ(j, j.contexte.min_fba) : '', j.contexte.min_fbm != null ? 'moins cher FBM ' + prixJ(j, j.contexte.min_fbm) : '', j.contexte.nb != null ? j.contexte.nb + ' offre(s)' : '', j.contexte.plancher != null ? 'plancher ' + prixJ(j, j.contexte.plancher) : ''].filter(Boolean).join(' · ')}</div>` : ''}</td>
             <td><span class="fiche-statut ${j.statut === 'accepté' ? 'ok' : 'alerte'}">${escapeHtml(j.statut || '')}</span>${j.message ? `<div class="sous-prix">${escapeHtml(j.message)}</div>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>`;
 }
@@ -785,7 +793,7 @@ async function sauverAffectation(asin, champs) {
     return true;
 }
 async function basculerProduitRepricer(asin, on) { if (await sauverAffectation(asin, { actif: !!on })) { toastInfo('Repricer', on ? 'Réactivé sur ce produit' : 'Coupé sur ce produit : son prix ne bougera plus'); displayRepricer(); } }
-async function attribuerRegle(asin, id) { if (await sauverAffectation(asin, { regle_id: id ? Number(id) : null })) displayRepricer(); }
+async function attribuerRegle(asin, id) { const nomR = (i) => (repRegles.find(r => r.id === Number(i)) || {}).nom || 'règle par défaut'; const avant = (repProduits.get(asin + '|' + REP_FR) || {}).regle_id; if (await sauverAffectation(asin, { regle_id: id ? Number(id) : null })) { noterReglageRep('Règle du produit', asin + '|FR', nomR(avant), nomR(id)); displayRepricer(); } }
 async function enregistrerPrixMax(asin, v) { const n = parseFloat(String(v).replace(',', '.')); if (await sauverAffectation(asin, { prix_max: n > 0 ? n : null })) displayRepricer(); }
 async function attribuerRegleLot() {
     const id = Number(document.getElementById('rep-regle-lot')?.value);
@@ -915,6 +923,10 @@ async function enregistrerRegle(id) {
     if (!id) { const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (uid) ligne.user_id = uid; if (!repRegles.length) ligne.par_defaut = true; }
     const { error } = id ? await sb.from('repricer_regles').update(ligne).eq('id', id) : await sb.from('repricer_regles').insert(ligne);
     if (error) return toastError('Règle', error.message);
+    { const anc = id ? repRegles.find(r => r.id === id) : null;
+      const diff = Object.keys(ligne).filter(k => k !== 'user_id' && String(anc ? anc[k] ?? '' : '') !== String(ligne[k] ?? ''));
+      if (!anc) noterReglageRep('Règle créée', ligne.nom, null, ligne.nom);
+      else if (diff.length) noterReglageRep('Règle modifiée', ligne.nom, diff.map(k => `${k} : ${anc[k] ?? '—'}`).join(' · '), diff.map(k => `${k} : ${ligne[k] ?? '—'}`).join(' · ')); }
     document.getElementById('rep-regle-modal').style.display = 'none';
     toastSuccess('Règle enregistrée', ligne.nom);
     await loadRepricer(); displayRepricer();
@@ -922,14 +934,174 @@ async function enregistrerRegle(id) {
 
 
 // ───────── Menu : Dashboard, Prix et règles, Prix changés sont trois vues de la même page ─────────
-const REP_VUES = { 'repricer': 'bord', 'repricer-regles': 'regles', 'repricer-journal': 'journal' };
+const REP_VUES = { 'repricer': 'bord', 'repricer-suivi': 'suivi', 'repricer-regles': 'regles', 'repricer-journal': 'journal', 'repricer-reglages': 'audit' };
 (function () {
     const ouvrir = switchTab;
     switchTab = function (tab, ...reste) {
-        if (!REP_VUES[tab]) return ouvrir.call(this, tab, ...reste);
+        if (!REP_VUES[tab]) { const r0 = ouvrir.call(this, tab, ...reste); try { if (tab === 'frais-changes') afficherChangementsFrais(); if (tab === 'ventes') afficherTendancesVentes(); } catch (e) { console.warn(e); } return r0; }
         repOnglet = REP_VUES[tab];
         const r = ouvrir.call(this, 'repricer', ...reste);
         if (typeof majMenuActif === 'function') majMenuActif(tab);
         return r;
     };
 })();
+
+
+// ───────── Historique des réglages : qui a changé quoi, quand ─────────
+async function noterReglageRep(quoi, cible, avant, apres) {
+    try {
+        const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+        const txt = (v) => v == null || v === '' ? null : String(v).slice(0, 200);
+        if (txt(avant) === txt(apres)) return;
+        await sb.from('repricer_audit').insert([{ user_id: uid, qui: (typeof currentUser !== 'undefined' && currentUser && currentUser.email) || '', quoi, cible: txt(cible), avant: txt(avant), apres: txt(apres) }]);
+    } catch (e) { console.warn('Historique des réglages :', e); }
+}
+async function afficherAuditRepricer() {
+    const z = document.getElementById('rep-audit'); if (!z) return;
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    const { data, error } = await sb.from('repricer_audit').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(300);
+    if (error) { z.innerHTML = `<p class="kpi-sous">Historique indisponible : ${escapeHtml(error.message)}</p>`; return; }
+    const nom = (c) => { const a = String(c || '').split('|')[0]; const p = products.find(x => String(x.asin || '').toUpperCase() === a); return p ? p.nom : ''; };
+    z.innerHTML = `<p class="kpi-sous" style="margin:0 0 8px;">Chaque changement de règle, de minimum, de maximum, d'interrupteur ou de pays, avec la valeur d'avant et celle d'après. L'historique démarre le 12 décembre 2026.</p>` + ((data || []).length ? `<div class="products-table"><table class="achats-table"><thead><tr><th>Quand</th><th>Qui</th><th>Quoi</th><th>Sur</th><th>Avant</th><th>Après</th></tr></thead><tbody>
+        ${data.map(x => `<tr style="cursor:default;"><td>${new Date(x.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${escapeHtml(x.qui || '')}</td><td>${escapeHtml(x.quoi)}</td><td class="c-prod">${nom(x.cible) ? `<div class="achat-nom">${escapeHtml(nom(x.cible))}</div>` : ''}<div class="sous-prix">${escapeHtml(x.cible || '')}</div></td><td>${escapeHtml(x.avant ?? '—')}</td><td><strong>${escapeHtml(x.apres ?? '—')}</strong></td></tr>`).join('')}</tbody></table></div>` : '<p class="kpi-sous">Aucun changement enregistré pour l\'instant.</p>');
+}
+const majOffresRep = (l) => { const t = l.reduce((m, d) => Math.max(m, d.o && d.o.maj ? new Date(d.o.maj).getTime() : 0), 0); return t ? ` <span title="Dernier relevé des offres concurrentes">Offres relevées à ${new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.</span>` : ''; };
+
+// ───────── Suivi Buy Box : une ligne par offre et par pays, tout se règle sur la ligne ─────────
+let repSuivi = { bb: 'tous', conc: 'tous', prix: 'tous', regle: '', pays: 'TOUS', q: '', parPage: 50, page: 1 };
+function setSuivi(k, v) { repSuivi[k] = v; if (k !== 'page') repSuivi.page = 1; displayRepricer(); }
+function blocSuiviRepricer(toutes) {
+    const actifs = paysActifsRep(), F = repSuivi;
+    if (F.pays !== 'TOUS' && !actifs.includes(F.pays)) F.pays = 'TOUS';
+    let l = [].concat(...actifs.filter(c => F.pays === 'TOUS' || c === F.pays).map(c => lignesPaysRep(c, toutes)));
+    const amz = (d) => !!d.o.amazon_present || REP_AMAZON.has(String(d.o.buybox_vendeur || ''));
+    const nbOffres = (d) => Number(d.o.nb_offres) || (Array.isArray(d.o.offres_detail) ? d.o.offres_detail.length : 0);
+    const position = (d) => { const det = Array.isArray(d.o.offres_detail) ? d.o.offres_detail : null; if (!det || !d.mon) return null; return det.filter(x => !x.m && Number(x.p) < d.mon - 0.005).length + 1; };
+    const filtres = {
+        bb: [['tous', 'Toutes'], ['moi', 'Je l\'ai', d => d.o.buybox_moi], ['pas', 'Je ne l\'ai pas', d => !d.o.buybox_moi && d.o.buybox_prix], ['amazon', 'Amazon l\'a', d => REP_AMAZON.has(String(d.o.buybox_vendeur || ''))], ['aucune', 'Pas de Buy Box', d => !d.o.buybox_prix]],
+        conc: [['tous', 'Toutes'], ['amazon', 'Amazon présent', amz], ['dispute', 'Disputée', d => nbOffres(d) > 1], ['seul', 'Seul vendeur', d => nbOffres(d) <= 1]],
+        prix: [['tous', 'Tous'], ['min', 'Au plancher', d => d.plancher != null && Math.abs(d.mon - d.plancher) < 0.01], ['max', 'Au maximum', d => d.plafond != null && Math.abs(d.mon - d.plafond) < 0.01], ['aligne', 'Au prix de la Buy Box', d => d.o.buybox_prix && Math.abs(d.mon - Number(d.o.buybox_prix)) < 0.01], ['force', 'Min / max forcé', d => { const b = repProduits.get(d.asin + '|' + REP_PAYS[d.pays][1]) || {}; return Number(b.prix_min) > 0 || Number(b.prix_max) > 0; }], ['coupe', 'Repricing coupé', d => d.etat === 'coupe' || d.coupe]],
+    };
+    const base = l;
+    for (const k of ['bb', 'conc', 'prix']) { const f = filtres[k].find(x => x[0] === F[k]); if (f && f[2]) l = l.filter(f[2]); }
+    if (F.regle) l = l.filter(d => d.regle && String(d.regle.id) === String(F.regle));
+    const q = F.q.trim().toLowerCase();
+    if (q) l = l.filter(d => String(d.g.nom || '').toLowerCase().includes(q) || d.asin.toLowerCase().includes(q));
+    l.sort((a, b) => (a.g.nom || '').localeCompare(b.g.nom || '') || a.pays.localeCompare(b.pays));
+    const pages = Math.max(1, Math.ceil(l.length / F.parPage)); if (F.page > pages) F.page = pages;
+    const vue = l.slice((F.page - 1) * F.parPage, F.page * F.parPage);
+    const rangee = (k, lib) => `<div class="rep-suivi-filtre"><span>${lib}</span>${filtres[k].map(f => `<button type="button" class="pastille-pays" aria-pressed="${F[k] === f[0]}" onclick="setSuivi('${k}','${f[0]}')">${f[1]}${f[2] ? ` <small>${base.filter(f[2]).length}</small>` : ''}</button>`).join('')}</div>`;
+    const px = (d, v) => v == null ? '—' : prixJ({ marketplace: REP_PAYS[d.pays][1] }, Number(v));
+    const ligne = (d) => {
+        const M = REP_PAYS[d.pays][1], b = repProduits.get(d.asin + '|' + M) || {}, fr = d.pays === 'FR';
+        const coupe = b.actif === false || (fr && d.etat === 'coupe');
+        const pos = position(d), nb = nbOffres(d), part = fr && typeof partBuyBox === 'function' ? partBuyBox(d.asin) : NaN;
+        const incoherent = Number(b.prix_min) > 0 && Number(b.prix_max) > 0 && Number(b.prix_min) > Number(b.prix_max);
+        const etatBb = d.o.buybox_moi ? ['ok', 'Buy Box'] : !d.o.buybox_prix ? ['neutre', 'pas de Buy Box'] : REP_AMAZON.has(String(d.o.buybox_vendeur || '')) ? ['alerte', 'Amazon'] : ['ko', 'perdue'];
+        return `<tr style="cursor:default;" class="${coupe ? 'rep-coupe' : ''}">
+            <td class="c-prod"><div class="achat-nom">${escapeHtml(d.g.nom || d.asin)}</div><div class="sous-prix">${typeof boutonCopier === 'function' ? boutonCopier(d.asin, 'ASIN') : ''}${escapeHtml(d.asin)} · <a href="#" onclick="openAmazon('${escapeHtml(d.asin)}');return false;">Amazon</a> · <a href="#" onclick="openKeepa('${escapeHtml(d.asin)}');return false;">Keepa</a></div></td>
+            <td>${DRAPEAUX_REP[d.pays] || ''} ${d.pays}</td>
+            <td>${fr ? `<select onchange="attribuerRegle('${d.asin}', this.value)" aria-label="Règle">${repRegles.map(r => `<option value="${r.id}"${d.regle && r.id === d.regle.id ? ' selected' : ''}>${escapeHtml(r.nom)}</option>`).join('')}</select>` : escapeHtml(d.regle ? d.regle.nom : '—')}</td>
+            <td class="num"><strong>${px(d, d.mon)}</strong></td>
+            <td class="num">${px(d, d.o.buybox_prix)}<div><span class="fiche-statut ${etatBb[0] === 'ok' ? 'ok' : 'alerte'}">${etatBb[1]}</span></div></td>
+            <td class="num">${pos != null ? `${pos}<small> / ${nb || '?'}</small>` : '—'}${amz(d) ? '<div class="sous-prix">Amazon présent</div>' : ''}</td>
+            <td class="num">${px(d, d.plancher)} → ${px(d, d.plafond)}${incoherent ? '<div class="sous-prix" style="color:var(--danger)">⚠ minimum forcé au-dessus du maximum</div>' : ''}</td>
+            <td class="num rep-forces"><input type="text" inputmode="decimal" value="${Number(b.prix_min) > 0 ? String(b.prix_min).replace('.', ',') : ''}" placeholder="min" onchange="forcerBorneRep('${d.asin}','${d.pays}','prix_min',this.value)" aria-label="Minimum forcé"><input type="text" inputmode="decimal" value="${Number(b.prix_max) > 0 ? String(b.prix_max).replace('.', ',') : ''}" placeholder="max" onchange="forcerBorneRep('${d.asin}','${d.pays}','prix_max',this.value)" aria-label="Maximum forcé"></td>
+            <td class="num">${fr && d.profit != null ? `${d.profit >= 0 ? '+' : ''}${fmtEur(d.profit)}<div class="sous-prix">ROI ${Math.round(d.roi * 100)} % · marge ${Math.round(d.marge * 100)} %</div>` : '—'}</td>
+            <td class="num">${isFinite(part) ? Math.round(part * 100) + ' %' : '—'}</td>
+            <td><label class="rep-mini-int"><input type="checkbox" role="switch" ${coupe ? '' : 'checked'} onchange="basculerOffreRep('${d.asin}','${d.pays}',this.checked)" aria-label="Repricing sur cette offre"><span>${coupe ? 'coupé' : 'actif'}</span></label></td></tr>`;
+    };
+    return `<div class="emp-panneau">
+        <p class="kpi-sous" style="margin:0 0 10px;">Une ligne par offre et par pays. La règle, le minimum et le maximum forcés et l'interrupteur se règlent directement sur la ligne.${majOffresRep(base)}</p>
+        <div class="pastilles-pays" role="group" aria-label="Pays"><button type="button" class="pastille-pays" aria-pressed="${F.pays === 'TOUS'}" onclick="setSuivi('pays','TOUS')">Tous</button>${actifs.map(c => `<button type="button" class="pastille-pays" aria-pressed="${F.pays === c}" onclick="setSuivi('pays','${c}')">${DRAPEAUX_REP[c] || ''} ${REP_PAYS[c][0]}</button>`).join('')}</div>
+        ${rangee('bb', 'Buy Box')}${rangee('conc', 'Concurrence')}${rangee('prix', 'Prix')}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center;">
+            <input type="search" class="search-input" style="max-width:260px;" placeholder="Rechercher un produit ou un ASIN" value="${escapeHtml(F.q)}" oninput="repSuivi.q=this.value;repSuivi.page=1;clearTimeout(window._repS);window._repS=setTimeout(displayRepricer,300)">
+            <select onchange="setSuivi('regle', this.value)" aria-label="Règle"><option value="">Toutes les règles</option>${repRegles.map(r => `<option value="${r.id}"${String(F.regle) === String(r.id) ? ' selected' : ''}>${escapeHtml(r.nom)}</option>`).join('')}</select>
+            <span class="kpi-sous" style="margin-left:auto;">${l.length} offre(s) · </span>
+            <select onchange="setSuivi('parPage', parseInt(this.value))" aria-label="Lignes par page">${[50, 100, 300, 500].map(n => `<option value="${n}"${F.parPage === n ? ' selected' : ''}>${n} par page</option>`).join('')}</select>
+            <button type="button" class="scan-button export" ${F.page <= 1 ? 'disabled' : ''} onclick="setSuivi('page', ${F.page - 1})">‹</button><span class="kpi-sous">${F.page} / ${pages}</span><button type="button" class="scan-button export" ${F.page >= pages ? 'disabled' : ''} onclick="setSuivi('page', ${F.page + 1})">›</button>
+        </div>
+        <div class="products-table"><table class="achats-table rep-table"><thead><tr><th>Produit</th><th>Pays</th><th>Règle</th><th class="num">Mon prix</th><th class="num">Buy Box</th><th class="num" title="Votre rang par le prix parmi les offres">Position</th><th class="num">Plancher → max</th><th class="num" title="Minimum et maximum forcés pour ce produit dans ce pays : ils passent devant ceux de la règle. Laissez vide pour suivre la règle.">Min / max forcés</th><th class="num">Profit</th><th class="num" title="Part du temps avec la Buy Box sur 7 jours (France)">Part BB 7 j</th><th>Repricing</th></tr></thead><tbody>
+        ${vue.map(ligne).join('') || '<tr><td colspan="11" class="kpi-sous" style="text-align:center;padding:20px;">Aucune offre avec ces filtres.</td></tr>'}</tbody></table></div>
+        <p class="kpi-sous" style="margin-top:8px;">Hors de France : la règle est celle du produit en France, et le profit n'est pas encore calculé par pays.</p></div>`;
+}
+// Interrupteur du repricing pour une offre dans un pays
+async function basculerOffreRep(asin, pays, on) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+    if (pays === 'FR') { if (await sauverAffectation(asin, { actif: !!on })) { noterReglageRep('Repricing ' + (on ? 'réactivé' : 'coupé'), asin + '|FR', on ? 'coupé' : 'actif', on ? 'actif' : 'coupé'); displayRepricer(); } return; }
+    const M = REP_PAYS[pays][1];
+    const { data, error } = await sb.from('repricer_produits').upsert({ user_id: uid, asin, marketplace: M, actif: !!on, maj: new Date().toISOString() }, { onConflict: 'user_id,asin,marketplace' }).select().single();
+    if (error) return toastError('Repricer', error.message);
+    repProduits.set(asin + '|' + M, data);
+    noterReglageRep('Repricing ' + (on ? 'réactivé' : 'coupé'), asin + '|' + pays, on ? 'coupé' : 'actif', on ? 'actif' : 'coupé');
+    displayRepricer();
+}
+// Minimum ou maximum forcé pour un produit dans un pays (vide = suivre la règle)
+async function forcerBorneRep(asin, pays, champ, v) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+    const n = parseFloat(String(v).replace(',', '.')), val = n > 0 ? Math.round(n * 100) / 100 : null;
+    const M = REP_PAYS[pays][1], avant = (repProduits.get(asin + '|' + M) || {})[champ] ?? null;
+    const { data, error } = await sb.from('repricer_produits').upsert({ user_id: uid, asin, marketplace: M, [champ]: val, maj: new Date().toISOString() }, { onConflict: 'user_id,asin,marketplace' }).select().single();
+    if (error) return toastError('Repricer', error.message);
+    repProduits.set(asin + '|' + M, data);
+    noterReglageRep(champ === 'prix_min' ? 'Minimum forcé' : 'Maximum forcé', asin + '|' + pays, avant, val);
+    toastSuccess('Repricer', val ? `${champ === 'prix_min' ? 'Minimum' : 'Maximum'} forcé à ${String(val).replace('.', ',')} ${REP_PAYS[pays][2]} (${REP_PAYS[pays][0]})` : 'Retour à la règle');
+    displayRepricer();
+}
+
+
+// ───────── Changements de frais Amazon : repérés sur les frais réels de vos ventes ─────────
+// Pour chaque produit et chaque pays, la dernière vente FBA est comparée à la précédente au même prix (à 3 % près).
+function changementsFrais(jours = 45) {
+    const asinDe = new Map(products.map(p => [p.id, p]));
+    const par = new Map();
+    (ventes || []).forEach(v => {
+        if (!String(v.notes || '').includes('frais réels') || !(Number(v.frais) > 0) || !(Number(v.quantite) > 0) || v.canal !== 'Amazon FBA') return;
+        const p = asinDe.get(v.produit_id); if (!p || !p.asin) return;
+        const k = String(p.asin).toUpperCase() + '|' + (v.marketplace || 'amazon.fr');
+        if (!par.has(k)) par.set(k, { produit: p, marche: v.marketplace || 'amazon.fr', l: [] });
+        par.get(k).l.push({ d: String(v.date_vente).slice(0, 10), fu: Number(v.frais) / Number(v.quantite), pu: Number(v.prix_unitaire) || Number(v.prix_total) / Number(v.quantite) });
+    });
+    const depuis = new Date(Date.now() - jours * 864e5).toISOString().slice(0, 10), out = [];
+    par.forEach(e => {
+        e.l.sort((a, b) => a.d.localeCompare(b.d));
+        const der = e.l[e.l.length - 1]; if (!der || der.d < depuis) return;
+        const prec = [...e.l].reverse().find(x => x !== der && x.d < der.d && Math.abs(x.pu - der.pu) <= der.pu * 0.03);
+        if (!prec) return;
+        const ecart = der.fu - prec.fu;
+        if (Math.abs(ecart) < Math.max(0.3, prec.fu * 0.05)) return;
+        out.push({ produit: e.produit, marche: e.marche, date: der.d, avant: prec.fu, apres: der.fu, ecart, prix: der.pu, dateAvant: prec.d, part: der.fu / der.pu });
+    });
+    return out.sort((a, b) => b.date.localeCompare(a.date) || Math.abs(b.ecart) - Math.abs(a.ecart));
+}
+function afficherChangementsFrais() {
+    const z = document.getElementById('frais-changes-container'); if (!z) return;
+    const l = changementsFrais(), hausses = l.filter(x => x.ecart > 0), baisses = l.filter(x => x.ecart < 0);
+    const tuile = (lib, val, sous) => `<div class="rep-tuile"><b>${lib}</b><span>${val}</span><small>${sous}</small></div>`;
+    z.innerHTML = `<div class="emp-panneau"><div class="rep-tuiles">
+            ${tuile('Changements repérés', l.length, 'sur 45 jours')}
+            ${tuile('Frais en hausse', hausses.length, hausses.length ? `+${fmtEur(hausses.reduce((s, x) => s + x.ecart, 0) / hausses.length)} par unité en moyenne` : 'aucun')}
+            ${tuile('Frais en baisse', baisses.length, baisses.length ? `${fmtEur(baisses.reduce((s, x) => s + x.ecart, 0) / baisses.length)} par unité en moyenne` : 'aucun')}
+        </div>
+        <p class="kpi-sous" style="margin:10px 0;">Pour chaque produit et chaque pays, les frais réels de la dernière vente sont comparés à ceux de la vente précédente au même prix (à 3 % près). Un écart d'au moins 0,30 € ou 5 % est signalé : barème Amazon modifié, changement de tranche de prix ou de taille. Quand les frais montent, le plancher du repricer monte aussi au prochain recalcul.</p>
+        ${l.length ? `<div class="products-table"><table class="achats-table"><thead><tr><th>Date</th><th>Produit</th><th>Pays</th><th class="num">Prix de vente</th><th class="num">Frais avant</th><th class="num">Frais maintenant</th><th class="num">Écart</th><th class="num">Part du prix</th></tr></thead><tbody>
+        ${l.slice(0, 300).map(x => `<tr style="cursor:default;"><td>${new Date(x.date + 'T12:00:00').toLocaleDateString('fr-FR')}<div class="sous-prix">avant : ${new Date(x.dateAvant + 'T12:00:00').toLocaleDateString('fr-FR')}</div></td><td class="c-prod"><div class="achat-nom">${escapeHtml(x.produit.nom || '')}</div><div class="sous-prix">${escapeHtml(x.produit.asin || '')}</div></td><td>${escapeHtml(String(x.marche).replace('amazon.', '').toUpperCase())}</td><td class="num">${fmtEur(x.prix)}</td><td class="num">${fmtEur(x.avant)}</td><td class="num"><strong>${fmtEur(x.apres)}</strong></td><td class="num"><strong style="color:${x.ecart > 0 ? 'var(--danger)' : 'var(--success)'}">${x.ecart > 0 ? '▲ +' : '▼ '}${fmtEur(x.ecart)}</strong></td><td class="num">${Math.round(x.part * 100)} %</td></tr>`).join('')}</tbody></table></div>` : '<p class="kpi-sous">Aucun changement de frais repéré sur les 45 derniers jours.</p>'}</div>`;
+}
+
+// ───────── Ventes : compteurs des 30 derniers jours avec la tendance contre les 30 jours d'avant ─────────
+function afficherTendancesVentes() {
+    const z = document.getElementById('ventes-tendances'); if (!z) return;
+    const J = 864e5, t1 = Date.now(), t0 = t1 - 30 * J, tm = t0 - 30 * J;
+    const calc = (de, a) => { const r = { cmd: 0, u: 0, ca: 0, b: 0, cout: 0 }; (ventes || []).forEach(v => { const d = new Date(String(v.date_vente).slice(0, 10) + 'T12:00:00').getTime(); if (d < de || d >= a) return; const q = Number(v.quantite) || 1; r.cmd++; r.u += q; r.ca += Number(v.prix_total) || 0; r.b += typeof beneficeNet === 'function' ? beneficeNet(v) : (Number(v.benefice) || 0); r.cout += (Number(v.prix_achat_unitaire) || 0) * q; }); return r; };
+    const ret = (de, a) => (typeof retours !== 'undefined' ? retours : []).filter(x => { const d = new Date(x.date_retour || x.date || x.created_at || 0).getTime(); return d >= de && d < a; }).reduce((s, x) => s + (Number(x.quantite) || 1), 0);
+    const A = calc(t0, t1), B = calc(tm, t0), rA = ret(t0, t1), rB = ret(tm, t0);
+    const evo = (a, b, inverse) => { if (!(b > 0)) return ''; const p = Math.round((a - b) / b * 100); if (!p) return '<small>= stable</small>'; const bon = inverse ? p < 0 : p > 0; return `<small style="color:${bon ? 'var(--success)' : 'var(--danger)'}">${p > 0 ? '▲' : '▼'} ${Math.abs(p)} %</small>`; };
+    const pct = (x) => isFinite(x) ? String(Math.round(x * 1000) / 10).replace('.', ',') + ' %' : '—';
+    const tuile = (lib, val, e) => `<div class="rep-tuile"><b>${lib}</b><span>${val}</span>${e || '<small>&nbsp;</small>'}</div>`;
+    const nf = (n) => Number(n).toLocaleString('fr-FR');
+    z.innerHTML = `<div class="rep-tuiles" title="30 derniers jours, comparés aux 30 jours précédents">
+        ${tuile('Commandes · 30 j', nf(A.cmd), evo(A.cmd, B.cmd))}${tuile('Unités', nf(A.u), evo(A.u, B.u))}${tuile('Ventes', fmtEur(A.ca), evo(A.ca, B.ca))}${tuile('Bénéfice', fmtEur(A.b), evo(A.b, B.b))}
+        ${tuile('ROI', A.cout > 0 ? pct(A.b / A.cout) : '—', evo(A.cout > 0 ? A.b / A.cout : 0, B.cout > 0 ? B.b / B.cout : 0))}${tuile('Marge', A.ca > 0 ? pct(A.b / A.ca) : '—', evo(A.ca > 0 ? A.b / A.ca : 0, B.ca > 0 ? B.b / B.ca : 0))}
+        ${tuile('Unités retournées', nf(rA), evo(rA, rB, true))}${tuile('% retourné', A.u > 0 ? pct(rA / A.u) : '—', evo(A.u > 0 ? rA / A.u : 0, B.u > 0 ? rB / B.u : 0, true))}</div>`;
+}

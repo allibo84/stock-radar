@@ -22,8 +22,8 @@ const MENU_SECTIONS = [
     { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
     { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
     { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },
-    { id: 'repricer', titre: 'Repricer', pages: [['repricer', 'Dashboard', 'menu-badge-repricer'], ['repricer-regles', 'Prix et règles'], ['repricer-journal', 'Prix changés']] },
-    { id: 'argent', titre: 'Argent', pages: [['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA & rentabilité'], ['tresorerie', 'Trésorerie']] },
+    { id: 'repricer', titre: 'Repricer', pages: [['repricer', 'Dashboard', 'menu-badge-repricer'], ['repricer-suivi', 'Suivi Buy Box'], ['repricer-regles', 'Prix et règles'], ['repricer-journal', 'Prix changés'], ['repricer-reglages', 'Historique des réglages']] },
+    { id: 'argent', titre: 'Argent', pages: [['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['frais-changes', 'Changements de frais'], ['tva', 'TVA & rentabilité'], ['tresorerie', 'Trésorerie']] },
     { id: 'reglages', titre: 'Réglages', pages: [['import-amazon', 'Synchro Amazon'], ['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']] },
 ];
 
@@ -52,10 +52,50 @@ function rendreMenu() {
 }
 
 // ───────── Nouveautés de la version ─────────
-const VERSION_SR = '5.0.1';
+const VERSION_SR = '6.0';
 function nouveautesVues() { try { return localStorage.getItem('sr-nouveautes-vues') === VERSION_SR; } catch (e) { return true; } }
 const NOUVEAUTES_SR = [
-    ['Nouveau en 5.0.1 : une interface pensée pour le téléphone', [
+    ['Nouveau en 6.0 : un repricer complet', [
+        'Menu Repricer : Dashboard, Suivi Buy Box, Prix et règles, Prix changés, Historique des réglages',
+        'Règles personnalisées : s\'aligner ou passer sous la Buy Box, fenêtre de prix entre un minimum et un maximum (ROI, marge ou profit), choix face au FBM et à Amazon, vendeurs exclus',
+        'Changement des prix par le serveur toutes les 30 minutes, même application fermée ; interrupteur par compte, par pays et par produit, tous éteints au départ',
+        'Protections : jamais sous le plancher, baisse limitée par passage, pause de nuit, anti-guerre des prix, automatisations (sans vente, stock bas, stock ancien)',
+        'Repricer dans 10 pays : plancher recalculé avec la TVA, les frais Amazon et la devise de chaque pays ; réglages pan-européen et TVA française',
+        'Dashboard : filtre par pays, vrai taux de Buy Box, règles à revoir, « pourquoi vous ne gagnez pas la Buy Box » avec ce que ça veut dire et quoi faire, tableaux par pays et par période',
+        'Suivi Buy Box : une ligne par offre et par pays, avec filtres, position de votre offre, règle, interrupteur, minimum et maximum forcés sur la ligne',
+        'Prix changés : pays, devise et photo de la concurrence au moment du changement',
+        'Bilan 7, 30 ou 90 jours : prix changés, temps avec la Buy Box, ventes et bénéfice des produits repricés',
+        'Historique des réglages : qui a changé quoi, avec la valeur d\'avant et celle d\'après']],
+    ['Scan avant achat refait', [
+        'Verdict en une ligne : acheter, à surveiller ou non, avec le prix d\'achat maximum pour votre ROI visé',
+        'Bénéfice, marge, ROI, seuil, quantité conseillée, écoulement, FBA et FBM côte à côte, autres pays',
+        '« Chez vous » : stock, en route, dernier achat, vos ventes, vos retours et votre délai avant vente',
+        'Risques : Amazon présent, Buy Box en baisse, vendeurs en hausse, stockage, taille et poids',
+        'Keepa : ventes estimées, Buy Box moyenne sur 90 jours, partage de la Buy Box, graphique 30 jours à 1 an',
+        'Variation qui se vend le mieux, calculée sur demande',
+        'Analyse d\'un fichier fournisseur (Excel ou CSV) : les produits rentables triés d\'un coup',
+        'Bouton pour demander l\'autorisation de vendre, remise, lots, prix rapides, signal sonore',
+        'Lecture du code-barres avec la caméra du téléphone, et extension Chrome avec le scan dans un panneau latéral']],
+    ['Ventes et synchro plus fiables', [
+        'Ventes Amazon relevées toutes les 10 minutes',
+        'Rattrapage rapide quand l\'application est restée fermée, et l\'écran ne se bloque plus pendant un import',
+        'Commandes annulées après coup retirées des ventes et remises en stock, avec rattrapage sur 90 jours',
+        'Alertes sur le téléphone si des ventes attendent, si Amazon ne répond plus ou si le repricer s\'arrête',
+        'Import des ventes par le serveur en essai à blanc : il compare son calcul à celui de l\'application avant de prendre le relais',
+        'Port offert par Amazon plus compté dans le chiffre d\'affaires',
+        'Page Ventes : huit compteurs sur 30 jours avec la tendance contre les 30 jours d\'avant']],
+    ['Stock, frais et argent', [
+        'Stock : prix de revente à la Buy Box, bénéfice par unité et bénéfice prévu sur tout le stock, produits à perte montrés à part',
+        'Frais Amazon complets, même pour un produit jamais vendu',
+        'Changements de frais Amazon : les produits dont les frais ont bougé d\'une vente à l\'autre, pays par pays',
+        'Keepa chaque nuit sur les produits en stock : ventes du marché, Buy Box moyenne, Amazon vendeur',
+        'Réassort : fournisseur du dernier achat, autres fournisseurs et le moins cher',
+        'Réglages de rentabilité et de TVA enregistrés sur le compte, identiques sur tous les appareils']],
+    ['Deux comptes et sécurité', [
+        'AB 84 Store et Izzie & Co reliés chacun à Amazon, avec leurs propres réglages',
+        'Double authentification à la connexion, avec appareil de confiance pendant 30 jours',
+        'Ouverture plus rapide : les données se chargent en parallèle']],
+    ['Version 5.0.1 : une interface pensée pour le téléphone', [
         'Nouvelle barre du bas : Accueil, Ventes, Scanner, Stock et Argent',
         'Bouton Scanner : un menu pour choisir entre scan avant achat, scanner un produit, réceptionner un achat, ranger en entrepôt ou faire l\'inventaire',
         'Tableau de bord plus lisible : options rangées derrière le bouton ⋯, pays sur une ligne qui défile, points sous les tuiles pour savoir où on est',
@@ -98,7 +138,7 @@ function ouvrirNouveautes() {
     }
     m.innerHTML = `<div class="modal-content wide nouveautes" role="dialog" aria-labelledby="nouveautes-titre">
         <span class="close-modal" onclick="fermerNouveautes()" aria-label="Fermer">&times;</span>
-        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec toutes les nouveautés de la 5.0</span></h2>
+        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec le rappel des versions 5.0 et 5.0.1</span></h2>
         ${NOUVEAUTES_SR.map(([t, l]) => `<h3>${escapeHtml(t)}</h3><ul>${l.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`).join('')}
         <div style="text-align:right;margin-top:14px;"><button type="button" class="scan-button" onclick="fermerNouveautes()">C'est noté</button></div>
     </div>`;
