@@ -415,8 +415,8 @@ function blocTableauBordRepricer(toutes) {
             ${tuile('Prix changés · aujourd\'hui', nf(st.total), repPaysVue === 'TOUS' ? 'tous les pays' : REP_PAYS[repPaysVue][0])}
             ${tuile('Hausses · aujourd\'hui', nf(st.hausses), 'prix remontés')}
             ${tuile('Baisses · aujourd\'hui', nf(st.baisses), 'prix baissés')}
-            ${tuile('Au plancher · maintenant', nf(S.auMin), `${nf(S.bloqMin)} sans la Buy Box`)}
-            ${tuile('Au maximum · maintenant', nf(S.auMax), `${nf(S.bloqMax)} avec la Buy Box au-dessus`)}
+            ${tuile('Au plancher · maintenant', nf(S.auMin), `${nf(S.bloqMin)} offre(s) dont le plancher dépasse la Buy Box`)}
+            ${tuile('Au maximum · maintenant', nf(S.auMax), `${nf(S.bloqMax)} offre(s) dont le maximum est sous la Buy Box`)}
         </div>
         <div class="rep-tuiles deux">
             ${tuile('Vrai taux de Buy Box · maintenant', S.vrai != null ? pct(S.gagne, S.peut) + ' %' : '—', `${pct(S.gagne)} % de toutes les offres · ${nf(S.bloqMin)} bloquée(s) par le plancher · ${nf(S.bloqMax)} par le maximum`, 'fort')}
