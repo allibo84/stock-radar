@@ -1474,6 +1474,28 @@
         body.mode-panneau .container { padding: 8px !important; margin: 0 !important; max-width: none !important; }
         body.mode-panneau #scan-achat .section-header h2 { font-size: 16px; margin: 0; }
         body.mode-panneau .scan-sa-grille span { font-size: 15px; }
+        .scan-rapide { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font-size: 13px; }
+        .scan-rapide-prix { display: flex; gap: 4px; flex-wrap: wrap; }
+        .scan-rapide button { border: 1px solid var(--border-color, #d1d5db); background: var(--card-bg); color: inherit; border-radius: 999px; padding: 5px 10px; font-size: 13px; cursor: pointer; min-height: 32px; }
+        .scan-rapide button[data-calc="btnmax"] { border-color: #0284c7; color: #0284c7; }
+        .scan-rapide input { width: 46px; text-align: right; border: 1px solid var(--border-color, #d1d5db); border-radius: 6px; padding: 4px; background: var(--card-bg); color: inherit; font-size: 14px; }
+        .scan-rapide small { flex-basis: 100%; opacity: .85; }
+        .scan-fbm { margin-top: 8px; font-size: 13px; padding: 6px 10px; border: 1px dashed var(--border-color, #cbd5e1); border-radius: 8px; }
+        .scan-fbm:empty { display: none; }
+        .scan-fbm input { width: 44px; text-align: right; border: 1px solid var(--border-color, #d1d5db); border-radius: 6px; padding: 2px 4px; background: var(--card-bg); color: inherit; }
+        .scan-fbm .pos, .scan-lot-table .pos { color: var(--success); } .scan-fbm .neg, .scan-lot-table .neg { color: var(--danger); }
+        .scan-bbpart { margin-top: 10px; font-size: 13px; }
+        .scan-bbbarre { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 4px 0; background: var(--border-color, #e5e7eb); }
+        .scan-bbpart .amz { background: #f59e0b; } .scan-bbpart .moi { background: #2563eb; } .scan-bbpart .c0 { background: #16a34a; } .scan-bbpart .c1 { background: #0d9488; } .scan-bbpart .c2 { background: #7c3aed; } .scan-bbpart .c3 { background: #64748b; }
+        .scan-bblegende { display: flex; flex-wrap: wrap; gap: 4px 12px; } .scan-bblegende i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+        .scan-lot summary { cursor: pointer; }
+        .scan-lot-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; font-size: 13px; }
+        .scan-lot-form select { max-width: 180px; }
+        .scan-lot-progres { height: 8px; border-radius: 4px; background: var(--border-color, #e5e7eb); overflow: hidden; margin-top: 10px; } .scan-lot-progres > div { height: 100%; background: var(--primary, #2d6a2d); transition: width .3s; }
+        .scan-lot-table tr { cursor: pointer; } .scan-lot-table tbody tr:hover { background: rgba(0,0,0,.04); }
+        .scan-lot-table th { white-space: normal !important; min-width: 180px; font-weight: 500; } .scan-lot-table small { display: block; font-size: 11px; opacity: .7; }
+        .scan-lot-table tr.v-ko, .scan-lot-table tr.v-neutre { opacity: .6; }
+        body.mode-panneau #scan-lot { display: none; }
         .scan-verdict { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
         .scan-verdict strong { font-size: 17px; }
         .scan-verdict.ok { background: #dcfce7; color: #166534; } .scan-verdict.alerte { background: #fef3c7; color: #92400e; }
@@ -2339,6 +2361,12 @@
                         <div class="scan-achat-viseur" aria-hidden="true"></div>
                         <div class="kpi-sous" id="scan-achat-camera-info">Visez le code-barres du produit</div>
                     </div>
+                    <details class="emp-panneau scan-lot" id="scan-lot" style="margin-top:8px;">
+                        <summary><strong>📂 Analyser un fichier fournisseur</strong> <span class="kpi-sous">Excel ou CSV avec les EAN (ou ASIN) et les prix : tout est chiffré d'un coup.</span></summary>
+                        <label class="scan-button" style="cursor:pointer;display:inline-flex;margin-top:8px;"><span>Choisir un fichier</span><input type="file" accept=".xlsx,.xls,.csv,.txt" style="display:none;" onchange="chargerFichierLot(this)"></label>
+                        <div id="scan-lot-reglages"></div>
+                        <div id="scan-lot-resultat"></div>
+                    </details>
                     <div id="scan-achat-memo" style="max-width:760px;"></div>
                     <div id="scan-achat-resultat" style="margin-top:12px;max-width:760px;"></div>
                 </div>
@@ -3054,7 +3082,7 @@
     <script src="app-stock-fiches.js?v=20261210-10"></script>
     <script src="app-menu.js?v=20261209-4"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
-    <script src="app-amazon-plus.js?v=20261212-9"></script>
+    <script src="app-amazon-plus.js?v=20261212-10"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="app-repricer.js?v=20261209-10"></script>
     <script src="auth.js?v=20261209-3"></script>

@@ -548,16 +548,83 @@ async function scan(t: string, code: string) {
   if ((kp as any).erreur) res.forEach(x => x.keepa = { erreur: (kp as any).erreur });
   else res.forEach(x => x.keepa = (kp as any)[x.asin] || null);
   // Petit graphique Keepa (90 jours : Buy Box, Amazon, neuf, classement), renvoyé en image pour ne jamais exposer la clé
+  res.forEach(x => (x.keepa?.bb_partage || []).forEach((b: any) => { b.moi = !!moi && b.v === moi; delete b.v; }));
   if (!(kp as any).erreur) await Promise.all(res.map(async x => { x.keepa_graph = await graphiqueKeepa(x.asin).catch(() => null); }));
   return { code, trouves: items.length, produits: res, keepa_jetons: (kp as any)._jetons ?? null };
 }
 
+// ───────── Analyse d'un fichier fournisseur : 20 codes par appel (EAN, UPC ou ASIN), données compactes ─────────
+async function scanLot(t: string, codes: string[], avecKeepa: boolean) {
+  codes = [...new Set((codes || []).map(c => String(c || '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '')).filter(Boolean))].slice(0, 20);
+  if (!codes.length) return { lignes: [] };
+  const type = (c: string) => /^B0[A-Z0-9]{8}$/.test(c) ? 'ASIN' : c.length === 12 ? 'UPC' : /^\d{8,14}$/.test(c) ? 'EAN' : '';
+  const parCode = new Map<string, any>();
+  for (const ty of ['EAN', 'UPC', 'ASIN']) {
+    const lot = codes.filter(c => type(c) === ty);
+    if (!lot.length) continue;
+    try {
+      const j = await sp(t, `/catalog/2022-04-01/items?identifiers=${lot.join(',')}&identifiersType=${ty}&marketplaceIds=${FR}&includedData=summaries,salesRanks,identifiers,images&pageSize=20`);
+      for (const it of j.items || []) {
+        const ids = ((it.identifiers || [])[0]?.identifiers || []).map((x: any) => String(x.identifier || '').replace(/^0+/, ''));
+        const sr = (it.salesRanks || [])[0] || {}, rg = (sr.displayGroupRanks || [])[0] || (sr.classificationRanks || [])[0];
+        const s = (it.summaries || [])[0] || {};
+        const img = ((it.images || [])[0]?.images || []).find((x: any) => x.variant === 'MAIN');
+        const x = { asin: it.asin, titre: s.itemName || '', marque: s.brand || '', image: img?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '' };
+        for (const c of lot) {
+          if (!(ty === 'ASIN' ? c === it.asin : ids.includes(c.replace(/^0+/, '')))) continue;
+          const av = parCode.get(c);      // plusieurs fiches pour un même code : on garde la mieux classée
+          if (!av || (x.rang != null && (av.rang == null || x.rang < av.rang))) parCode.set(c, { ...x, nb_fiches: (av?.nb_fiches || 0) + 1 }); else av.nb_fiches++;
+        }
+      }
+    } catch (e) { for (const c of lot) if (!parCode.has(c)) parCode.set(c, { erreur: (e as Error).message.slice(0, 120) }); }
+    await pause(600);
+  }
+  const asins = [...new Set([...parCode.values()].map(x => x.asin).filter(Boolean))];
+  const info = new Map<string, any>();
+  if (asins.length) {
+    const moi = await idVendeur(t).catch(() => '');
+    try {
+      const j = await sp(t, '/batches/products/pricing/v0/itemOffers', { method: 'POST', body: JSON.stringify({ requests: asins.map(a => ({ uri: `/products/pricing/v0/items/${a}/offers`, method: 'GET', MarketplaceId: FR, ItemCondition: 'New', CustomerType: 'Consumer' })) }) });
+      for (const rep of j.responses || []) {
+        const p = rep?.body?.payload; if (!p?.ASIN) continue;
+        const of = p.Offers || [], bb = of.find((q: any) => q.IsBuyBoxWinner), fba = of.filter((q: any) => q.IsFulfilledByAmazon);
+        info.set(p.ASIN, { buybox: bb ? prixOffre(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null), buybox_amazon: bb ? AMAZON_IDS.has(bb.SellerId) : false,
+          nb_offres: (p.Summary?.NumberOfOffers || []).reduce((s: number, q: any) => s + (q.OfferCount || 0), 0) || of.length, nb_fba: fba.length,
+          prix_min_fba: fba.map(prixOffre).sort((a: number, b: number) => a - b)[0] ?? null, amazon: of.some((q: any) => AMAZON_IDS.has(q.SellerId)),
+          deja_vendeur: !!of.find((q: any) => q.MyOffer || (moi && q.SellerId === moi)) });
+      }
+    } catch (e) { asins.forEach(a => info.set(a, { erreur_offres: (e as Error).message.slice(0, 120) })); }
+    const dem = asins.map(a => ({ a, prix: info.get(a)?.buybox || info.get(a)?.prix_min_fba })).filter(d => d.prix > 0);
+    if (dem.length) {
+      try {
+        const f = await sp(t, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(dem.map((d, k) => ({ IdType: 'ASIN', IdValue: d.a, FeesEstimateRequest: { MarketplaceId: FR, IsAmazonFulfilled: true, Identifier: 'lot' + k, PriceToEstimateFees: { ListingPrice: { CurrencyCode: 'EUR', Amount: d.prix } } } }))) });
+        (Array.isArray(f) ? f : []).forEach((r: any, k: number) => {
+          const est = r?.FeesEstimate; if (r?.Status !== 'Success' || !est) return;
+          const fba = (est.FeeDetailList || []).filter((q: any) => /FBA/i.test(q.FeeType || '')).reduce((s: number, q: any) => s + (q.FinalFee?.Amount || 0), 0);
+          Object.assign(info.get(dem[k].a), { frais_prix: dem[k].prix, frais: est.TotalFeesEstimate?.Amount ?? null, frais_fba: fba });
+        });
+      } catch (e) { /* frais indisponibles : la ligne reste sans bénéfice */ }
+    }
+    if (moi) for (const a of asins) {
+      try { const r = await sp(t, `/listings/2021-08-01/restrictions?asin=${a}&sellerId=${moi}&marketplaceIds=${FR}&conditionType=new_new`); info.get(a).vente = (r.restrictions || []).length ? 'restreint' : 'autorise'; }
+      catch (_e) { if (info.get(a)) info.get(a).vente = 'inconnu'; }
+      await pause(220);
+    }
+    if (avecKeepa) {
+      const kp: any = await keepa(asins, false, false).catch(() => ({}));   // sans l'option Buy Box : 1 jeton par produit
+      for (const a of asins) if (kp[a] && info.get(a)) info.get(a).keepa = { mois: kp[a].mois, baisses30: kp[a].baisses30, amazon_vend: kp[a].amazon_vend };
+      (info as any).jetons = kp._jetons ?? null;
+    }
+  }
+  return { lignes: codes.map(c => { const x = parCode.get(c); return x ? { code: c, ...x, ...(x.asin ? info.get(x.asin) || {} : {}) } : { code: c, introuvable: true }; }), keepa_jetons: (info as any).jetons ?? null };
+}
+
 // ───────── Keepa : « X achetés le mois dernier » d'Amazon, baisses de classement (≈ ventes), moyennes 90 jours ─────────
-async function keepa(asins: string[], historique = false) {
+async function keepa(asins: string[], historique = false, avecBuyBox = true) {
   const cle = Deno.env.get('KEEPA_API_KEY');
   if (!cle) return { erreur: 'cle_absente' };
   if (!asins.length) return {};
-  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asins.join(',')}&stats=${historique ? 180 : 90}&history=0&buybox=1`);
+  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asins.join(',')}&stats=${historique ? 180 : 90}&history=0${avecBuyBox ? '&buybox=1' : ''}`);
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim() };
   const out: any = { _jetons: j.tokensLeft ?? null };
@@ -587,6 +654,10 @@ async function keepa(asins: string[], historique = false) {
       const bbs = st.buyBoxStats || {};
       const amz = ['A1X6FK5RDHNB96', 'A3JWKAKR8XB7XF'].map(id => bbs[id]?.percentageWon).find(v => typeof v === 'number');
       out[p.asin].amazon_bb90 = typeof amz === 'number' ? amz : null;
+      // Partage de la Buy Box sur 90 jours : part de chaque vendeur (les 6 premiers)
+      out[p.asin].bb_partage = Object.entries(bbs as Record<string, any>).filter(([, x]) => typeof x?.percentageWon === 'number' && x.percentageWon >= 1)
+        .sort((a, b) => b[1].percentageWon - a[1].percentageWon).slice(0, 6)
+        .map(([id, x]) => ({ v: id, pc: Math.round(x.percentageWon), fba: !!x.isFBA, amz: AMAZON_IDS.has(id), prix: typeof x.avgPrice === 'number' && x.avgPrice > 0 ? x.avgPrice / 100 : null }));
     }
   }
   return out;
@@ -664,6 +735,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'keepa_stock') return json(await keepaStock());
     if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1'));
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
+    if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || [], c.keepa !== false)); }
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }

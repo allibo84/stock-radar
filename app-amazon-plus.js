@@ -238,7 +238,7 @@ async function lancerScanAchat() {
     if (error && !msg) { try { msg = (await error.context?.json())?.erreur || error.message; } catch (e) { msg = error.message; } }
     if (/NOT_FOUND|not found/i.test(msg)) { scanResultat = { code, trouves: 0, produits: [] }; afficherScanAchat(); return; }
     if (error || data?.erreur) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">${escapeHtml(msg || 'Erreur')}</p>`; return; }
-    scanResultat = data; scanPrixVente = {}; scanQte = {};
+    scanResultat = data; scanPrixVente = {}; scanQte = {}; scanDernierVerdict = '';
     afficherScanAchat();
     noterScan(data);
     inp.select();
@@ -248,24 +248,30 @@ const PAYS_SCAN_NOMS = { FR: 'France', DE: 'Allemagne', ES: 'Espagne', IT: 'Ital
 const TAXE_NUM_SCAN = { FR: 1.03, IT: 1.03, ES: 1.03, DE: 1 };       // taxe sur les services numériques ajoutée aux frais
 let scanPrixVente = {};                                                // prix de vente saisi à la main, par ASIN
 const roiCibleScan = () => parseFloat(typeof reglageRenta === 'function' ? reglageRenta('scan-roi', '30') : '30') || 30;
-function coutScanTtc() {
+let scanRemise = 0, scanLot = {};                                    // remise en % (gardée d'un scan à l'autre), lot de N par ASIN
+const lotScan = (p) => (p && scanLot[p.asin]) || 1;
+// Coût TTC d'une unité vendue sur Amazon : prix saisi, remise déduite, multiplié par la taille du lot
+function coutScanTtc(p) {
     const v = parseFloat(String(document.getElementById('scan-achat-cout')?.value || '').replace(',', '.')) || 0;
     const ht = document.getElementById('scan-achat-cout-type')?.value === 'ht';
     const ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
-    return ht ? v * (1 + ta) : v;
+    return (ht ? v * (1 + ta) : v) * (1 - Math.min(95, Math.max(0, scanRemise)) / 100) * lotScan(p);
 }
+const portFbmScan = () => { const v = parseFloat(typeof reglageRenta === 'function' ? reglageRenta('scan-port-fbm', '5') : '5'); return isFinite(v) && v >= 0 ? v : 5; };
 // Bénéfice au prix p dans un pays : frais du barème Amazon (part fixe FBA + commission proportionnelle au prix)
-function calculScan(p, pays, prix, cout) {
+function calculScan(p, pays, prix, cout, fbm = false) {
     const d = (p.pays || {})[pays] || (pays === 'FR' ? { frais: p.frais, frais_fba: p.frais_fba, frais_prix: p.frais_prix } : null);
     if (!d || d.frais == null || !(d.frais_prix > 0) || !(prix > 0)) return null;
-    const fba = d.frais_fba || 0, taux = Math.max(0, (d.frais - fba) / d.frais_prix);
+    // FBM : pas de frais d'expédition Amazon, mais votre port (TTC, ramené HT si la TVA est suivie)
+    const taux = Math.max(0, (d.frais - (d.frais_fba || 0)) / d.frais_prix), fba = fbm ? 0 : (d.frais_fba || 0);
     const tvaOk = typeof tvaDansBenefice === 'function' && tvaDansBenefice();
     const ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
     const tv = (typeof tauxTva === 'function' ? tauxTva(pays) : 20) / 100;
     const recup = typeof tvaFraisRecuperable === 'function' && tvaFraisRecuperable();
     const m = 1.2 * (TAXE_NUM_SCAN[pays] || 1);
+    const port = fbm ? portFbmScan() / (tvaOk ? 1.2 : 1) : 0;
     const ben = (px, c) => {
-        const frais = (fba + taux * px) * m;
+        const frais = (fba + taux * px) * m + port;
         const tva = tvaOk ? px * tv / (1 + tv) - c * ta / (1 + ta) - (recup ? (fba + taux * px) * 0.2 : 0) : 0;
         return { frais, tva, benef: px - c - frais - tva };
     };
@@ -389,8 +395,8 @@ function noterScan(d) {
 function garderScan(i) {
     const p = scanResultat?.produits?.[i]; if (!p) return;
     const l = lireMemoScan('sr-scan-liste');
-    const c = calculScan(p, 'FR', prixVenteScan(p), coutScanTtc());
-    const x = { code: scanResultat.code, asin: p.asin, titre: p.titre.slice(0, 80), image: p.image, cout: coutScanTtc() || null, qte: qteScan(p), prix: prixVenteScan(p) || null, benef: c && coutScanTtc() > 0 ? Math.round(c.benef * 100) / 100 : null, t: Date.now() };
+    const c = calculScan(p, 'FR', prixVenteScan(p), coutScanTtc(p));
+    const x = { code: scanResultat.code, asin: p.asin, titre: p.titre.slice(0, 80), image: p.image, cout: coutScanTtc(p) || null, qte: qteScan(p), prix: prixVenteScan(p) || null, benef: c && coutScanTtc(p) > 0 ? Math.round(c.benef * 100) / 100 : null, t: Date.now() };
     const k = l.findIndex(y => y.asin === p.asin);
     if (k >= 0) l.splice(k, 1); else l.unshift(x);
     ecrireMemoScan('sr-scan-liste', l.slice(0, 100), true);
@@ -398,7 +404,7 @@ function garderScan(i) {
     const b = document.querySelector(`.scan-sa[data-i="${i}"] .garder`); if (b) b.textContent = k >= 0 ? '☆ Garder' : '★ Gardé';
     toastInfo('Liste à acheter', k >= 0 ? 'Retiré de la liste' : 'Ajouté à la liste');
 }
-function rescannerMemo(code) { const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat(); } }
+function rescannerMemo(code) { const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat().then(() => document.getElementById('scan-achat-resultat')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } }
 function viderMemoScan(cle) { ecrireMemoScan(cle, [], cle === 'sr-scan-liste'); afficherMemoScan(); }
 function afficherMemoScan() {
     const z = document.getElementById('scan-achat-memo'); if (!z) return;
@@ -451,6 +457,12 @@ function afficherScanAchat() {
             </header>
             <div class="scan-verdict" data-calc="verdict"></div>
             ${chezVous}
+            <div class="scan-rapide">
+                <div class="scan-rapide-prix">${[5, 10, 15, 20, 30, 50].map(v => `<button type="button" onclick="majCoutScan('${v}')">${v} €</button>`).join('')}<button type="button" data-calc="btnmax" onclick="mettrePrixMaxScan(${i})" title="Mettre le prix d'achat maximum pour le ROI visé">= max</button></div>
+                <label>Remise <input type="text" inputmode="decimal" class="scan-remise" value="${scanRemise || ''}" placeholder="0" oninput="majRemiseScan(this.value)" aria-label="Remise en pourcentage"> %</label>
+                <label title="La fiche Amazon vend un lot : le prix saisi est celui d'une pièce">Lot de <input type="text" inputmode="numeric" value="${lotScan(p) > 1 ? lotScan(p) : ''}" placeholder="1" oninput="majLotScan(${i}, this.value)" aria-label="Nombre de pièces dans le lot Amazon"></label>
+                <small data-calc="coutreel"></small>
+            </div>
             <div class="scan-sa-grille">
                 <div class="c2 ${elig[0]}"><b>Éligible</b><span>${elig[1]}</span></div>
                 <div class="${alertes.length ? 'alerte' : 'ok'}"><b>Alertes</b><span>${alertes.length ? alertes.map(a => `<i title="${escapeHtml(a.texte)}">${lettres[a.code] || '!'}</i>`).join('') : 'Aucune'}</span></div>
@@ -468,10 +480,15 @@ function afficherScanAchat() {
                 <div class="info"><b>Écoulement</b><span data-calc="ecoul">—</span><small data-calc="ecoulsous"></small></div>
                 <div class="info"><b>Seuil</b><span data-calc="seuil">—</span><small data-calc="detail"></small></div>
             </div>
+            <div class="scan-fbm" data-calc="fbm"></div>
             <details class="scan-sa-bloc" data-calc-open="risques"><summary>Risques <span data-calc="risquesresume"></span></summary><ul class="scan-risques" data-calc="risques"></ul></details>
             <details class="scan-sa-bloc" open><summary>Offres en France · ${nf(p.nb_offres)} vendeur(s) dont ${nf(p.nb_fba)} FBA${p.deja_vendeur ? ' · <strong>vous le vendez déjà</strong>' : ''}</summary>
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${eur(p.buybox)}</strong>${p.buybox_fba != null ? ` <span class="kpi-sous">${fr.buybox_amazon ? 'Amazon' : p.buybox_fba ? 'FBA' : 'FBM'}</span>` : ''}</dd><dt>FBA le moins cher</dt><dd>${eur(p.prix_min_fba)}</dd><dt>FBM le moins cher</dt><dd>${eur(p.prix_min_fbm)}</dd></dl>
-                ${offres ? `<div class="scan-offres">${offres}</div>` : ''}</details>
+                ${offres ? `<div class="scan-offres">${offres}</div>` : ''}
+                ${(k.bb_partage || []).length ? `<div class="scan-bbpart"><b>Partage de la Buy Box sur 90 j</b>
+                    <div class="scan-bbbarre">${k.bb_partage.map((b, n) => `<span class="${b.amz ? 'amz' : b.moi ? 'moi' : 'c' + (n % 4)}" style="flex:${b.pc}" title="${b.amz ? 'Amazon' : b.moi ? 'Vous' : 'Vendeur ' + (b.fba ? 'FBA' : 'FBM')} : ${b.pc} %"></span>`).join('')}</div>
+                    <div class="scan-bblegende">${k.bb_partage.map((b, n) => `<span><i class="${b.amz ? 'amz' : b.moi ? 'moi' : 'c' + (n % 4)}"></i>${b.amz ? 'Amazon' : b.moi ? 'Vous' : (b.fba ? 'FBA' : 'FBM')} <b>${b.pc} %</b>${b.prix ? ` <small>${eur(b.prix)}</small>` : ''}</span>`).join('')}</div>
+                    <small>${(() => { const n = k.bb_partage.filter(b => !b.amz && b.pc >= 10).length, a = k.bb_partage.find(b => b.amz); return (a && a.pc >= 60 ? 'Amazon garde presque toute la Buy Box : difficile à prendre.' : n >= 2 ? `Buy Box partagée entre ${n} vendeurs : vous pouvez en prendre une part.` : n === 1 ? 'Un seul vendeur tient la Buy Box.' : ''); })()}</small></div>` : ''}</details>
             ${p.keepa_graph ? `<details class="scan-sa-bloc" open><summary>Graphique Keepa</summary>
                 <div class="scan-graph-jours">${[30, 90, 180, 365].map(j => `<button type="button" class="${j === 90 ? 'actif' : ''}" onclick="changerGraphKeepa(${i}, ${j}, this)">${j === 365 ? '1 an' : j + ' j'}</button>`).join('')}</div>
                 <img class="scan-graph" src="${p.keepa_graph}" alt="Historique Keepa : Buy Box, Amazon, prix neuf et classement" onclick="openKeepa('${escapeHtml(p.asin)}')"></details>` : ''}
@@ -491,12 +508,12 @@ function afficherScanAchat() {
 // Mise à jour des seuls chiffres calculés (la saisie garde le curseur)
 function majCalculsScan() {
     const d = scanResultat; if (!d || !d.produits) return;
-    const cout = coutScanTtc();
     const pc = (x) => isFinite(x) ? Math.round(x * 100) + ' %' : '—';
     const eur = (n) => n == null || !isFinite(n) ? '—' : fmtEur(n);
     const roiCible = roiCibleScan() / 100;
     document.querySelectorAll('#scan-achat-resultat .scan-sa').forEach(el => {
         const p = d.produits[+el.dataset.i]; if (!p) return;
+        const cout = coutScanTtc(p);
         const k = p.keepa || {}, h = k.histo || {}, fr = (p.pays || {}).FR || {};
         const c = calculScan(p, 'FR', prixVenteScan(p), cout);
         const set = (key, v) => { const x = el.querySelector(`[data-calc="${key}"]`); if (x) x.innerHTML = v; };
@@ -510,6 +527,11 @@ function majCalculsScan() {
         set('qteconseil', conseil != null ? `conseillé : ${conseil}` : '');
         set('ecoul', jours != null ? `≈ ${jours} j` : '—');
         set('ecoulsous', part > 0 ? `${String(Math.round(part * 10) / 10).replace('.', ',')} ventes/mois pour vous${cv.total + cv.enRoute ? ` · ${cv.total + cv.enRoute} déjà chez vous` : ''}` : 'ventes inconnues');
+        // Coût réellement compté (remise, lot) et bénéfice en FBM
+        const saisi = parseFloat(String(document.getElementById('scan-achat-cout')?.value || '').replace(',', '.')) || 0;
+        set('coutreel', saisi > 0 && (scanRemise > 0 || lotScan(p) > 1) ? `coût compté : <b>${eur(cout)}</b> TTC${lotScan(p) > 1 ? ` (${lotScan(p)} pièces)` : ''}` : '');
+        const m = calculScan(p, 'FR', prixVenteScan(p), cout, true);
+        set('fbm', m ? `<span>En FBM (vous expédiez, port <input type="text" inputmode="decimal" value="${String(portFbmScan()).replace('.', ',')}" onchange="setReglageRenta('scan-port-fbm', parseFloat(this.value.replace(',', '.')) || 0); majCalculsScan();" aria-label="Frais de port FBM"> €)</span> ${avecCout ? `<b class="${m.benef >= 0 ? 'pos' : 'neg'}">${m.benef >= 0 ? '+' : ''}${eur(m.benef)}/u</b> · ROI ${pc(m.roi)}${c ? ` · ${m.benef > c.benef ? 'mieux' : 'moins bien'} qu'en FBA (${c.benef >= 0 ? '+' : ''}${eur(c.benef)})` : ''}` : `prix max <b>${eur(m.coutMax)}</b>`}` : '');
         // Calcul
         if (!c) { ['coutmax', 'benef', 'marge', 'roi', 'seuil', 'total'].forEach(x => set(x, '—')); set('detail', 'pas de prix de vente'); set('immo', ''); }
         else {
@@ -564,6 +586,12 @@ function majCalculsScan() {
         }
         const titres = { ok: '✅ Acheter', alerte: '⚠️ À surveiller', ko: '❌ Non', neutre: '🔎 À compléter' };
         set('verdict', `<strong>${titres[v]}</strong><span>${raisons.join(' · ')}</span>`);
+        // Signal sonore et vibration quand le verdict du produit change (rentable / pas rentable)
+        if (+el.dataset.i === 0 && avecCout && scanDernierVerdict !== p.asin + v) {
+            scanDernierVerdict = p.asin + v;
+            if (v === 'ok') { if (typeof playSound === 'function') playSound('ok'); if (navigator.vibrate) navigator.vibrate([60, 40, 60]); }
+            else if (v === 'ko') { if (typeof playSound === 'function') playSound('error'); if (navigator.vibrate) navigator.vibrate(250); }
+        }
         el.querySelector('.scan-verdict').className = 'scan-verdict ' + v;
         // Autres pays
         set('pays', Object.keys(PAYS_SCAN_NOMS).map(cp => {
@@ -573,6 +601,17 @@ function majCalculsScan() {
                 <td>${r && avecCout ? `<strong style="color:${r.benef >= 0 ? 'var(--success)' : 'var(--danger)'}">${r.benef >= 0 ? '+' : ''}${eur(r.benef)}</strong>` : '—'}</td><td>${r && avecCout ? pc(r.roi) : '—'}</td></tr>`;
         }).join(''));
     });
+}
+let scanDernierVerdict = '';
+function majRemiseScan(v) { scanRemise = parseFloat(String(v).replace(',', '.')) || 0; document.querySelectorAll('.scan-remise').forEach(x => { if (x !== document.activeElement) x.value = scanRemise || ''; }); majCalculsScan(); }
+function majLotScan(i, v) { const p = scanResultat?.produits?.[i]; if (!p) return; const n = parseInt(v, 10); if (n > 1) scanLot[p.asin] = n; else delete scanLot[p.asin]; majCalculsScan(); }
+function mettrePrixMaxScan(i) {
+    const p = scanResultat?.produits?.[i]; if (!p) return;
+    const c = calculScan(p, 'FR', prixVenteScan(p), 0); if (!c || !(c.coutMax > 0)) return;
+    // Le prix max est un coût TTC par unité Amazon : on revient au prix saisi (pièce, avant remise, HT si choisi)
+    const ht = document.getElementById('scan-achat-cout-type')?.value === 'ht', ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
+    const v = c.coutMax / lotScan(p) / (1 - Math.min(95, scanRemise) / 100) / (ht ? 1 + ta : 1);
+    majCoutScan(String(Math.floor(v * 100) / 100).replace('.', ','));
 }
 function majQteScan(i, v) { const p = scanResultat?.produits?.[i]; if (!p) return; const n = parseInt(v, 10); if (n > 0) scanQte[p.asin] = n; else delete scanQte[p.asin]; majCalculsScan(); }
 function majCoutScan(v) {
@@ -585,7 +624,7 @@ function majPrixScan(i, v) { const p = scanResultat?.produits?.[i]; if (!p) retu
 // « + Achat » : ouvre le formulaire de nouvel achat avec le produit et le prix saisis
 function acheterDepuisScan(i) {
     const p = scanResultat?.produits?.[i]; if (!p) return;
-    const code = scanResultat.code, cout = coutScanTtc();
+    const code = scanResultat.code, cout = coutScanTtc(p);
     allerNouvelAchat();
     setTimeout(() => {
         const mettre = (id, v) => { const x = document.getElementById(id); if (x && v != null && v !== '') { x.value = v; x.dispatchEvent(new Event('input', { bubbles: true })); x.dispatchEvent(new Event('change', { bubbles: true })); } };
@@ -715,4 +754,136 @@ function blocVentesScan(p) {
     }
     if (moi) lignes.push(`<dt>Mes ventes</dt><dd><strong>${moi.n30}</strong> en 30 j · ${moi.n90} en 90 j</dd>`);
     return `<div class="fiche-bloc"><div class="fiche-titre">Ventes</div><dl class="fiche-dl">${lignes.join('')}</dl>${k.amazon_vend ? '<div class="fiche-sous" style="color:var(--warning,#b45309)">⚠ Amazon est vendeur sur ce produit</div>' : ''}</div>`;
+}
+
+// ───────── Analyse d'un fichier fournisseur (liste d'EAN / ASIN avec les prix) ─────────
+let lotFichier = null;          // { lignes: tableau brut, entete: index de la ligne d'en-tête, colonnes: [noms] }
+let lotResultats = [], lotEnCours = false, lotStop = false;
+const nombreLot = (v) => { if (typeof v === 'number') return v; const n = parseFloat(String(v ?? '').replace(/\s|€|eur/gi, '').replace(',', '.')); return isFinite(n) ? n : NaN; };
+const codeLot = (v) => { const c = String(v ?? '').trim().toUpperCase().replace(/[^0-9A-Z]/g, ''); return /^B0[A-Z0-9]{8}$/.test(c) || /^\d{8,14}$/.test(c) ? c : ''; };
+async function chargerFichierLot(input) {
+    const f = input.files && input.files[0]; if (!f) return;
+    const z = document.getElementById('scan-lot-reglages');
+    try {
+        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        const lignes = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true }).filter(l => l.some(c => String(c).trim() !== ''));
+        if (!lignes.length) throw new Error('fichier vide');
+        // Ligne d'en-tête : la première des 15 qui contient un mot « code » et qui est surtout du texte
+        let entete = lignes.slice(0, 15).findIndex(l => l.some(c => /ean|gtin|barcode|code.?barre|upc|asin/i.test(String(c))) && l.filter(c => typeof c === 'string' && c.trim()).length >= 2);
+        const donnees = lignes.slice(entete + 1), nbCol = Math.max(...lignes.slice(0, 50).map(l => l.length));
+        const colonnes = Array.from({ length: nbCol }, (_, i) => entete >= 0 && String(lignes[entete][i] || '').trim() ? String(lignes[entete][i]).trim() : 'Colonne ' + XLSX.utils.encode_col(i));
+        const ech = donnees.slice(0, 200), taux = (i, test) => ech.filter(l => test(l[i])).length / Math.max(1, ech.length);
+        const meilleur = (score) => { let b = -1, s = 0; for (let i = 0; i < nbCol; i++) { const x = score(i); if (x > s) { s = x; b = i; } } return b; };
+        const cCode = meilleur(i => taux(i, v => !!codeLot(v)) + (/ean|gtin|barcode|code.?barre|asin|upc/i.test(colonnes[i]) ? 0.3 : 0));
+        const cPrix = meilleur(i => i === cCode ? 0 : (taux(i, v => nombreLot(v) > 0 && nombreLot(v) < 5000 && !codeLot(v)) > 0.5 ? 0.3 : 0) + (/prix|price|tarif|cost|co[uû]t|net|p\.?a\.?\b|ht\b|unit/i.test(colonnes[i]) ? 0.6 : 0) - (/public|pvc|rrp|conseill|retail|msrp|stock|qt|quant|colis|pcb/i.test(colonnes[i]) ? 0.7 : 0));
+        const cQte = meilleur(i => i === cCode || i === cPrix ? 0 : (/stock|qt[ée]|quant|dispo/i.test(colonnes[i]) ? 1 : 0));
+        lotFichier = { lignes: donnees, colonnes, nom: f.name };
+        const sel = (id, lib, choisi, vide) => `<label>${lib} <select id="${id}" class="search-input">${vide ? '<option value="-1">—</option>' : ''}${colonnes.map((c, i) => `<option value="${i}"${i === choisi ? ' selected' : ''}>${escapeHtml(c.slice(0, 30))}</option>`).join('')}</select></label>`;
+        z.innerHTML = `<div class="scan-lot-form">${sel('scan-lot-col-code', 'Code (EAN / ASIN)', cCode)}${sel('scan-lot-col-prix', 'Prix d\'achat', cPrix)}${sel('scan-lot-col-qte', 'Quantité dispo', cQte, true)}
+            <label>Prix <select id="scan-lot-ht" class="search-input"><option value="ht">HT</option><option value="ttc">TTC</option></select></label>
+            <label>Remise <input type="text" id="scan-lot-remise" class="search-input" inputmode="decimal" placeholder="0" style="width:60px;"> %</label>
+            <label title="1 jeton Keepa par produit"><input type="checkbox" id="scan-lot-keepa" checked> Ventes estimées (Keepa)</label>
+            <button type="button" class="scan-button" onclick="analyserFichierLot()">Analyser ${donnees.length} ligne(s)</button></div>
+            <p class="kpi-sous">${escapeHtml(f.name)} · ${donnees.length} lignes · environ ${Math.max(1, Math.ceil(donnees.length / 20 * 14 / 60))} min (Amazon limite la vitesse : 20 produits toutes les 12 secondes)</p>`;
+    } catch (e) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">Fichier illisible : ${escapeHtml(e.message)}</p>`; }
+    input.value = '';
+}
+async function analyserFichierLot() {
+    if (lotEnCours || !lotFichier) return;
+    const val = (id) => document.getElementById(id);
+    const cCode = +val('scan-lot-col-code').value, cPrix = +val('scan-lot-col-prix').value, cQte = +val('scan-lot-col-qte').value;
+    const ht = val('scan-lot-ht').value === 'ht', remise = Math.min(95, Math.max(0, nombreLot(val('scan-lot-remise').value) || 0)), avecKeepa = val('scan-lot-keepa').checked;
+    const ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
+    const vus = new Map();
+    lotFichier.lignes.forEach(l => {
+        const code = codeLot(l[cCode]), prix = nombreLot(l[cPrix]);
+        if (!code || !(prix > 0) || vus.has(code)) return;
+        vus.set(code, { code, saisi: prix, cout: prix * (ht ? 1 + ta : 1) * (1 - remise / 100), dispo: cQte >= 0 ? nombreLot(l[cQte]) : NaN });
+    });
+    const liste = [...vus.values()].slice(0, 2000);
+    const z = document.getElementById('scan-lot-resultat');
+    if (!liste.length) { z.innerHTML = '<p class="kpi-sous" style="color:var(--danger)">Aucune ligne avec un code valide et un prix. Vérifiez les colonnes choisies.</p>'; return; }
+    lotEnCours = true; lotStop = false; lotResultats = [];
+    const debut = Date.now();
+    for (let i = 0; i < liste.length && !lotStop; i += 20) {
+        const tranche = liste.slice(i, i + 20), t0 = Date.now();
+        const reste = Math.ceil((liste.length - i) / 20) * 13;
+        z.innerHTML = `<div class="scan-lot-progres"><div style="width:${Math.round(i / liste.length * 100)}%"></div></div><p class="kpi-sous">${i} / ${liste.length} produits analysés · reste ≈ ${reste > 90 ? Math.ceil(reste / 60) + ' min' : reste + ' s'} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${lotResultats.length ? ` · ${lotResultats.filter(x => x.verdict === 'ok').length} rentable(s) pour l'instant` : ''}</p>`;
+        let data = null, erreur = '';
+        for (let essai = 0; essai < 2 && !data; essai++) {
+            const r = await sb.functions.invoke('spapi-plus?action=scan_lot&compte=' + compteAmazon(), { body: { codes: tranche.map(x => x.code), keepa: avecKeepa } });
+            if (r.data && r.data.lignes) data = r.data; else { erreur = r.data?.erreur || r.error?.message || 'erreur'; await new Promise(ok => setTimeout(ok, 8000)); }
+        }
+        const parCode = new Map((data?.lignes || []).map(x => [x.code, x]));
+        tranche.forEach(x => lotResultats.push(evaluerLigneLot({ ...x, ...(parCode.get(x.code) || { erreur: erreur || 'sans réponse' }) })));
+        const attente = 11500 - (Date.now() - t0);
+        if (i + 20 < liste.length && !lotStop && attente > 0) await new Promise(ok => setTimeout(ok, attente));
+    }
+    lotEnCours = false;
+    afficherResultatsLot(Math.round((Date.now() - debut) / 1000));
+}
+// Bénéfice, ROI et verdict d'une ligne du fichier (même calcul que la fiche de scan)
+function evaluerLigneLot(x) {
+    const roiCible = roiCibleScan() / 100;
+    const prix = x.buybox || x.prix_min_fba || 0;
+    const c = x.asin && x.frais != null ? calculScan({ pays: { FR: { frais: x.frais, frais_fba: x.frais_fba, frais_prix: x.frais_prix } } }, 'FR', prix, x.cout) : null;
+    const ventes = x.keepa ? (x.keepa.mois || x.keepa.baisses30) : null;
+    const part = ventes != null ? ventes / ((x.nb_fba || 0) + (x.deja_vendeur ? 0 : 1)) : null;
+    let verdict = 'neutre', raison = '';
+    if (x.introuvable || !x.asin) { verdict = 'neutre'; raison = x.erreur || 'pas sur Amazon'; }
+    else if (!c) { raison = 'pas de prix sur Amazon'; }
+    else if (x.vente === 'restreint') { verdict = 'ko'; raison = 'autorisation nécessaire'; }
+    else if (c.benef < 0) { verdict = 'ko'; raison = 'à perte'; }
+    else if (c.roi < roiCible) { verdict = c.roi < roiCible / 2 ? 'ko' : 'alerte'; raison = 'ROI sous l\'objectif'; }
+    else if (x.buybox_amazon) { verdict = 'alerte'; raison = 'Amazon a la Buy Box'; }
+    else if (ventes != null && ventes < 5) { verdict = 'alerte'; raison = 'peu de ventes'; }
+    else { verdict = 'ok'; raison = x.amazon ? 'Amazon vend aussi' : ''; }
+    return { ...x, prix, calc: c, ventes, part, verdict, raison };
+}
+function afficherResultatsLot(duree) {
+    const z = document.getElementById('scan-lot-resultat'); if (!z) return;
+    const eur = (n) => n == null || !isFinite(n) ? '—' : fmtEur(n), pc = (x) => isFinite(x) ? Math.round(x * 100) + ' %' : '—';
+    const tri = document.getElementById('scan-lot-tri')?.value || 'roi', seulOk = document.getElementById('scan-lot-ok')?.checked ?? true;
+    const ordre = { ok: 0, alerte: 1, ko: 2, neutre: 3 };
+    const cle = { roi: x => -(x.calc?.roi ?? -9), benef: x => -(x.calc?.benef ?? -9e9), ventes: x => -(x.ventes ?? -1), total: x => -((x.calc?.benef ?? -9e9) * Math.max(0, x.part ?? 0)), verdict: x => ordre[x.verdict] }[tri];
+    const lignes = lotResultats.filter(x => !seulOk || x.verdict === 'ok' || x.verdict === 'alerte').sort((a, b) => cle(a) - cle(b) || ordre[a.verdict] - ordre[b.verdict]);
+    const trouves = lotResultats.filter(x => x.asin).length, ok = lotResultats.filter(x => x.verdict === 'ok'), al = lotResultats.filter(x => x.verdict === 'alerte').length;
+    const potentiel = ok.reduce((t, x) => t + x.calc.benef * Math.max(1, Math.round(x.part ?? 1)), 0);
+    const ico = { ok: '✅', alerte: '⚠️', ko: '❌', neutre: '—' };
+    z.innerHTML = `<div class="scan-verdict ${ok.length ? 'ok' : 'neutre'}"><strong>${ok.length} produit(s) rentable(s) sur ${lotResultats.length}</strong>
+            <span>${trouves} trouvés sur Amazon · ${al} à surveiller${ok.length ? ` · bénéfice potentiel ≈ ${eur(potentiel)} par mois à votre part du marché` : ''}${duree ? ` · analysé en ${duree > 90 ? Math.round(duree / 60) + ' min' : duree + ' s'}` : ''}</span></div>
+        <div class="scan-lot-form" style="margin-top:8px;">
+            <label>Trier par <select id="scan-lot-tri" class="search-input" onchange="afficherResultatsLot()">${[['roi', 'ROI'], ['benef', 'Bénéfice / u'], ['total', 'Bénéfice / mois'], ['ventes', 'Ventes'], ['verdict', 'Verdict']].map(([v, l]) => `<option value="${v}"${v === tri ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+            <label><input type="checkbox" id="scan-lot-ok" ${seulOk ? 'checked' : ''} onchange="afficherResultatsLot()"> Masquer les ❌ et introuvables</label>
+            <button type="button" class="scan-button export" onclick="exporterLot()">Exporter (Excel)</button>
+            <button type="button" class="scan-button export" onclick="garderRentablesLot()">☆ Garder les ✅</button></div>
+        <div style="overflow-x:auto;"><table class="scan-sa-table scan-lot-table"><thead><tr><th>Produit</th><th></th><th>Achat TTC</th><th>Buy Box</th><th>Bénéf. / u</th><th>ROI</th><th>Prix max</th><th>Ventes / mois</th><th>Vendeurs</th><th>Dispo</th></tr></thead><tbody>
+        ${lignes.slice(0, 500).map(x => `<tr class="v-${x.verdict}" onclick="rescannerMemo('${escapeHtml(x.asin || x.code)}')" title="Ouvrir la fiche complète">
+            <th><span class="scan-lot-titre">${escapeHtml((x.titre || 'Introuvable').slice(0, 60))}</span><small>${escapeHtml(x.code)}${x.asin && x.asin !== x.code ? ' · ' + escapeHtml(x.asin) : ''}${x.nb_fiches > 1 ? ` · ${x.nb_fiches} fiches` : ''}</small></th>
+            <td title="${escapeHtml(x.raison || '')}">${ico[x.verdict]}<small>${escapeHtml(x.raison || '')}</small></td>
+            <td>${eur(x.cout)}</td><td>${x.prix ? eur(x.prix) : '—'}</td>
+            <td>${x.calc ? `<b class="${x.calc.benef >= 0 ? 'pos' : 'neg'}">${x.calc.benef >= 0 ? '+' : ''}${eur(x.calc.benef)}</b>` : '—'}</td><td>${x.calc ? pc(x.calc.roi) : '—'}</td><td>${x.calc ? eur(x.calc.coutMax) : '—'}</td>
+            <td>${x.ventes != null ? (x.keepa.mois ? x.ventes + '+' : '≈ ' + x.ventes) + (x.part != null ? `<small>≈ ${Math.round(x.part)} pour vous</small>` : '') : '—'}</td>
+            <td>${x.nb_offres ?? '—'}${x.nb_fba != null ? `<small>${x.nb_fba} FBA${x.amazon ? ' + AMZ' : ''}</small>` : ''}</td><td>${isFinite(x.dispo) ? x.dispo : '—'}</td></tr>`).join('')}
+        </tbody></table></div>${lignes.length > 500 ? `<p class="kpi-sous">500 premières lignes affichées sur ${lignes.length} : l'export Excel les contient toutes.</p>` : ''}`;
+}
+function exporterLot() {
+    const a2 = (n) => n == null || !isFinite(n) ? '' : Math.round(n * 100) / 100;
+    const lignes = lotResultats.map(x => ({ Code: x.code, ASIN: x.asin || '', Produit: x.titre || '', Marque: x.marque || '', Verdict: { ok: 'Acheter', alerte: 'À surveiller', ko: 'Non', neutre: '' }[x.verdict], Raison: x.raison || '',
+        'Achat TTC': a2(x.cout), 'Buy Box': a2(x.prix), 'Bénéfice / u': a2(x.calc?.benef), 'ROI %': x.calc && isFinite(x.calc.roi) ? Math.round(x.calc.roi * 100) : '', 'Marge %': x.calc ? Math.round(x.calc.marge * 100) : '', 'Prix max TTC': a2(x.calc?.coutMax), 'Frais Amazon': a2(x.calc?.frais),
+        'Ventes / mois': x.ventes ?? '', 'Ventes pour vous / mois': x.part != null ? Math.round(x.part) : '', Classement: x.rang ?? '', Catégorie: x.categorie || '', Vendeurs: x.nb_offres ?? '', 'Vendeurs FBA': x.nb_fba ?? '', 'Amazon vend': x.amazon ? 'oui' : '', Éligible: { autorise: 'oui', restreint: 'autorisation', inconnu: '?' }[x.vente] || '', 'Dispo fournisseur': isFinite(x.dispo) ? x.dispo : '' }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), 'Analyse');
+    XLSX.writeFile(wb, 'Analyse ' + String(lotFichier?.nom || 'fournisseur').replace(/\.[a-z]+$/i, '') + '.xlsx');
+}
+function garderRentablesLot() {
+    const l = lireMemoScan('sr-scan-liste');
+    let n = 0;
+    lotResultats.filter(x => x.verdict === 'ok').forEach(x => {
+        if (l.some(y => y.asin === x.asin)) return;
+        l.unshift({ code: x.code, asin: x.asin, titre: (x.titre || '').slice(0, 80), image: x.image, cout: Math.round(x.cout * 100) / 100, qte: Math.max(1, Math.round((x.part ?? 1) * 1.5)), prix: x.prix, benef: Math.round(x.calc.benef * 100) / 100, t: Date.now() }); n++;
+    });
+    ecrireMemoScan('sr-scan-liste', l.slice(0, 100), true);
+    afficherMemoScan();
+    toastInfo('Liste à acheter', n + ' produit(s) ajouté(s), avec 45 jours de ventes en quantité');
 }
