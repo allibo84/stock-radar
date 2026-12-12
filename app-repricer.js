@@ -987,7 +987,8 @@ function blocSuiviRepricer(toutes) {
     if (F.regle) l = l.filter(d => d.regle && String(d.regle.id) === String(F.regle));
     const q = F.q.trim().toLowerCase();
     if (q) l = l.filter(d => String(d.g.nom || '').toLowerCase().includes(q) || d.asin.toLowerCase().includes(q));
-    l.sort((a, b) => (a.g.nom || '').localeCompare(b.g.nom || '') || a.pays.localeCompare(b.pays));
+    // Les offres qui n'ont pas la Buy Box d'abord, puis par nom ; les produits sans nom à la fin
+    l.sort((a, b) => (a.g.nom ? 0 : 1) - (b.g.nom ? 0 : 1) || (a.o.buybox_moi ? 1 : 0) - (b.o.buybox_moi ? 1 : 0) || (a.g.nom || a.asin).localeCompare(b.g.nom || b.asin) || a.pays.localeCompare(b.pays));
     const pages = Math.max(1, Math.ceil(l.length / F.parPage)); if (F.page > pages) F.page = pages;
     const vue = l.slice((F.page - 1) * F.parPage, F.page * F.parPage);
     const rangee = (k, lib) => `<div class="rep-suivi-filtre"><span>${lib}</span>${filtres[k].map(f => `<button type="button" class="pastille-pays" aria-pressed="${F[k] === f[0]}" onclick="setSuivi('${k}','${f[0]}')">${f[1]}${f[2] ? ` <small>${base.filter(f[2]).length}</small>` : ''}</button>`).join('')}</div>`;
