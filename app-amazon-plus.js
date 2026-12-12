@@ -928,6 +928,8 @@ function blocVentesScan(p) {
 // ───────── Analyse d'un fichier fournisseur (liste d'EAN / ASIN avec les prix) ─────────
 let lotFichier = null;          // { lignes: tableau brut, entete: index de la ligne d'en-tête, colonnes: [noms] }
 let lotResultats = [], lotEnCours = false, lotStop = false;
+const PAYS_LOT_LIB = { FR: ['France', 'fr'], DE: ['Allemagne', 'de'], ES: ['Espagne', 'es'], IT: ['Italie', 'it'] };
+const paysLot = () => (PAYS_LOT_LIB[analyseCourante?.options?.pays] ? analyseCourante.options.pays : 'FR');
 const nombreLot = (v) => { if (typeof v === 'number') return v; const n = parseFloat(String(v ?? '').replace(/\s|€|eur/gi, '').replace(',', '.')); return isFinite(n) ? n : NaN; };
 const codeLot = (v) => { const c = String(v ?? '').trim().toUpperCase().replace(/[^0-9A-Z]/g, ''); return /^B0[A-Z0-9]{8}$/.test(c) || /^\d{8,14}$/.test(c) ? c : ''; };
 async function chargerFichierLot(input) {
@@ -955,6 +957,7 @@ async function chargerFichierLot(input) {
         lotFichier = { lignes: donnees, colonnes, nom: f.name };
         const sel = (id, lib, choisi, vide) => `<label>${lib} <select id="${id}" class="search-input">${vide ? '<option value="-1">—</option>' : ''}${colonnes.map((c, i) => `<option value="${i}"${i === choisi ? ' selected' : ''}>${escapeHtml(c.slice(0, 30))}</option>`).join('')}</select></label>`;
         z.innerHTML = `<div class="scan-lot-form">${sel('scan-lot-col-code', 'Code (EAN / ASIN)', cCode)}${sel('scan-lot-col-prix', 'Prix d\'achat', cPrix)}${sel('scan-lot-col-qte', 'Quantité dispo', cQte, true)}
+            <label>Pays <select id="scan-lot-pays" class="search-input" title="Place de marché Amazon où chercher les offres, les frais et les ventes">${Object.entries(PAYS_LOT_LIB).map(([c, [n]]) => `<option value="${c}">${n}</option>`).join('')}</select></label>
             <label>Prix <select id="scan-lot-ht" class="search-input"><option value="ht">HT</option><option value="ttc">TTC</option></select></label>
             <label>Remise <input type="text" id="scan-lot-remise" class="search-input" inputmode="decimal" placeholder="0" style="width:60px;"> %</label>
             <label title="Keepa n'est interrogé que pour les produits rentables ou à surveiller : 1 jeton chacun"><input type="checkbox" id="scan-lot-keepa" checked> Ventes estimées (Keepa)</label>
@@ -968,7 +971,7 @@ async function analyserFichierLot() {
     if (lotEnCours || !lotFichier) return;
     const val = (id) => document.getElementById(id);
     const cCode = +val('scan-lot-col-code').value, cPrix = +val('scan-lot-col-prix').value, cQte = +val('scan-lot-col-qte').value;
-    const ht = val('scan-lot-ht').value === 'ht', remise = Math.min(95, Math.max(0, nombreLot(val('scan-lot-remise').value) || 0)), avecKeepa = val('scan-lot-keepa').checked, avecBB = avecKeepa && !!document.getElementById('scan-lot-bb')?.checked;
+    const ht = val('scan-lot-ht').value === 'ht', remise = Math.min(95, Math.max(0, nombreLot(val('scan-lot-remise').value) || 0)), avecKeepa = val('scan-lot-keepa').checked, avecBB = avecKeepa && !!document.getElementById('scan-lot-bb')?.checked, pays = val('scan-lot-pays')?.value || 'FR';
     const ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
     const vus = new Map();
     lotFichier.lignes.forEach(l => {
@@ -980,7 +983,7 @@ async function analyserFichierLot() {
     const z = document.getElementById('scan-lot-resultat');
     if (!liste.length) { z.innerHTML = '<p class="kpi-sous" style="color:var(--danger)">Aucune ligne avec un code valide et un prix. Vérifiez les colonnes choisies.</p>'; return; }
     z.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    await lancerAnalyseLot({ nom: lotFichier.nom || 'fichier', liste, options: { ht, remise, keepa: avecKeepa, bb: avecBB }, avecKeepa, avecBB, reprise: false });
+    await lancerAnalyseLot({ nom: lotFichier.nom || 'fichier', liste, options: { ht, remise, keepa: avecKeepa, bb: avecBB, pays }, avecKeepa, avecBB, reprise: false });
 }
 // Lance (ou reprend) l'analyse d'une liste de codes. Chaque paquet de 100 lignes est sauvegardé dans la base au fur et à mesure.
 async function lancerAnalyseLot(ctx) {
@@ -1001,7 +1004,7 @@ async function lancerAnalyseLot(ctx) {
         z.innerHTML = `<div class="scan-lot-progres"><div style="width:${Math.round(i / liste.length * 100)}%"></div></div><p class="kpi-sous">${i} / ${liste.length} produits analysés · reste ≈ ${reste > 90 ? Math.ceil(reste / 60) + ' min' : reste + ' s'}${id ? ' · sauvegardé au fur et à mesure' : ''} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${lotResultats.length ? ` · ${lotResultats.filter(x => x.verdict === 'ok').length} rentable(s) pour l'instant` : ''}</p>`;
         let data = null, erreur = '';
         for (let essai = 0; essai < 2 && !data; essai++) {
-            const r = await sb.functions.invoke('spapi-plus?action=scan_lot&compte=' + compteAmazon(), { body: { codes: tranche.map(x => x.code), keepa: false } });
+            const r = await sb.functions.invoke('spapi-plus?action=scan_lot&compte=' + compteAmazon(), { body: { codes: tranche.map(x => x.code), keepa: false, pays: paysLot() } });
             if (r.data && r.data.lignes) data = r.data; else { erreur = r.data?.erreur || r.error?.message || 'erreur'; await new Promise(ok => setTimeout(ok, 8000)); }
         }
         const parCode = new Map((data?.lignes || []).map(x => [x.code, x]));
@@ -1041,7 +1044,7 @@ async function completerLotKeepa(avecBB) {
         let data = null;
         for (let essai = 0; essai < 40 && !data && !lotStop; essai++) {
             etat.innerHTML = `Ventes et Buy Box moyenne (Keepa) pour les ${cand.length} produits rentables ou à surveiller : ${faits} / ${cand.length} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${essai ? ` · en attente de jetons Keepa (essai ${essai})` : ''}`;
-            const r = await sb.functions.invoke('spapi-plus?action=keepa_lot&compte=' + compteAmazon(), { body: { asins: lot, bb: avecBB } });
+            const r = await sb.functions.invoke('spapi-plus?action=keepa_lot&compte=' + compteAmazon(), { body: { asins: lot, bb: avecBB, pays: paysLot() } });
             if (r.data && r.data.donnees) data = r.data;
             else await attendre(Math.min(90000, Math.max(8000, (r.data?.attente_ms || 0) + 2000)));
         }
@@ -1057,7 +1060,7 @@ async function completerLotKeepa(avecBB) {
 function evaluerLigneLot(x) {
     const roiCible = roiCibleScan() / 100;
     const prix = x.buybox || x.prix_min_fba || 0;
-    const c = x.asin && x.frais != null ? calculScan({ pays: { FR: { frais: x.frais, frais_fba: x.frais_fba, frais_prix: x.frais_prix } } }, 'FR', prix, x.cout) : null;
+    const P = paysLot(), c = x.asin && x.frais != null ? calculScan({ pays: { [P]: { frais: x.frais, frais_fba: x.frais_fba, frais_prix: x.frais_prix } } }, P, prix, x.cout) : null;
     const ventes = x.keepa ? (x.keepa.mois || x.keepa.baisses30) : null;
     const part = ventes != null ? ventes / ((x.nb_fba || 0) + (x.deja_vendeur ? 0 : 1)) : null;
     let verdict = 'neutre', raison = '';
@@ -1082,7 +1085,7 @@ function afficherResultatsLot(duree) {
     const potentiel = ok.reduce((t, x) => t + x.calc.benef * Math.max(1, Math.round(x.part ?? 1)), 0);
     const ico = { ok: '✅', alerte: '⚠️', ko: '❌', neutre: '—' };
     z.innerHTML = `<div class="scan-verdict ${ok.length ? 'ok' : 'neutre'}"><strong>${ok.length} produit(s) rentable(s) sur ${lotResultats.length}</strong>
-            <span>${trouves} trouvés sur Amazon · ${al} à surveiller${ok.length ? ` · bénéfice potentiel ≈ ${eur(potentiel)} par mois à votre part du marché` : ''}${duree ? ` · analysé en ${duree > 90 ? Math.round(duree / 60) + ' min' : duree + ' s'}` : ''}</span></div>
+            <span>Pays : <strong>${PAYS_LOT_LIB[paysLot()][0]}</strong> · ${trouves} trouvés sur Amazon · ${al} à surveiller${ok.length ? ` · bénéfice potentiel ≈ ${eur(potentiel)} par mois à votre part du marché` : ''}${duree ? ` · analysé en ${duree > 90 ? Math.round(duree / 60) + ' min' : duree + ' s'}` : ''}</span></div>
         <div class="scan-lot-form" style="margin-top:8px;">
             <label>Trier par <select id="scan-lot-tri" class="search-input" onchange="afficherResultatsLot()">${[['roi', 'ROI'], ['benef', 'Bénéfice / u'], ['total', 'Bénéfice / mois'], ['ventes', 'Ventes'], ['verdict', 'Verdict']].map(([v, l]) => `<option value="${v}"${v === tri ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
             <label><input type="checkbox" id="scan-lot-ok" ${seulOk ? 'checked' : ''} onchange="afficherResultatsLot()"> Masquer les ❌ et introuvables</label>
@@ -1091,7 +1094,7 @@ function afficherResultatsLot(duree) {
         <div style="overflow-x:auto;"><table class="scan-sa-table scan-lot-table"><thead><tr><th>Produit</th><th>Achat TTC</th><th>Buy Box</th><th>Ventes / mois</th><th>Bénéf. / u</th><th>Prix max</th><th>Vendeurs</th></tr></thead><tbody>
         ${lignes.slice(0, 500).map(x => { const titre = escapeHtml((x.titre || 'Introuvable').slice(0, 90)), bb90 = x.keepa?.bb90;
             return `<tr class="v-${x.verdict}" onclick="rescannerMemo('${escapeHtml(x.asin || x.code)}')" title="Ouvrir la fiche complète">
-            <th><span class="scan-lot-titre">${ico[x.verdict]} ${x.asin ? `<a class="lien-amazon-lot" href="https://www.amazon.fr/dp/${encodeURIComponent(x.asin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Ouvrir la fiche sur Amazon">${titre} ↗</a>` : titre}</span><small>${escapeHtml(x.code)}${x.asin && x.asin !== x.code ? ' · ' + escapeHtml(x.asin) : ''}${x.nb_fiches > 1 ? ` · ${x.nb_fiches} fiches` : ''}</small>${x.variations ? `<small class="lot-var">⚠ ${x.nb_variations ? x.nb_variations + ' variantes' : 'produit à variations'}</small>` : ''}${x.raison ? `<small>${escapeHtml(x.raison)}</small>` : ''}</th>
+            <th><span class="scan-lot-titre">${ico[x.verdict]} ${x.asin ? `<a class="lien-amazon-lot" href="https://www.amazon.${PAYS_LOT_LIB[paysLot()][1]}/dp/${encodeURIComponent(x.asin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Ouvrir la fiche sur Amazon">${titre} ↗</a>` : titre}</span><small>${escapeHtml(x.code)}${x.asin && x.asin !== x.code ? ' · ' + escapeHtml(x.asin) : ''}${x.nb_fiches > 1 ? ` · ${x.nb_fiches} fiches` : ''}</small>${x.variations ? `<small class="lot-var">⚠ ${x.nb_variations ? x.nb_variations + ' variantes' : 'produit à variations'}</small>` : ''}${x.raison ? `<small>${escapeHtml(x.raison)}</small>` : ''}</th>
             <td>${eur(x.cout)}${isFinite(x.dispo) ? `<small>dispo ${x.dispo}</small>` : ''}</td>
             <td>${x.prix ? eur(x.prix) : '—'}${bb90 ? `<small>moy. 90 j ${eur(bb90)}</small>` : ''}</td>
             <td>${x.ventes != null ? '<b>' + (x.keepa.mois ? x.ventes + '+' : '≈ ' + x.ventes) + '</b>' + (x.part != null ? `<small>≈ ${Math.round(x.part)} pour vous</small>` : '') : '—'}</td>
@@ -1104,7 +1107,7 @@ function exporterLot() {
     const a2 = (n) => n == null || !isFinite(n) ? '' : Math.round(n * 100) / 100;
     const lignes = lotResultats.map(x => ({ Code: x.code, ASIN: x.asin || '', Produit: x.titre || '', Marque: x.marque || '', Verdict: { ok: 'Acheter', alerte: 'À surveiller', ko: 'Non', neutre: '' }[x.verdict], Raison: x.raison || '',
         'Achat TTC': a2(x.cout), 'Buy Box': a2(x.prix), 'Bénéfice / u': a2(x.calc?.benef), 'ROI %': x.calc && isFinite(x.calc.roi) ? Math.round(x.calc.roi * 100) : '', 'Marge %': x.calc ? Math.round(x.calc.marge * 100) : '', 'Prix max TTC': a2(x.calc?.coutMax), 'Frais Amazon': a2(x.calc?.frais),
-        'Ventes / mois': x.ventes ?? '', 'Buy Box moy. 90 j': a2(x.keepa?.bb90), Variantes: x.variations ? (x.nb_variations || 'oui') : '', 'Lien Amazon': x.asin ? 'https://www.amazon.fr/dp/' + x.asin : '', 'Ventes pour vous / mois': x.part != null ? Math.round(x.part) : '', Classement: x.rang ?? '', Catégorie: x.categorie || '', Vendeurs: x.nb_offres ?? '', 'Vendeurs FBA': x.nb_fba ?? '', 'Amazon vend': x.amazon ? 'oui' : '', Éligible: { autorise: 'oui', restreint: 'autorisation', inconnu: '?' }[x.vente] || '', 'Dispo fournisseur': isFinite(x.dispo) ? x.dispo : '' }));
+        'Ventes / mois': x.ventes ?? '', 'Buy Box moy. 90 j': a2(x.keepa?.bb90), Variantes: x.variations ? (x.nb_variations || 'oui') : '', 'Lien Amazon': x.asin ? 'https://www.amazon.' + PAYS_LOT_LIB[paysLot()][1] + '/dp/' + x.asin : '', Pays: PAYS_LOT_LIB[paysLot()][0], 'Ventes pour vous / mois': x.part != null ? Math.round(x.part) : '', Classement: x.rang ?? '', Catégorie: x.categorie || '', Vendeurs: x.nb_offres ?? '', 'Vendeurs FBA': x.nb_fba ?? '', 'Amazon vend': x.amazon ? 'oui' : '', Éligible: { autorise: 'oui', restreint: 'autorisation', inconnu: '?' }[x.vente] || '', 'Dispo fournisseur': isFinite(x.dispo) ? x.dispo : '' }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), 'Analyse');
     XLSX.writeFile(wb, 'Analyse ' + String(analyseCourante?.nom || lotFichier?.nom || 'fournisseur').replace(/\.[a-z]+$/i, '') + '.xlsx');

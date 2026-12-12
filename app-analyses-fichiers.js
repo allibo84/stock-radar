@@ -85,8 +85,8 @@ async function ouvrirAnalyse(id, defiler = true) {
     if (lotEnCours) return toastWarning('Une analyse est en cours', 'Attendez la fin, ou arrêtez-la, avant d\'en ouvrir une autre.');
     try {
         const a = await lireAnalyse(id);
-        lotResultats = evaluerLignesSauvees(a);
         analyseCourante = { id: a.id, nom: a.nom, options: a.options, keepa: { ...(a.keepa || {}) } };
+        lotResultats = evaluerLignesSauvees(a);
         const etat = document.getElementById('scan-lot-etat'); if (etat) etat.textContent = '';
         document.getElementById('scan-lot-resultat').innerHTML = '';
         if (lotResultats.length) afficherResultatsLot(0);
@@ -140,7 +140,7 @@ async function displayAnalysesFichiers() {
         const ouverte = analyseCourante?.id === a.id, tourne = lotEnCours && ouverte;
         const r = a.resume || {};
         return `<div class="analyse-carte${ouverte ? ' ouverte' : ''}">
-            <div class="analyse-tete"><div><strong>${a.epingle ? '📌 ' : ''}${escapeHtml(a.nom)}</strong><div class="sous-prix">${date(a.created_at)} · ${a.nb_lignes} lignes${st !== 'terminee' ? ` · ${a.nb_faites} analysées` : ''}</div></div>
+            <div class="analyse-tete"><div><strong>${a.epingle ? '📌 ' : ''}${escapeHtml(a.nom)}</strong><div class="sous-prix">${date(a.created_at)} · ${PAYS_LOT_LIB[a.options?.pays]?.[0] || 'France'} · ${a.nb_lignes} lignes${st !== 'terminee' ? ` · ${a.nb_faites} analysées` : ''}</div></div>
                 <span class="pill ${pill}">${LIB_STATUT_ANALYSE[st] || st}</span></div>
             <div class="analyse-chiffres">${r.ok != null ? `✅ <strong>${r.ok}</strong> rentables · ⚠️ ${r.alerte || 0} à surveiller · ${r.trouves || 0} trouvés sur Amazon${r.potentiel ? ` · ≈ <strong>${eur(r.potentiel)}</strong> / mois` : ''}` : '<span class="sous-prix">Pas encore de résultat chiffré</span>'}</div>
             <div class="suivi-btns">
