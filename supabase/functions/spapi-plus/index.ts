@@ -717,16 +717,19 @@ async function variations(t: string, asin: string) {
       baisses30: typeof st.salesRankDrops30 === 'number' && st.salesRankDrops30 >= 0 ? st.salesRankDrops30 : null,
     });
   }
-  // Part de chaque variation : achats du mois d'Amazon si connus pour la plupart, sinon avis gagnés en 90 jours, sinon avis au total
+  // Libellés : sans doublon (« Noir · Noir ») et sans le mot commun à toutes les variations (« Caméra »)
+  const mots = out.map(x => [...new Map(String(x.lib).split(' · ').map(m => m.trim()).filter(Boolean).map(m => [m.toLowerCase(), m])).values()]);
+  const communs = new Set((mots[0] || []).map(m => m.toLowerCase()).filter(m => out.length > 1 && mots.every(l => l.some(v => v.toLowerCase() === m))));
+  out.forEach((x, i) => { const l = mots[i].filter(m => !communs.has(m.toLowerCase())); x.lib = (l.length ? l : mots[i]).join(' · ').slice(0, 60); });
+  // Part de chaque variation d'après les avis : ceux gagnés en 90 jours s'il y en a assez, sinon le total
   const somme = (f: (x: any) => number) => out.reduce((s, x) => s + f(x), 0);
-  const nbMois = out.filter(x => x.mois).length;
   let base = '', val: (x: any) => number = () => 0;
-  if (nbMois >= Math.max(2, out.length / 2)) { base = 'mois'; val = x => x.mois || 0; }
-  else if (somme(x => x.avis90 || 0) >= 10) { base = 'avis90'; val = x => x.avis90 || 0; }
+  if (somme(x => x.avis90 || 0) >= 30) { base = 'avis90'; val = x => x.avis90 || 0; }
   else if (somme(x => x.avis || 0) > 0) { base = 'avis'; val = x => x.avis || 0; }
   const tot = somme(val);
   out.forEach(x => { x.part = tot > 0 ? Math.round(val(x) / tot * 1000) / 10 : null; });
-  out.sort((a, b) => (b.part ?? -1) - (a.part ?? -1) || (b.mois || 0) - (a.mois || 0));
+  // Classement : d'abord le chiffre d'Amazon « X achetés le mois dernier » (affiché à partir de 50 ventes), puis les avis
+  out.sort((a, b) => (b.mois || 0) - (a.mois || 0) || (b.part ?? -1) - (a.part ?? -1) || (b.avis || 0) - (a.avis || 0));
   return { asin, parent: parent || null, total: enfants.length, analysees: out.length, base, variations: out, jetons: j.tokensLeft ?? null, jetons_utilises: j.tokensConsumed ?? null };
 }
 

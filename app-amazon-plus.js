@@ -465,10 +465,11 @@ function afficherScanAchat() {
                 <small data-calc="coutreel"></small>
             </div>
             <div class="scan-sa-grille">
-                <div class="c2 ${elig[0]}"><b>Éligible</b><span>${elig[1]}</span></div>
+                <div class="${elig[0]}"><b>Éligible</b><span>${elig[1]}</span></div>
                 <div class="${alertes.length ? 'alerte' : 'ok'}"><b>Alertes</b><span>${alertes.length ? alertes.map(a => `<i title="${escapeHtml(a.texte)}">${lettres[a.code] || '!'}</i>`).join('') : 'Aucune'}</span></div>
                 <div class="${p.rang && p.rang < 50000 ? 'ok' : ''}"><b>BSR</b><span>${p.rang ? nf(p.rang) : '—'}</span></div>
                 <div class="info"><b>Ventes est.</b><span>${ventesM != null ? (k.mois ? nf(k.mois) + '+' : '≈ ' + nf(ventesM)) + '/mois' : '—'}</span></div>
+                <div data-zone="bb90" class="info" title="Prix moyen de la Buy Box sur les 90 derniers jours (Keepa). Touchez le prix pour calculer avec."><b>Buy Box moy. 90 j</b><span>${bb90Scan(p) ? `<button type="button" class="scan-bb90" onclick="mettrePrixVenteScan(${i}, ${bb90Scan(p)})">${eur(bb90Scan(p))}</button>` : '—'}</span><small data-calc="bb90sous"></small></div>
                 <div class="info"><b>Prix max</b><span data-calc="coutmax">—</span><small>ROI ${roiCibleScan()} %</small></div>
                 <div class="saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="majCoutScan(this.value)" aria-label="Prix d'achat">
                     <select onchange="majCoutTypeScan(this.value)" aria-label="TTC ou HT"><option value="ttc">TTC</option><option value="ht"${document.getElementById('scan-achat-cout-type')?.value === 'ht' ? ' selected' : ''}>HT</option></select></span></div>
@@ -483,6 +484,7 @@ function afficherScanAchat() {
             </div>
             <div class="scan-fbm" data-calc="fbm"></div>
             <details class="scan-sa-bloc" data-calc-open="risques"><summary>Risques <span data-calc="risquesresume"></span></summary><ul class="scan-risques" data-calc="risques"></ul></details>
+            ${alertes.some(x => x.code === 'variation') || k.parent ? `<details class="scan-sa-bloc scan-var"${scanVariations[p.asin] ? ' open' : ''}><summary>Variations (tailles, couleurs…)</summary><div data-var="${i}">${blocVariationsScan(p)}</div></details>` : ''}
             <details class="scan-sa-bloc" open><summary>Offres en France · ${nf(p.nb_offres)} vendeur(s) dont ${nf(p.nb_fba)} FBA${p.deja_vendeur ? ' · <strong>vous le vendez déjà</strong>' : ''}</summary>
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${eur(p.buybox)}</strong>${p.buybox_fba != null ? ` <span class="kpi-sous">${fr.buybox_amazon ? 'Amazon' : p.buybox_fba ? 'FBA' : 'FBM'}</span>` : ''}</dd><dt>FBA le moins cher</dt><dd>${eur(p.prix_min_fba)}</dd><dt>FBM le moins cher</dt><dd>${eur(p.prix_min_fbm)}</dd></dl>
                 ${offres ? `<div class="scan-offres">${offres}</div>` : ''}
@@ -547,6 +549,14 @@ function majCalculsScan() {
             set('detail', `frais ${eur(c.frais)}${c.tva ? ' · TVA ' + eur(c.tva) : ''}`);
             const etat = !avecCout ? '' : !bon ? 'ko' : c.roi >= roiCible ? 'ok' : 'alerte';
             ['benef', 'marge', 'roi', 'total'].forEach(x => zone(x, etat));
+        }
+        // Buy Box moyenne sur 90 jours : écart avec le prix actuel, et ce que donnerait une vente à ce prix
+        const b90 = bb90Scan(p);
+        if (b90) {
+            const actuel = p.buybox || p.prix_min_fba, ecart = actuel ? (actuel - b90) / b90 : null;
+            const r90 = avecCout ? calculScan(p, 'FR', b90, cout) : null;
+            set('bb90sous', r90 ? `à ce prix : ${r90.benef >= 0 ? '+' : ''}${eur(r90.benef)}/u · ROI ${pc(r90.roi)}` : ecart != null ? (Math.abs(ecart) < 0.02 ? 'comme aujourd\'hui' : `aujourd'hui ${ecart > 0 ? '+' : '−'}${Math.abs(Math.round(ecart * 100))} %`) : 'touchez pour calculer');
+            zone('bb90', r90 ? (r90.benef < 0 ? 'ko' : r90.roi >= roiCible ? 'ok' : 'alerte') : ecart != null && ecart > 0.15 ? 'alerte' : 'info');
         }
         // Risques
         const risques = [];   // [niveau 0 info / 1 attention / 2 danger, texte]
@@ -613,6 +623,63 @@ function mettrePrixMaxScan(i) {
     const ht = document.getElementById('scan-achat-cout-type')?.value === 'ht', ta = (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100;
     const v = c.coutMax / lotScan(p) / (1 - Math.min(95, scanRemise) / 100) / (ht ? 1 + ta : 1);
     majCoutScan(String(Math.floor(v * 100) / 100).replace('.', ','));
+}
+// Graphique Keepa : change la période (30 j, 90 j, 180 j, 1 an)
+async function changerGraphKeepa(i, jours, btn) {
+    const p = scanResultat?.produits?.[i]; if (!p) return;
+    const bloc = btn.closest('.scan-sa-bloc'), img = bloc.querySelector('img');
+    bloc.querySelectorAll('.scan-graph-jours button').forEach(b => b.classList.toggle('actif', b === btn));
+    img.style.opacity = '.4';
+    try {
+        const { data } = await sb.functions.invoke(`spapi-plus?action=keepa_graph&asin=${p.asin}&jours=${jours}&compte=${compteAmazon()}`, { method: 'GET' });
+        if (data?.image) img.src = data.image;
+    } catch (e) { /* on garde le graphique affiché */ }
+    img.style.opacity = '1';
+}
+// Buy Box moyenne sur 90 jours (Keepa)
+function bb90Scan(p) { const k = p.keepa || {}; return k.bb90 || ((k.histo || {}).buybox || [])[2] || 0; }
+// Met un prix de vente dans la fiche (ex. la moyenne 90 jours) et recalcule
+function mettrePrixVenteScan(i, prix) {
+    const p = scanResultat?.produits?.[i]; if (!p || !(prix > 0)) return;
+    scanPrixVente[p.asin] = prix;
+    const inp = document.querySelector(`#scan-achat-resultat .scan-sa[data-i="${i}"] input[aria-label="Prix de vente"]`);
+    if (inp) inp.value = prix.toFixed(2).replace('.', ',');
+    majCalculsScan();
+}
+// Variations : laquelle se vend le mieux ? Chargé seulement sur demande (jetons Keepa)
+let scanVariations = {};        // asin → réponse du serveur
+function blocVariationsScan(p) {
+    const v = scanVariations[p.asin];
+    const i = (scanResultat?.produits || []).indexOf(p);
+    const bouton = (texte) => `<button type="button" class="scan-var-btn" onclick="chargerVariationsScan(${i})">${texte}</button>`;
+    if (!v) return `${bouton('Quelle variation se vend le mieux ?')}<p class="kpi-sous">Calculé seulement quand vous le demandez : environ 2 jetons Keepa par variation (40 variations au plus).</p>`;
+    if (v.charge) return '<p class="kpi-sous">Recherche des variations…</p>';
+    if (v.erreur) return `<p class="kpi-sous">Impossible pour l'instant : ${escapeHtml(v.erreur === 'cle_absente' ? 'clé Keepa absente' : v.erreur)}</p>${bouton('Réessayer')}`;
+    const l = v.variations || [];
+    if (!l.length) return '<p class="kpi-sous">Ce produit n\'a pas d\'autres variations.</p>';
+    const nf = (n) => n == null ? '—' : Number(n).toLocaleString('fr-FR');
+    const rang = l.findIndex(x => x.asin === p.asin);
+    const m = l[0], sur = m.mois || m.part != null;
+    const phrase = !sur ? 'Pas assez de données pour les départager.'
+        : rang === 0 ? `<strong>Vous avez scanné la variation qui se vend le mieux</strong> sur ${l.length}.`
+        : `La plus vendue : <strong>${escapeHtml(m.lib || m.asin)}</strong>${m.mois ? ` (${nf(m.mois)}+ achetés/mois)` : m.part != null ? ` (${String(m.part).replace('.', ',')} % des avis)` : ''}.${rang > 0 ? ` Celle que vous avez scannée est n° ${rang + 1} sur ${l.length}.` : ''}`;
+    return `<p class="scan-var-phrase">${phrase}</p>
+        <div style="overflow-x:auto;"><table class="scan-sa-table scan-var-table"><thead><tr><th>Variation</th><th title="Chiffre affiché par Amazon, à partir de 50 ventes par mois">Achetés/mois</th><th title="Avis propres à la variation, et ceux gagnés en 90 jours">Avis</th><th title="${v.base === 'avis90' ? 'Part des avis gagnés en 90 jours' : 'Part des avis'}">Part</th><th>Prix</th><th>Vendeurs</th></tr></thead><tbody>
+        ${l.map((x, n) => `<tr class="${x.asin === p.asin ? 'moi' : ''}"><th>${n === 0 && sur ? '🏆 ' : ''}<button type="button" class="scan-var-lien" onclick="rescannerMemo('${escapeHtml(x.asin)}')" title="Scanner cette variation (${escapeHtml(x.asin)})">${escapeHtml(x.lib || x.asin)}</button>${x.asin === p.asin ? ' <small>scannée</small>' : ''}</th>
+            <td>${x.mois ? `<strong>${nf(x.mois)}+</strong>` : '<span class="kpi-sous" title="Affiché par Amazon seulement à partir de 50 ventes par mois">non affiché</span>'}</td><td>${nf(x.avis)}${x.avis90 ? ` <small>+${x.avis90}</small>` : ''}</td>
+            <td>${x.part != null ? `<span class="scan-var-barre"><i style="width:${Math.min(100, x.part)}%"></i></span> ${String(Math.round(x.part)).replace('.', ',')} %` : '—'}</td><td>${x.prix ? fmtEur(x.prix) : '—'}</td><td>${nf(x.vendeurs)}${x.amazon ? ' <small>+AMZ</small>' : ''}</td></tr>`).join('')}</tbody></table></div>
+        <p class="kpi-sous">Amazon n'affiche « achetés le mois dernier » qu'à partir de 50 ventes : sans chiffre, la variation en fait en général moins. La part vient des avis ${v.base === 'avis90' ? 'gagnés en 90 jours' : 'de chaque variation'} (plus d'avis ≈ plus de ventes). Touchez un nom pour scanner cette variation.${v.total > l.length ? ` ${l.length} variations analysées sur ${v.total}.` : ''}${v.jetons != null ? ` Jetons Keepa restants : ${nf(v.jetons)}${v.jetons_utilises ? ` (${v.jetons_utilises} utilisés)` : ''}.` : ''}</p>`;
+}
+async function chargerVariationsScan(i) {
+    const p = scanResultat?.produits?.[i]; if (!p || scanVariations[p.asin]?.charge) return;
+    const maj = () => { const z = document.querySelector(`#scan-achat-resultat [data-var="${i}"]`); if (z && scanResultat?.produits?.[i] === p) z.innerHTML = blocVariationsScan(p); };
+    scanVariations[p.asin] = { charge: true }; maj();
+    try {
+        const { data, error } = await sb.functions.invoke('spapi-plus?action=variations&asin=' + encodeURIComponent(p.asin) + '&compte=' + compteAmazon(), { method: 'GET' });
+        if (error) throw error;
+        scanVariations[p.asin] = data || { erreur: 'réponse vide' };
+    } catch (e) { scanVariations[p.asin] = { erreur: String(e?.message || e).slice(0, 120) }; }
+    maj();
 }
 function majQteScan(i, v) { const p = scanResultat?.produits?.[i]; if (!p) return; const n = parseInt(v, 10); if (n > 0) scanQte[p.asin] = n; else delete scanQte[p.asin]; majCalculsScan(); }
 function majCoutScan(v) {
