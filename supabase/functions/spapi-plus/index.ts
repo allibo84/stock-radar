@@ -641,6 +641,7 @@ async function keepa(asins: string[], historique = false, avecBuyBox = true) {
       bb_min90: prix((st.min || [])[18]?.[1] ?? null),
       amazon_vend: typeof (st.current || [])[0] === 'number' && st.current[0] > 0,
       vendeurs: typeof (st.current || [])[11] === 'number' && st.current[11] >= 0 ? st.current[11] : null,
+      parent: p.parentAsin || null,
     };
     // Pour le scan : actuel / moyenne 30 / 90 / 180 jours (classement, Buy Box, Amazon, FBA, FBM, vendeurs)
     if (historique) {
@@ -661,6 +662,72 @@ async function keepa(asins: string[], historique = false, avecBuyBox = true) {
     }
   }
   return out;
+}
+
+// ───────── Variations : laquelle se vend le mieux ? (sur demande seulement, pour économiser les jetons Keepa) ─────────
+// La famille et les libellés (taille, couleur…) viennent d'Amazon, sans jeton. Keepa donne ensuite, par variation,
+// « X achetés le mois dernier » et le nombre d'avis propre à la variation (2 jetons par variation).
+const MAX_VARIATIONS = 40;
+async function variations(t: string, asin: string) {
+  const lire = (a: string) => sp(t, `/catalog/2022-04-01/items/${a}?marketplaceIds=${FR}&includedData=relationships,summaries`);
+  const liens = (it: any) => ((it.relationships || [])[0]?.relationships || []).filter((r: any) => !r.type || r.type === 'VARIATION');
+  const it = await lire(asin);
+  let enfants: string[] = liens(it).flatMap((r: any) => r.childAsins || []);
+  let parent = enfants.length ? asin : (liens(it).flatMap((r: any) => r.parentAsins || [])[0] || '');
+  if (!enfants.length && parent) enfants = liens(await lire(parent)).flatMap((r: any) => r.childAsins || []);
+  enfants = [...new Set(enfants)];
+  if (!enfants.length) return { asin, parent: parent || null, total: 0, variations: [] };
+  // La variation scannée d'abord, pour qu'elle soit toujours dans l'analyse
+  const lot = [...new Set([asin, ...enfants].filter(a => enfants.includes(a)))].slice(0, MAX_VARIATIONS);
+  // Libellés : fiches Amazon par 20
+  const lib = new Map<string, string>();
+  for (let i = 0; i < lot.length; i += 20) {
+    try {
+      const j = await sp(t, `/catalog/2022-04-01/items?identifiers=${lot.slice(i, i + 20).join(',')}&identifiersType=ASIN&marketplaceIds=${FR}&includedData=summaries&pageSize=20`);
+      for (const x of j.items || []) { const s = (x.summaries || [])[0] || {}; lib.set(x.asin, [s.size, s.color, s.style].filter(Boolean).join(' · ') || s.itemName || ''); }
+    } catch (_e) { /* libellés facultatifs */ }
+    if (i + 20 < lot.length) await pause(600);
+  }
+  const cle = Deno.env.get('KEEPA_API_KEY');
+  if (!cle) return { erreur: 'cle_absente' };
+  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${lot.join(',')}&stats=90&history=1&days=100&rating=1`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim(), jetons: j.tokensLeft ?? null };
+  const il90 = Math.floor(Date.now() / 60000) - 21564000 - 90 * 1440;   // minutes Keepa, il y a 90 jours
+  // Série Keepa [minute, valeur, minute, valeur…] → valeur actuelle et valeur il y a 90 jours
+  const serie = (a: any) => {
+    if (!Array.isArray(a) || a.length < 2) return { fin: null as number | null, avant: null as number | null };
+    let fin: number | null = null, avant: number | null = null;
+    for (let i = 0; i + 1 < a.length; i += 2) { const v = a[i + 1]; if (typeof v !== 'number' || v < 0) continue; fin = v; if (a[i] <= il90) avant = v; }
+    return { fin, avant };
+  };
+  const prix = (v: any) => (typeof v === 'number' && v > 0 ? v / 100 : null);
+  const out: any[] = [];
+  for (const p of j.products || []) {
+    const st = p.stats || {}, cur = st.current || [];
+    const av = serie(p.reviews?.reviewCount), no = serie(p.reviews?.ratingCount);
+    const avis = av.fin ?? no.fin, avant = av.fin != null ? av.avant : no.avant;
+    out.push({
+      asin: p.asin, lib: lib.get(p.asin) || [p.size, p.color].filter(Boolean).join(' · ') || '',
+      mois: typeof p.monthlySold === 'number' && p.monthlySold > 0 ? p.monthlySold : null,
+      avis: avis ?? null, avis90: avis != null && avant != null ? Math.max(0, avis - avant) : null,
+      prix: prix(cur[18]) ?? prix(cur[10]) ?? prix(cur[1]),
+      vendeurs: typeof cur[11] === 'number' && cur[11] >= 0 ? cur[11] : null,
+      amazon: typeof cur[0] === 'number' && cur[0] > 0,
+      baisses30: typeof st.salesRankDrops30 === 'number' && st.salesRankDrops30 >= 0 ? st.salesRankDrops30 : null,
+    });
+  }
+  // Part de chaque variation : achats du mois d'Amazon si connus pour la plupart, sinon avis gagnés en 90 jours, sinon avis au total
+  const somme = (f: (x: any) => number) => out.reduce((s, x) => s + f(x), 0);
+  const nbMois = out.filter(x => x.mois).length;
+  let base = '', val: (x: any) => number = () => 0;
+  if (nbMois >= Math.max(2, out.length / 2)) { base = 'mois'; val = x => x.mois || 0; }
+  else if (somme(x => x.avis90 || 0) >= 10) { base = 'avis90'; val = x => x.avis90 || 0; }
+  else if (somme(x => x.avis || 0) > 0) { base = 'avis'; val = x => x.avis || 0; }
+  const tot = somme(val);
+  out.forEach(x => { x.part = tot > 0 ? Math.round(val(x) / tot * 1000) / 10 : null; });
+  out.sort((a, b) => (b.part ?? -1) - (a.part ?? -1) || (b.mois || 0) - (a.mois || 0));
+  return { asin, parent: parent || null, total: enfants.length, analysees: out.length, base, variations: out, jetons: j.tokensLeft ?? null, jetons_utilises: j.tokensConsumed ?? null };
 }
 
 async function graphiqueKeepa(asin: string, jours = 90) {
@@ -735,6 +802,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'keepa_stock') return json(await keepaStock());
     if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1'));
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
+    if (action === 'variations') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await variations(t, a)); }
     if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0')); }
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
