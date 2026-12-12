@@ -1482,6 +1482,23 @@
         .scan-rapide button[data-calc="btnmax"] { border-color: #0284c7; color: #0284c7; }
         .scan-rapide input { width: 46px; text-align: right; border: 1px solid var(--border-color, #d1d5db); border-radius: 6px; padding: 4px; background: var(--card-bg); color: inherit; font-size: 14px; }
         .scan-rapide small { flex-basis: 100%; opacity: .85; }
+        .rep-onglets { display: flex; gap: 4px; margin-bottom: 14px; border-bottom: 2px solid var(--border-color, #e5e7eb); overflow-x: auto; }
+        .rep-onglets button { flex: none; padding: 10px 16px; border: 0; background: none; color: var(--text-2, #64748b); font-size: 14px; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; }
+        .rep-onglets button[aria-selected="true"] { color: var(--brand, #2563eb); border-bottom-color: var(--brand, #2563eb); }
+        .rep-tuiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+        .rep-tuiles.deux { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+        .rep-tuile { border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; background: var(--bg-secondary, #f9fafb); }
+        .rep-tuile b { font-size: 12px; font-weight: 600; opacity: .75; } .rep-tuile span { font-size: 22px; font-weight: 700; } .rep-tuile small { font-size: 12px; opacity: .8; }
+        .rep-tuile.fort span { color: var(--brand, #2563eb); }
+        .rep-conseils { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; margin-top: 10px; }
+        .rep-conseil { border: 1px solid var(--border-color, #e5e7eb); border-left: 4px solid #94a3b8; border-radius: 10px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+        .rep-conseil.ok { border-left-color: #16a34a; } .rep-conseil.alerte { border-left-color: #f59e0b; } .rep-conseil.info { border-left-color: #3b82f6; }
+        .rep-conseil-tete { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; width: 100%; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; font-size: 14px; text-align: left; padding: 0; cursor: pointer; }
+        .rep-conseil-tete strong { white-space: nowrap; }
+        .rep-conseil b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; opacity: .6; margin-bottom: 1px; }
+        .rep-lien { border: 0; background: none; color: var(--brand, #2563eb); font: inherit; font-size: 13px; font-weight: 600; padding: 0; cursor: pointer; text-align: left; }
+        .rep-conseil .rep-groupe-liste { max-height: 260px; overflow: auto; margin: 0; padding-left: 16px; }
+        .rep-conseil .rep-groupe-liste li { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 2px 0; }
         .rep-pays { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-color, #e5e7eb); font-size: 14px; }
         .rep-pays-liste { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
         .rep-pays-liste label { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border-color, #d1d5db); border-radius: 999px; cursor: pointer; font-size: 13px; }
@@ -3124,7 +3141,7 @@
     <script src="app-etiquettes.js?v=20261208-2"></script>
     <script src="app-amazon-plus.js?v=20261212-13"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
-    <script src="app-repricer.js?v=20261212-5"></script>
+    <script src="app-repricer.js?v=20261212-6"></script>
     <script src="auth.js?v=20261209-3"></script>
     <script>
         if ("serviceWorker" in navigator) {

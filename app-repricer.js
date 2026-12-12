@@ -315,50 +315,139 @@ function groupeBuyBox(d) {
     return 'autre';
 }
 let repGroupeOuvert = null, repStatsJour = null;
+let repJournal14 = [];
 async function chargerStatsJour() {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
     const debut = new Date(); debut.setHours(0, 0, 0, 0);
-    let q = sb.from('repricer_journal').select('ancien,nouveau,statut').gte('created_at', debut.toISOString()).limit(5000);
-    if (uid) q = q.eq('user_id', uid);
-    const { data } = await q;
-    const ok = (data || []).filter(x => x.statut === 'accepté');
-    repStatsJour = { total: ok.length, hausses: ok.filter(x => x.nouveau > x.ancien).length, baisses: ok.filter(x => x.nouveau < x.ancien).length, refus: (data || []).length - ok.length };
+    const depuis = new Date(debut.getTime() - 13 * 864e5);
+    const out = [];
+    for (let de = 0; de < 20000; de += 1000) {
+        let q = sb.from('repricer_journal').select('ancien,nouveau,statut,marketplace,created_at').gte('created_at', depuis.toISOString()).order('created_at').range(de, de + 999);
+        if (uid) q = q.eq('user_id', uid);
+        const { data } = await q;
+        out.push(...(data || []));
+        if (!data || data.length < 1000) break;
+    }
+    repJournal14 = out;
+    repStatsJour = statsPeriodeRep(debut.getTime(), Date.now() + 1, 'TOUS');
+}
+// Prix changés entre deux dates, pour un pays ou pour tous
+function statsPeriodeRep(de, a, pays) {
+    const m = pays && pays !== 'TOUS' ? REP_PAYS[pays][1] : null;
+    const l = repJournal14.filter(x => { const t = new Date(x.created_at).getTime(); return t >= de && t < a && (!m || (x.marketplace || REP_FR) === m); });
+    const ok = l.filter(x => x.statut === 'accepté');
+    return { total: ok.length, hausses: ok.filter(x => x.nouveau > x.ancien).length, baisses: ok.filter(x => x.nouveau < x.ancien).length, refus: l.length - ok.length };
+}
+// ───────── Tableau de bord du repricer ─────────
+let repOnglet = 'bord', repPaysVue = 'TOUS';
+const DRAPEAUX_REP = { FR: '🇫🇷', DE: '🇩🇪', IT: '🇮🇹', ES: '🇪🇸', NL: '🇳🇱', BE: '🇧🇪', IE: '🇮🇪', PL: '🇵🇱', SE: '🇸🇪', UK: '🇬🇧' };
+const paysActifsRep = () => ['FR', ...Object.keys(REP_PAYS).filter(c => c !== 'FR' && repReglage && repReglage.pays && repReglage.pays[c] === true)];
+// Ce que veut dire chaque groupe, et ce qu'on peut y faire
+const SENS_BB = {
+    gagne: ['Votre offre est celle qu\'Amazon met en avant.', 'Rien à faire.'],
+    aligne: ['Vous êtes au même prix que l\'offre gagnante : Amazon fait tourner la Buy Box entre vous.', 'Rien à faire : vous en prenez une part.'],
+    minimum: ['Votre prix est au plancher et la Buy Box est plus basse. Le repricer ne descend jamais sous le plancher.', 'Revoyez le plancher de la règle ou le prix d\'achat de ces produits, ou attendez que le prix remonte.'],
+    maximum: ['Votre prix est au maximum et la Buy Box est plus haute : vous laissez de la marge.', 'Relevez le maximum de la règle.'],
+    amazon: ['Amazon a la Buy Box et votre règle dit de ne pas le concurrencer.', 'Choisissez « Concurrencer Amazon » dans la règle si vous voulez la reprendre.'],
+    prefere: ['Vous êtes moins cher, mais Amazon préfère une autre offre : il regarde aussi le délai de livraison, Prime et la santé du compte.', 'Baisser le prix n\'y changera rien. Vérifiez le délai de livraison et la santé du compte.'],
+    cache: ['Amazon n\'affiche aucune Buy Box sur ces produits.', 'Option « Buy Box absente : baisser de 0,01 € » dans la règle.'],
+    invisible: ['Amazon ne montre pas votre offre (stock en route, offre inactive).', 'Vérifiez l\'offre dans Seller Central.'],
+    chasse: ['Votre prix est au-dessus de la Buy Box et le repricer descend par paliers.', 'Rien à faire : ces produits rejoignent la Buy Box d\'eux-mêmes.'],
+    autre: ['Cas qui n\'entrent dans aucun autre groupe.', 'À regarder au cas par cas.'],
+};
+// Offres suivies dans un pays. France : le calcul complet. Autres pays : l'offre du pays et le plancher calculé par le serveur.
+function lignesPaysRep(code, toutes) {
+    if (code === 'FR') return toutes.filter(d => d.etat !== 'sans-stock' && d.o).map(d => ({ ...d, pays: 'FR' }));
+    const M = REP_PAYS[code][1], parAsin = new Map(toutes.map(d => [d.asin, d]));
+    return (typeof offresToutes !== 'undefined' ? offresToutes : []).filter(o => o.marketplace === M && Number(o.mon_prix) > 0).map(o => {
+        const fr = parAsin.get(o.asin); if (!fr || !(fr.g.stock > 0)) return null;
+        const b = repProduits.get(o.asin + '|' + M) || {};
+        return { asin: o.asin, o, g: fr.g, regle: fr.regle, mon: Number(o.mon_prix), plancher: b.plancher != null ? Number(b.plancher) : null, plafond: b.plafond != null ? Number(b.plafond) : null, pays: code, etat: 'pays', coupe: fr.etat === 'coupe' };
+    }).filter(Boolean);
+}
+function statsRep(l) {
+    const groupes = new Map(GROUPES_BB.map(g => [g[0], []]));
+    l.forEach(d => groupes.get(groupeBuyBox(d)).push(d));
+    const n = l.length, gagne = groupes.get('gagne').length, aligne = groupes.get('aligne').length;
+    const bloqMin = groupes.get('minimum').length, bloqMax = groupes.get('maximum').length, peut = n - bloqMin - bloqMax;
+    return { n, groupes, gagne, aligne, bloqMin, bloqMax, peut,
+        reprices: l.filter(d => d.plancher != null && d.etat !== 'coupe' && !d.coupe && !String(d.etat).startsWith('sans')).length,
+        auMin: l.filter(d => d.plancher != null && d.mon && Math.abs(d.mon - d.plancher) < 0.01).length,
+        auMax: l.filter(d => d.plafond != null && d.mon && Math.abs(d.mon - d.plafond) < 0.01).length,
+        vrai: peut > 0 ? gagne / peut : null, vraiPart: peut > 0 ? aligne / peut : null };
 }
 function blocTableauBordRepricer(toutes) {
-    const suivis = toutes.filter(d => d.etat !== 'sans-stock' && d.o);
-    const n = suivis.length || 1;
-    const pct = (x) => Math.round(x / n * 1000) / 10;
-    const auMin = suivis.filter(d => d.plancher != null && d.mon && Math.abs(d.mon - d.plancher) < 0.01).length;
-    const auMax = suivis.filter(d => d.plafond != null && d.mon && Math.abs(d.mon - d.plafond) < 0.01).length;
-    const groupes = new Map(GROUPES_BB.map(g => [g[0], []]));
-    suivis.forEach(d => groupes.get(groupeBuyBox(d)).push(d));
-    const gagne = groupes.get('gagne').length, aligne = groupes.get('aligne').length;
-    const peutGagner = n - groupes.get('minimum').length - groupes.get('maximum').length;
-    const st = repStatsJour || { total: 0, hausses: 0, baisses: 0, refus: 0 };
+    const actifs = paysActifsRep();
+    if (repPaysVue !== 'TOUS' && !actifs.includes(repPaysVue)) repPaysVue = 'TOUS';
+    const parPays = new Map(actifs.map(c => [c, lignesPaysRep(c, toutes)]));
+    const suivis = repPaysVue === 'TOUS' ? [].concat(...parPays.values()) : parPays.get(repPaysVue);
+    const S = statsRep(suivis), n = S.n || 1;
+    const pct = (x, sur = n) => sur > 0 ? String(Math.round(x / sur * 1000) / 10).replace('.', ',') : '0';
+    const nf = (x) => Number(x).toLocaleString('fr-FR');
+    const jour0 = new Date(); jour0.setHours(0, 0, 0, 0); const t0 = jour0.getTime(), J = 864e5;
+    const st = statsPeriodeRep(t0, Date.now() + 1, repPaysVue), hier = statsPeriodeRep(t0 - J, t0, repPaysVue);
+    const nomPays = (c) => `${DRAPEAUX_REP[c] || ''} ${REP_PAYS[c][0]}`;
     const cercle = (val, lib, p) => `<div class="rep-kpi"><div class="rep-kpi-val">${val}</div><div class="rep-kpi-lib">${lib}</div>${p != null ? `<div class="rep-kpi-pct">${p} %</div>` : ''}</div>`;
-    const barre = GROUPES_BB.filter(g => groupes.get(g[0]).length).map(g => `<span class="rep-barre-${g[2]}" style="flex:${groupes.get(g[0]).length}" title="${escapeHtml(g[1])} : ${groupes.get(g[0]).length}"></span>`).join('');
-    return `<div class="emp-panneau">
-        <h3 style="margin:0 0 4px;">Repricer aujourd'hui</h3>
-        <p class="kpi-sous" style="margin:0 0 10px;">${st.total} prix changé(s) aujourd'hui (${st.hausses} hausse(s), ${st.baisses} baisse(s))${st.refus ? ` · ${st.refus} refusé(s) par Amazon` : ''}.</p>
-        <div class="rep-kpis">
-            ${cercle(n, 'produits suivis', null)}
-            ${cercle(gagne, 'Buy Box gagnée', pct(gagne))}
-            ${cercle(aligne, 'au prix de la Buy Box', pct(aligne))}
-            ${cercle(auMin, 'au plancher', pct(auMin))}
-            ${cercle(auMax, 'au maximum', pct(auMax))}
-            ${cercle(peutGagner > 0 ? Math.round((gagne + aligne) / peutGagner * 100) + ' %' : '—', 'gagnés parmi ceux qui peuvent gagner', null)}
+    const tuile = (lib, val, sous, cls = '') => `<div class="rep-tuile ${cls}"><b>${lib}</b><span>${val}</span><small>${sous}</small></div>`;
+    const barre = GROUPES_BB.filter(g => S.groupes.get(g[0]).length).map(g => `<span class="rep-barre-${g[2]}" style="flex:${S.groupes.get(g[0]).length}" title="${escapeHtml(g[1])} : ${S.groupes.get(g[0]).length}"></span>`).join('');
+    // Règles à revoir : au moins 5 offres et moins d'une Buy Box sur quatre
+    const parRegle = new Map();
+    suivis.forEach(d => { if (!d.regle) return; const e = parRegle.get(d.regle.id) || { regle: d.regle, l: [] }; e.l.push(d); parRegle.set(d.regle.id, e); });
+    const aRevoir = [...parRegle.values()].map(e => ({ ...e, s: statsRep(e.l) })).filter(e => e.s.n >= 5 && e.s.gagne / e.s.n < 0.25).sort((a, b) => b.s.n - a.s.n);
+    const ligneTab = (c, s) => `<tr style="cursor:${c === 'TOTAL' ? 'default' : 'pointer'};"${c === 'TOTAL' ? '' : ` onclick="repPaysVue='${c}';displayRepricer()"`}><td>${c === 'TOTAL' ? '<strong>Tous les pays</strong>' : nomPays(c)}</td><td class="num">${nf(s.n)}</td><td class="num">${nf(s.reprices)}</td><td class="num">${nf(s.auMin)}</td><td class="num">${nf(s.auMax)}</td><td class="num">${nf(s.gagne)}</td><td class="num">${nf(s.aligne)}</td><td class="num"><strong>${pct(s.gagne, s.n)} %</strong></td><td class="num">${nf(s.bloqMin)}</td><td class="num">${nf(s.bloqMax)}</td><td class="num"><strong>${s.vrai != null ? pct(s.gagne, s.peut) + ' %' : '—'}</strong></td></tr>`;
+    const periodes = [['Aujourd\'hui', t0, Date.now() + 1], ['Hier', t0 - J, t0], ['7 derniers jours', t0 - 6 * J, Date.now() + 1], ['Les 7 jours d\'avant', t0 - 13 * J, t0 - 6 * J]];
+    return `<div class="pastilles-pays" role="group" aria-label="Pays">
+            <button type="button" class="pastille-pays" aria-pressed="${repPaysVue === 'TOUS'}" onclick="repPaysVue='TOUS';displayRepricer()">Tous</button>
+            ${actifs.map(c => `<button type="button" class="pastille-pays" aria-pressed="${repPaysVue === c}" onclick="repPaysVue='${c}';displayRepricer()">${nomPays(c)}</button>`).join('')}
         </div>
-        <h3 style="margin:16px 0 4px;">Pourquoi vous ne gagnez pas la Buy Box</h3>
-        <p class="kpi-sous" style="margin:0 0 8px;">Chaque produit est dans un seul groupe. Cliquez un groupe pour voir ses produits.</p>
+        <div class="emp-panneau">
+        <h3 style="margin:0 0 4px;">Repricer aujourd'hui${repPaysVue === 'TOUS' ? '' : ' · ' + REP_PAYS[repPaysVue][0]}</h3>
+        <p class="kpi-sous" style="margin:0 0 10px;"><strong>${nf(st.total)}</strong> prix changé(s) aujourd'hui (${nf(hier.total)} hier) sur <strong>${nf(S.reprices)}</strong> offre(s) repricée(s) parmi ${nf(S.n)} suivie(s)${st.refus ? ` · ${st.refus} refusé(s) par Amazon` : ''}.${repricerActif() ? '' : ' <strong>Repricer désactivé : simulation.</strong>'}</p>
+        <div class="rep-kpis">
+            ${cercle(nf(S.n), 'offres suivies', null)}
+            ${cercle(nf(S.reprices), 'repricées', pct(S.reprices))}
+            ${cercle(nf(S.auMin), 'au plancher', pct(S.auMin))}
+            ${cercle(nf(S.auMax), 'au maximum', pct(S.auMax))}
+            ${cercle(nf(S.gagne), 'Buy Box gagnée', pct(S.gagne))}
+            ${cercle(nf(S.aligne), 'au prix de la Buy Box', pct(S.aligne))}
+        </div>
+        <div class="rep-tuiles">
+            ${tuile('Prix changés · aujourd\'hui', nf(st.total), repPaysVue === 'TOUS' ? 'tous les pays' : REP_PAYS[repPaysVue][0])}
+            ${tuile('Hausses · aujourd\'hui', nf(st.hausses), 'prix remontés')}
+            ${tuile('Baisses · aujourd\'hui', nf(st.baisses), 'prix baissés')}
+            ${tuile('Au plancher · maintenant', nf(S.auMin), `${nf(S.bloqMin)} sans la Buy Box`)}
+            ${tuile('Au maximum · maintenant', nf(S.auMax), `${nf(S.bloqMax)} avec la Buy Box au-dessus`)}
+        </div>
+        <div class="rep-tuiles deux">
+            ${tuile('Vrai taux de Buy Box · maintenant', S.vrai != null ? pct(S.gagne, S.peut) + ' %' : '—', `${pct(S.gagne)} % de toutes les offres · ${nf(S.bloqMin)} bloquée(s) par le plancher · ${nf(S.bloqMax)} par le maximum`, 'fort')}
+            ${tuile('Vrai taux au prix de la Buy Box · maintenant', S.vraiPart != null ? pct(S.aligne, S.peut) + ' %' : '—', `${pct(S.aligne)} % de toutes les offres`, 'fort')}
+        </div>
+        <p class="kpi-sous" style="margin:8px 0 0;">Le « vrai taux » ne compte que les offres qui peuvent gagner : celles bloquées par votre plancher ou votre maximum sont mises de côté.</p>
+    </div>
+    ${aRevoir.length ? `<div class="emp-panneau"><h3 style="margin:0 0 8px;">Règles à revoir</h3><div class="rep-conseils">${aRevoir.map(e => { const bloque = e.s.bloqMin / e.s.n > 0.5; return `<div class="rep-conseil alerte">
+            <div class="rep-conseil-tete"><span>La règle « ${escapeHtml(e.regle.nom)} » gagne peu la Buy Box</span><strong>${nf(e.s.n)} offres · ${pct(e.s.gagne, e.s.n)} % de Buy Box</strong></div>
+            <div><b>Ce que ça veut dire</b>${bloque ? `Sur ${nf(e.s.bloqMin)} de ces offres, votre plancher est au-dessus du prix gagnant : la règle ne peut pas descendre plus bas.` : 'Cette règle ajuste vos prix, mais ses offres ne gagnent pas la Buy Box : vous cédez de la marge sans résultat.'}</div>
+            <div><b>Ce que vous pouvez faire</b>${bloque ? 'Vérifiez le minimum de la règle et le prix d\'achat de ces produits.' : 'Revoyez les réglages de la règle : écart avec la Buy Box, concurrents retenus, Amazon.'} <button type="button" class="rep-lien" onclick="repOnglet='regles';editerRegle(${e.regle.id})">Ouvrir la règle</button></div></div>`; }).join('')}</div></div>` : ''}
+    <div class="emp-panneau">
+        <h3 style="margin:0 0 4px;">Pourquoi vous ne gagnez pas la Buy Box</h3>
+        <p class="kpi-sous" style="margin:0 0 8px;">${nf(S.n)} offre(s) suivie(s). Chaque offre est dans un seul groupe. ${S.vrai != null ? `<strong>${pct(S.gagne + S.aligne, S.peut)} %</strong> gagnent ou sont au prix de la Buy Box, parmi les ${nf(S.peut)} qui peuvent gagner.` : ''}</p>
         <div class="rep-barre">${barre}</div>
-        <div class="rep-groupes">${GROUPES_BB.filter(g => groupes.get(g[0]).length).map(g => {
-            const l = groupes.get(g[0]), ouvert = repGroupeOuvert === g[0];
-            return `<div class="rep-groupe ${g[2]}${ouvert ? ' ouvert' : ''}">
-                <button type="button" class="rep-groupe-tete" aria-expanded="${ouvert}" onclick="repGroupeOuvert=${ouvert ? 'null' : `'${g[0]}'`};displayRepricer()"><span>${escapeHtml(g[1])}</span><strong>${l.length} · ${pct(l.length)} %</strong></button>
-                ${ouvert ? `<div class="kpi-sous" style="margin:6px 0;">${escapeHtml(g[3])}</div><ul class="rep-groupe-liste">${l.slice(0, 50).map(d => `<li><span>${escapeHtml(d.g.nom || d.asin)}</span><span class="sous-prix">${d.mon ? fmtEur(d.mon) : '—'} · Buy Box ${d.o.buybox_prix ? fmtEur(d.o.buybox_prix) : '—'} · plancher ${d.plancher != null ? fmtEur(d.plancher) : '—'}</span></li>`).join('')}</ul>` : ''}
+        <div class="rep-conseils">${GROUPES_BB.filter(g => S.groupes.get(g[0]).length).map(g => {
+            const l = S.groupes.get(g[0]), ouvert = repGroupeOuvert === g[0], sens = SENS_BB[g[0]] || [g[3], ''];
+            return `<div class="rep-conseil ${g[2]}">
+                <button type="button" class="rep-conseil-tete" aria-expanded="${ouvert}" onclick="repGroupeOuvert=${ouvert ? 'null' : `'${g[0]}'`};displayRepricer()"><span>${escapeHtml(g[1])}</span><strong>${nf(l.length)} · ${pct(l.length)} %</strong></button>
+                ${['gagne', 'aligne'].includes(g[0]) ? '' : `<div><b>Ce que ça veut dire</b>${escapeHtml(sens[0])}</div><div><b>Ce que vous pouvez faire</b>${escapeHtml(sens[1])}</div>`}
+                ${ouvert ? `<ul class="rep-groupe-liste">${l.slice(0, 50).map(d => `<li><span>${actifs.length > 1 ? (DRAPEAUX_REP[d.pays] || '') + ' ' : ''}${escapeHtml(d.g.nom || d.asin)}</span><span class="sous-prix">${d.mon ? prixJ({ marketplace: REP_PAYS[d.pays][1] }, d.mon) : '—'} · Buy Box ${d.o.buybox_prix ? prixJ({ marketplace: REP_PAYS[d.pays][1] }, Number(d.o.buybox_prix)) : '—'}${d.plancher != null ? ` · plancher ${prixJ({ marketplace: REP_PAYS[d.pays][1] }, d.plancher)}` : ''}</span></li>`).join('')}${l.length > 50 ? `<li class="kpi-sous">… et ${l.length - 50} autres</li>` : ''}</ul>` : `<button type="button" class="rep-lien" onclick="repGroupeOuvert='${g[0]}';displayRepricer()">Voir les ${nf(l.length)} produit(s)</button>`}
             </div>`;
         }).join('')}</div>
-    </div>`;
+    </div>
+    <div class="emp-panneau"><h3 style="margin:0 0 8px;">Par pays · maintenant</h3>
+        <div class="products-table"><table class="achats-table"><thead><tr><th>Pays</th><th class="num">Offres</th><th class="num">Repricées</th><th class="num">Au plancher</th><th class="num">Au max</th><th class="num">Buy Box</th><th class="num">Au prix BB</th><th class="num">Buy Box %</th><th class="num">Bloquées plancher</th><th class="num">Bloquées max</th><th class="num">Vrai taux</th></tr></thead><tbody>
+        ${[...parPays.entries()].sort((a, b) => b[1].length - a[1].length).map(([c, l]) => ligneTab(c, statsRep(l))).join('')}${actifs.length > 1 ? ligneTab('TOTAL', statsRep([].concat(...parPays.values()))) : ''}</tbody></table></div>
+        <p class="kpi-sous" style="margin-top:6px;">Cliquez un pays pour filtrer tout le tableau de bord. Hors de France, seules vos offres déjà repérées dans le pays sont comptées.</p></div>
+    <div class="emp-panneau"><h3 style="margin:0 0 8px;">Prix changés par période${repPaysVue === 'TOUS' ? '' : ' · ' + REP_PAYS[repPaysVue][0]}</h3>
+        <div class="products-table"><table class="achats-table"><thead><tr><th>Période</th><th class="num">Changements</th><th class="num">Hausses</th><th class="num">Baisses</th><th class="num">Refusés par Amazon</th></tr></thead><tbody>
+        ${periodes.map(([lib, de, a]) => { const x = statsPeriodeRep(de, a, repPaysVue); return `<tr style="cursor:default;"><td>${lib}</td><td class="num"><strong>${nf(x.total)}</strong></td><td class="num">${nf(x.hausses)}</td><td class="num">${nf(x.baisses)}</td><td class="num">${nf(x.refus)}</td></tr>`; }).join('')}</tbody></table></div></div>`;
 }
 
 // ───────── Affichage ─────────
@@ -386,9 +475,12 @@ async function displayRepricer() {
         .sort((a, b) => Math.abs(b.change || 0) - Math.abs(a.change || 0));
     const gain = toutes.filter(FILTRES[0][2]).reduce((s, d) => s + d.change, 0);
     const optsRegle = (sel) => repRegles.map(r => `<option value="${r.id}"${r.id === sel ? ' selected' : ''}>${escapeHtml(r.nom)}${r.par_defaut ? ' (défaut)' : ''}</option>`).join('');
+    const onglets = [['bord', '📊 Tableau de bord'], ['regles', '🏷️ Prix et règles'], ['journal', '📜 Prix changés']];
+    const barreOnglets = `<div class="rep-onglets" role="tablist">${onglets.map(([k, lib]) => `<button type="button" role="tab" aria-selected="${repOnglet === k}" onclick="repOnglet='${k}';displayRepricer()">${lib}</button>`).join('')}</div>`;
+    if (repOnglet === 'bord') { z.innerHTML = `${barreOnglets}${blocInterrupteurRepricer()}${blocTableauBordRepricer(toutes)}${blocBilanRepricer()}`; sauverBornesRepricer(toutes).catch(e => console.warn('Repricer bornes :', e)); return; }
+    if (repOnglet === 'journal') { z.innerHTML = `${barreOnglets}${blocJournalRepricer() || '<div class="emp-panneau"><p class="kpi-sous">Aucun prix changé pour l\'instant.</p></div>'}`; return; }
     z.innerHTML = `
-        ${blocInterrupteurRepricer()}
-        ${blocTableauBordRepricer(toutes)}
+        ${barreOnglets}
         <div class="emp-panneau"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><h3 style="margin:0;">Mes règles</h3><button type="button" class="scan-button" onclick="editerRegle()">+ Nouvelle règle</button></div>
             <div class="rep-regles">${repRegles.map(r => carteRegle(r, toutes)).join('') || '<p class="kpi-sous">Aucune règle : créez-en une.</p>'}</div></div>
         <div class="emp-panneau">
@@ -405,9 +497,7 @@ async function displayRepricer() {
             </tbody></table></div>
             ${liste.length > 300 ? `<p class="kpi-sous">300 premiers produits affichés sur ${liste.length} : affinez avec la recherche.</p>` : ''}
             <p class="kpi-sous" style="margin-top:8px;">Les offres concurrentes sont relevées toutes les 30 minutes. Maximum « Buy Box moyenne 90 j » : Keepa, sinon l'historique relevé par Stock Radar depuis le 8 décembre.</p>
-        </div>
-        ${blocBilanRepricer()}
-        ${blocJournalRepricer()}`;
+        </div>`;
     sauverBornesRepricer(toutes).catch(e => console.warn('Repricer bornes :', e));
 }
 function carteRegle(r, toutes) {
