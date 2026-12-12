@@ -87,7 +87,7 @@ const NOUVEAUTES_SR = [
     ['Stock, frais et argent', [
         'Stock : prix de revente à la Buy Box, bénéfice par unité et bénéfice prévu sur tout le stock, produits à perte montrés à part',
         'Frais Amazon complets, même pour un produit jamais vendu',
-        'Changements de frais Amazon : les produits dont les frais ont bougé d\'une vente à l\'autre, pays par pays',
+        'Changements de frais Amazon : le barème d\'Amazon relevé toutes les heures pour chaque offre et chaque pays, avec l\'avant et l\'après',
         'Keepa chaque nuit sur les produits en stock : ventes du marché, Buy Box moyenne, Amazon vendeur',
         'Réassort : fournisseur du dernier achat, autres fournisseurs et le moins cher',
         'Réglages de rentabilité et de TVA enregistrés sur le compte, identiques sur tous les appareils']],

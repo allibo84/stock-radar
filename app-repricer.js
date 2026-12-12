@@ -938,7 +938,7 @@ const REP_VUES = { 'repricer': 'bord', 'repricer-suivi': 'suivi', 'repricer-regl
 (function () {
     const ouvrir = switchTab;
     switchTab = function (tab, ...reste) {
-        if (!REP_VUES[tab]) { const r0 = ouvrir.call(this, tab, ...reste); try { if (tab === 'frais-changes') afficherChangementsFrais(); if (tab === 'ventes') afficherTendancesVentes(); } catch (e) { console.warn(e); } return r0; }
+        if (!REP_VUES[tab]) { const r0 = ouvrir.call(this, tab, ...reste); try { if (tab === 'frais-changes') afficherChangementsFrais().catch(e => console.warn(e)); if (tab === 'ventes') afficherTendancesVentes(); } catch (e) { console.warn(e); } return r0; }
         repOnglet = REP_VUES[tab];
         const r = ouvrir.call(this, 'repricer', ...reste);
         if (typeof majMenuActif === 'function') majMenuActif(tab);
@@ -1076,18 +1076,38 @@ function changementsFrais(jours = 45) {
     });
     return out.sort((a, b) => b.date.localeCompare(a.date) || Math.abs(b.ecart) - Math.abs(a.ecart));
 }
-function afficherChangementsFrais() {
+async function afficherChangementsFrais() {
     const z = document.getElementById('frais-changes-container'); if (!z) return;
-    const l = changementsFrais(), hausses = l.filter(x => x.ecart > 0), baisses = l.filter(x => x.ecart < 0);
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
     const tuile = (lib, val, sous) => `<div class="rep-tuile"><b>${lib}</b><span>${val}</span><small>${sous}</small></div>`;
-    z.innerHTML = `<div class="emp-panneau"><div class="rep-tuiles">
-            ${tuile('Changements repérés', l.length, 'sur 45 jours')}
-            ${tuile('Frais en hausse', hausses.length, hausses.length ? `+${fmtEur(hausses.reduce((s, x) => s + x.ecart, 0) / hausses.length)} par unité en moyenne` : 'aucun')}
-            ${tuile('Frais en baisse', baisses.length, baisses.length ? `${fmtEur(baisses.reduce((s, x) => s + x.ecart, 0) / baisses.length)} par unité en moyenne` : 'aucun')}
+    const nomA = (a) => (products.find(p => String(p.asin || '').toUpperCase() === a) || {}).nom || a;
+    const sym = (d) => ({ EUR: '€', GBP: '£', PLN: 'zł', SEK: 'kr' }[d] || d || '€');
+    const mt = (v, d) => v == null ? '—' : Number(v).toFixed(2).replace('.', ',') + ' ' + sym(d);
+    // 1. Barème Amazon : frais annoncés par Amazon pour chaque offre, comparés d'un relevé à l'autre
+    let bar = [], nbBar = 0, majBar = null, errBar = '';
+    try {
+        const r = await sb.from('frais_changements').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(500);
+        if (r.error) throw r.error; bar = r.data || [];
+        const c = await sb.from('frais_bareme').select('maj', { count: 'exact' }).eq('user_id', uid).order('maj', { ascending: false }).limit(1);
+        nbBar = c.count || 0; majBar = c.data && c.data[0] ? c.data[0].maj : null;
+    } catch (e) { errBar = String(e.message || e).slice(0, 120); }
+    const hB = bar.filter(x => Number(x.apres) > Number(x.avant)), bB = bar.filter(x => Number(x.apres) < Number(x.avant));
+    const ligneBar = (x) => { const c = codePaysRep(x.marketplace), fba = x.type === 'fba', haut = Number(x.apres) > Number(x.avant);
+        return `<tr style="cursor:default;"><td>${new Date(x.created_at).toLocaleDateString('fr-FR')}</td><td class="c-prod"><div class="achat-nom">${escapeHtml(nomA(x.asin))}</div><div class="sous-prix">${escapeHtml(x.asin)}</div></td><td>${DRAPEAUX_REP[c] || ''} ${c}</td><td>${fba ? 'Frais d\'expédition FBA' : 'Commission'}</td><td class="num">${fba ? mt(x.avant, x.devise) : String(x.avant).replace('.', ',') + ' %'}</td><td class="num"><strong>${fba ? mt(x.apres, x.devise) : String(x.apres).replace('.', ',') + ' %'}</strong></td><td class="num"><strong style="color:${haut ? 'var(--danger)' : 'var(--success)'}">${haut ? '▲ +' : '▼ '}${fba ? mt(Number(x.apres) - Number(x.avant), x.devise) : String(Math.round((Number(x.apres) - Number(x.avant)) * 10) / 10).replace('.', ',') + ' pt'}</strong></td><td>${escapeHtml(x.raison === 'tranche de prix' ? `Votre prix a changé (${mt(x.prix_avant, x.devise)} → ${mt(x.prix, x.devise)})` : fba ? 'Barème Amazon modifié' : 'Taux Amazon modifié')}</td></tr>`; };
+    // 2. Frais réels des ventes (ce qui a vraiment été prélevé)
+    const l = changementsFrais();
+    z.innerHTML = `<div class="emp-panneau"><h3 style="margin:0 0 8px;">D'après le barème Amazon</h3>
+        <div class="rep-tuiles">
+            ${tuile('Offres suivies', nbBar, majBar ? `dernier relevé le ${new Date(majBar).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : 'premier relevé en cours')}
+            ${tuile('Frais en hausse', hB.length, 'depuis le début du suivi')}
+            ${tuile('Frais en baisse', bB.length, 'depuis le début du suivi')}
         </div>
-        <p class="kpi-sous" style="margin:10px 0;">Pour chaque produit et chaque pays, les frais réels de la dernière vente sont comparés à ceux de la vente précédente au même prix (à 3 % près). Un écart d'au moins 0,30 € ou 5 % est signalé : barème Amazon modifié, changement de tranche de prix ou de taille. Quand les frais montent, le plancher du repricer monte aussi au prochain recalcul.</p>
+        <p class="kpi-sous" style="margin:10px 0;">Toutes les heures, Stock Radar demande à Amazon les frais exacts de vos offres (frais d'expédition FBA et commission, dans chaque pays où vous vendez) et les compare au relevé précédent. Le suivi a démarré le 12 décembre 2026 : un changement n'apparaît qu'à partir du deuxième relevé d'une offre.</p>
+        ${errBar ? `<p class="kpi-sous">Barème indisponible : ${escapeHtml(errBar)}</p>` : bar.length ? `<div class="products-table"><table class="achats-table"><thead><tr><th>Date</th><th>Produit</th><th>Pays</th><th>Frais</th><th class="num">Avant</th><th class="num">Maintenant</th><th class="num">Écart</th><th>Raison</th></tr></thead><tbody>${bar.map(ligneBar).join('')}</tbody></table></div>` : '<p class="kpi-sous">Aucun changement de barème repéré pour l\'instant.</p>'}</div>
+    <div class="emp-panneau"><h3 style="margin:0 0 8px;">D'après les frais réellement prélevés sur vos ventes</h3>
+        <p class="kpi-sous" style="margin:0 0 10px;">Pour chaque produit et chaque pays, les frais réels de la dernière vente sont comparés à ceux de la vente précédente au même prix (à 3 % près), sur 45 jours. Utile pour l'historique d'avant le suivi du barème ; un écart peut aussi venir d'un frais ponctuel.</p>
         ${l.length ? `<div class="products-table"><table class="achats-table"><thead><tr><th>Date</th><th>Produit</th><th>Pays</th><th class="num">Prix de vente</th><th class="num">Frais avant</th><th class="num">Frais maintenant</th><th class="num">Écart</th><th class="num">Part du prix</th></tr></thead><tbody>
-        ${l.slice(0, 300).map(x => `<tr style="cursor:default;"><td>${new Date(x.date + 'T12:00:00').toLocaleDateString('fr-FR')}<div class="sous-prix">avant : ${new Date(x.dateAvant + 'T12:00:00').toLocaleDateString('fr-FR')}</div></td><td class="c-prod"><div class="achat-nom">${escapeHtml(x.produit.nom || '')}</div><div class="sous-prix">${escapeHtml(x.produit.asin || '')}</div></td><td>${escapeHtml(String(x.marche).replace('amazon.', '').toUpperCase())}</td><td class="num">${fmtEur(x.prix)}</td><td class="num">${fmtEur(x.avant)}</td><td class="num"><strong>${fmtEur(x.apres)}</strong></td><td class="num"><strong style="color:${x.ecart > 0 ? 'var(--danger)' : 'var(--success)'}">${x.ecart > 0 ? '▲ +' : '▼ '}${fmtEur(x.ecart)}</strong></td><td class="num">${Math.round(x.part * 100)} %</td></tr>`).join('')}</tbody></table></div>` : '<p class="kpi-sous">Aucun changement de frais repéré sur les 45 derniers jours.</p>'}</div>`;
+        ${l.slice(0, 300).map(x => `<tr style="cursor:default;"><td>${new Date(x.date + 'T12:00:00').toLocaleDateString('fr-FR')}<div class="sous-prix">avant : ${new Date(x.dateAvant + 'T12:00:00').toLocaleDateString('fr-FR')}</div></td><td class="c-prod"><div class="achat-nom">${escapeHtml(x.produit.nom || '')}</div><div class="sous-prix">${escapeHtml(x.produit.asin || '')}</div></td><td>${escapeHtml(String(x.marche).replace('amazon.', '').toUpperCase())}</td><td class="num">${fmtEur(x.prix)}</td><td class="num">${fmtEur(x.avant)}</td><td class="num"><strong>${fmtEur(x.apres)}</strong></td><td class="num"><strong style="color:${x.ecart > 0 ? 'var(--danger)' : 'var(--success)'}">${x.ecart > 0 ? '▲ +' : '▼ '}${fmtEur(x.ecart)}</strong></td><td class="num">${Math.round(x.part * 100)} %</td></tr>`).join('')}</tbody></table></div>` : '<p class="kpi-sous">Aucun écart repéré sur les 45 derniers jours.</p>'}</div>`;
 }
 
 // ───────── Ventes : compteurs des 30 derniers jours avec la tendance contre les 30 jours d'avant ─────────

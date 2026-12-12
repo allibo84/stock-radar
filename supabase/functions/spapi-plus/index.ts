@@ -497,6 +497,47 @@ async function repricer(t: string, essai: boolean, seul = '') {
   return { actif: true, resume, pays: sorties };
 }
 
+// ───────── Barème Amazon : frais exacts de chaque offre, relevés à tour de rôle, et changements d'un relevé à l'autre ─────────
+// Pour chaque produit en stock et chaque pays où j'ai une offre : frais d'expédition FBA et commission au prix actuel,
+// tels qu'Amazon les annonce. 400 offres par passage, les plus anciennes d'abord.
+async function bareme(t: string, max = 400) {
+  const u = compte().user;
+  const stock = new Set(await asinsEnStock());
+  const offres = (await sbTout(`offres_amazon?select=asin,marketplace,mon_prix&user_id=eq.${u}&mon_prix=gt.0`)).filter((o: any) => stock.has(String(o.asin).toUpperCase()));
+  const connus = new Map((await sbTout(`frais_bareme?select=*&user_id=eq.${u}`)).map((x: any) => [x.asin + '|' + x.marketplace, x]));
+  const reg = (await sbTout(`repricer_reglages?select=pays&user_id=eq.${u}`).catch(() => []))[0];
+  const panEu = reg?.pays?.paneu === true;
+  const devise = (m: string) => Object.values(PAYS).find(p => p.m === m)?.devise || 'EUR';
+  const lot = offres.filter((o: any) => Object.values(PAYS).some(p => p.m === o.marketplace))
+    .sort((a: any, b: any) => String(connus.get(a.asin + '|' + a.marketplace)?.maj || '').localeCompare(String(connus.get(b.asin + '|' + b.marketplace)?.maj || ''))).slice(0, max);
+  const lignes: any[] = [], changes: any[] = [], erreurs: string[] = [], debut = Date.now();
+  for (let i = 0; i < lot.length && Date.now() - debut < 110e3; i += 20) {
+    const tr = lot.slice(i, i + 20);
+    try {
+      const corps = tr.map((o: any, n: number) => ({ IdType: 'ASIN', IdValue: o.asin, FeesEstimateRequest: { MarketplaceId: o.marketplace, IsAmazonFulfilled: true, Identifier: 'b' + n, PriceToEstimateFees: { ListingPrice: { CurrencyCode: devise(o.marketplace), Amount: Number(o.mon_prix) } }, ...(o.marketplace !== FR && !panEu ? { OptionalFulfillmentProgram: 'FBA_EFN' } : {}) } }));
+      const f = await sp(t, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(corps) });
+      tr.forEach((o: any, n: number) => {
+        const est = (f || [])[n]?.FeesEstimate; if ((f || [])[n]?.Status !== 'Success' || !est) return;
+        const fba = (est.FeeDetailList || []).filter((q: any) => /FBA/i.test(q.FeeType || '')).reduce((s2: number, q: any) => s2 + (q.FinalFee?.Amount || 0), 0);
+        const total = est.TotalFeesEstimate?.Amount ?? 0, prix = Number(o.mon_prix), commission = Math.max(0, total - fba);
+        const pct = prix > 0 ? Math.round(commission / prix * 1000) / 10 : null;
+        const av: any = connus.get(o.asin + '|' + o.marketplace);
+        if (av) {
+          const prixBouge = Math.abs(prix - Number(av.prix)) > Number(av.prix) * 0.03;
+          if (Math.abs(fba - Number(av.fba)) >= 0.05) changes.push({ user_id: u, asin: o.asin, marketplace: o.marketplace, type: 'fba', avant: av.fba, apres: fba, prix_avant: av.prix, prix, devise: devise(o.marketplace), raison: prixBouge ? 'tranche de prix' : 'barème Amazon' });
+          if (pct != null && av.commission_pct != null && Math.abs(pct - Number(av.commission_pct)) >= 0.5) changes.push({ user_id: u, asin: o.asin, marketplace: o.marketplace, type: 'commission', avant: av.commission_pct, apres: pct, prix_avant: av.prix, prix, devise: devise(o.marketplace), raison: prixBouge ? 'tranche de prix' : 'taux Amazon' });
+        }
+        lignes.push({ user_id: u, asin: o.asin, marketplace: o.marketplace, prix, devise: devise(o.marketplace), fba: Math.round(fba * 100) / 100, commission: Math.round(commission * 100) / 100, commission_pct: pct, total, maj: new Date().toISOString() });
+      });
+    } catch (e) { erreurs.push((e as Error).message.slice(0, 100)); if (erreurs.length > 3) break; }
+    await pause(2100);
+  }
+  if (lignes.length) await sbEcrire('POST', 'frais_bareme?on_conflict=user_id,asin,marketplace', lignes, 'resolution=merge-duplicates,return=minimal');
+  if (changes.length) await sbEcrire('POST', 'frais_changements', changes, 'return=minimal');
+  await sbEcrire('DELETE', `frais_changements?user_id=eq.${u}&created_at=lt.${new Date(Date.now() - 180 * 864e5).toISOString()}`).catch(() => null);
+  return { offres: offres.length, releves: lignes.length, changements: changes.length, erreurs };
+}
+
 // ───────── Mon identifiant vendeur (pour la Buy Box et le droit de vendre) ─────────
 const prixOffre = (o: any) => (o?.ListingPrice?.Amount || 0) + (o?.Shipping?.Amount || 0);
 async function idVendeur(t: string): Promise<string> {
@@ -941,6 +982,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'keepa_stock') return json(await keepaStock());
     if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1', String(u.searchParams.get('pays') || '').toUpperCase()));
     if (action === 'pays') return json(await paysPossibles(t));
+    if (action === 'bareme') return json(await bareme(t, Math.min(600, parseInt(u.searchParams.get('n') || '400') || 400)));
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
     if (action === 'variations') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await variations(t, a)); }
     if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0')); }
