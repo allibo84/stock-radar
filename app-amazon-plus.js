@@ -961,7 +961,7 @@ async function chargerFichierLot(input) {
             <label>Prix <select id="scan-lot-ht" class="search-input"><option value="ht">HT</option><option value="ttc">TTC</option></select></label>
             <label>Remise <input type="text" id="scan-lot-remise" class="search-input" inputmode="decimal" placeholder="0" style="width:60px;"> %</label>
             <label title="Keepa n'est interrogé que pour les produits rentables ou à surveiller : 1 jeton chacun"><input type="checkbox" id="scan-lot-keepa" checked> Ventes estimées (Keepa)</label>
-            <label title="Ajoute 2 jetons Keepa par produit rentable (3 au total avec les ventes)"><input type="checkbox" id="scan-lot-bb" checked> Buy Box moyenne 90 j</label>
+            <label title="Ajoute 2 jetons Keepa par produit rentable (3 au total avec les ventes)"><input type="checkbox" id="scan-lot-bb"> Buy Box moyenne 90 j</label>
             <button type="button" class="scan-button" onclick="analyserFichierLot()">Analyser ${donnees.length} ligne(s)</button></div>
             <p class="kpi-sous">${escapeHtml(f.name)} · ${donnees.length} lignes · environ ${Math.max(1, Math.ceil(donnees.length / 20 * 14 / 60))} min (Amazon limite la vitesse : 20 produits toutes les 12 secondes)</p>`;
     } catch (e) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">Fichier illisible : ${escapeHtml(e.message)}</p>`; }
