@@ -288,7 +288,7 @@ function detailChezVousScan(cv) {
     const eur = (n) => n == null || !isFinite(n) ? '—' : fmtEur(n);
     return [cv.joursStock != null ? `stock = <b>${cv.joursStock} j</b> à votre rythme` : '',
         cv.fraisMoy != null ? `frais réels moy. <b>${eur(cv.fraisMoy)}</b>/u` : '',
-        cv.delaiMoy != null ? `vendu en moy. <b>${Math.round(cv.delaiMoy)} j</b> après réception` : '',
+        cv.delaiMoy != null ? `vendu <b>${Math.round(cv.delaiMoy)} j</b> après réception <span title="Médiane, premier reçu = premier vendu">(${cv.delaiNb} u.)</span>` : '',
         cv.uRet ? `<b>${cv.uRet}</b> retour(s)${cv.rembRetours ? `, ${eur(cv.rembRetours)} remboursés` : ''}` : ''].filter(Boolean).join(' · ');
 }
 // Dates de réception des fiches du produit (lues à la demande : seuls les derniers mouvements sont chargés)
@@ -296,10 +296,10 @@ async function chargerReceptionsScan() {
     const d = scanResultat; if (!d || !d.produits) return;
     const ids = [...new Set(d.produits.flatMap(p => chezVousScan(p, d.code).fiches.map(x => x.id)))].filter(id => !receptionsScan.has(id));
     if (!ids.length) return;
-    const { data, error } = await sb.from('mouvements').select('produit_id,created_at').eq('type', 'reception').in('produit_id', ids).order('created_at', { ascending: true }).limit(2000);
+    const { data, error } = await sb.from('mouvements').select('produit_id,created_at,quantite').eq('type', 'reception').in('produit_id', ids).order('created_at', { ascending: true }).limit(2000);
     if (error) return;
     ids.forEach(id => receptionsScan.set(id, []));
-    (data || []).forEach(m => receptionsScan.get(m.produit_id)?.push(dateLocaleISO(new Date(m.created_at))));
+    (data || []).forEach(m => { if ((m.quantite || 0) > 0) receptionsScan.get(m.produit_id)?.push({ d: dateLocaleISO(new Date(m.created_at)), q: m.quantite }); });
     d.produits.forEach((p, i) => { const z = document.querySelector(`[data-detail="${i}"]`); if (z) z.innerHTML = detailChezVousScan(chezVousScan(p, d.code)); });
 }
 function chezVousScan(p, code) {
@@ -322,18 +322,36 @@ function chezVousScan(p, code) {
     const uRet = q(ret);
     // Frais réels moyens, délai entre la mise en stock et la vente, coût des retours, stock en jours à votre rythme
     const fraisMoy = uTout ? v.reduce((t, x) => t + (Number(x.frais) || 0), 0) / uTout : null;
-    // Délai avant vente : depuis la dernière réception chez vous avant la vente (mouvements « réception »)
-    const delais = v.map(x => {
-        const recs = (receptionsScan.get(x.produit_id) || []).filter(d => d <= String(x.date_vente || ''));
-        const r = recs[recs.length - 1];
-        return r && x.date_vente ? (new Date(x.date_vente) - new Date(r)) / 864e5 : null;
-    }).filter(d => d != null && d >= 0);
-    const delaiMoy = delais.length ? delais.reduce((t, d) => t + d, 0) / delais.length : null;
+    // Délai avant vente, premier reçu = premier vendu : chaque unité vendue est rattachée au lot reçu chez vous
+    // dont elle vient (réceptions dans l'ordre, ventes dans l'ordre). Les ventes d'un stock plus ancien que
+    // les réceptions enregistrées sont laissées de côté. On garde la médiane (un lot oublié ne fausse pas tout).
+    const delais = [];
+    for (const f of fiches) {
+        const lots = (receptionsScan.get(f.id) || []).map(r => ({ d: r.d, reste: r.q }));
+        if (!lots.length) continue;
+        const vf = v.filter(x => x.produit_id === f.id && x.date_vente).sort((x, y) => String(x.date_vente).localeCompare(String(y.date_vente)));
+        // Unités vendues avant la première réception enregistrée : stock d'avant, pas de lot connu
+        let k = 0;
+        for (const x of vf) {
+            let q = x.quantite || 1;
+            if (String(x.date_vente) < lots[0].d) continue;
+            while (q > 0 && k < lots.length) {
+                if (lots[k].d > String(x.date_vente)) break;          // ce lot n'était pas encore arrivé
+                const pris = Math.min(q, lots[k].reste);
+                for (let n = 0; n < pris; n++) delais.push((new Date(x.date_vente) - new Date(lots[k].d)) / 864e5);
+                lots[k].reste -= pris; q -= pris;
+                if (lots[k].reste <= 0) k++;
+            }
+        }
+    }
+    delais.sort((a, b) => a - b);
+    const delaiMoy = delais.length ? delais[Math.floor(delais.length / 2)] : null;
+    const delaiNb = delais.length;
     const rembRetours = ret.reduce((t, x) => t + Math.abs(Number(x.total) || Number(x.montant_produit) || 0), 0);
     const total = stock.fba + stock.fbm + stock.ent;
     const joursStock = u90 > 0 && total > 0 ? Math.round(total / (u90 / 90)) : null;
     return { fiches, stock, total, enRoute, dernierAchat: mesAchats[0] || null, nbAchats: mesAchats.length,
-        u90, uTout, prixMoy, benefMoy, uRet, tauxRetour: uTout ? uRet / uTout : null, fraisMoy, delaiMoy, rembRetours, joursStock };
+        u90, uTout, prixMoy, benefMoy, uRet, tauxRetour: uTout ? uRet / uTout : null, fraisMoy, delaiMoy, delaiNb, rembRetours, joursStock };
 }
 // Ventes par mois que vous pouvez espérer : marché ÷ vendeurs FBA (+ vous)
 function partMoisScan(p) {
