@@ -861,7 +861,7 @@ async function keepa(asins: string[], historique = false, avecBuyBox = true) {
   if (!asins.length) return {};
   const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asins.join(',')}&stats=${historique ? 180 : 90}&history=0${avecBuyBox ? '&buybox=1' : ''}`);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim() };
+  if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim(), attente_ms: typeof j.refillIn === 'number' ? j.refillIn : null, _jetons: j.tokensLeft ?? null };
   const out: any = { _jetons: j.tokensLeft ?? null };
   const moy = (v: any) => (typeof v === 'number' && v > 0 ? v : null);
   const prix = (v: any) => (typeof v === 'number' && v > 0 ? v / 100 : null);
@@ -1073,6 +1073,16 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'keepa_courbe') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await courbeKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90)))); }
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
     if (action === 'variations') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await variations(t, a)); }
+    // Ventes et Buy Box moyenne d'une liste de produits (appelé seulement pour les lignes rentables d'un gros fichier)
+    if (action === 'keepa_lot') {
+      const c = await req.json().catch(() => ({}));
+      const asins = [...new Set(((c.asins || []) as string[]).map(a => String(a || '').toUpperCase()).filter(a => /^[0-9A-Z]{10}$/.test(a)))].slice(0, 60);
+      const kp: any = await keepa(asins, false, c.bb === true).catch((e: Error) => ({ erreur: e.message }));
+      if (kp.erreur) return json({ erreur: kp.erreur, attente_ms: kp.attente_ms ?? null, jetons: kp._jetons ?? null });
+      const donnees: any = {};
+      for (const a of asins) if (kp[a]) donnees[a] = { mois: kp[a].mois, baisses30: kp[a].baisses30, amazon_vend: kp[a].amazon_vend, bb90: kp[a].bb90 };
+      return json({ donnees, jetons: kp._jetons ?? null });
+    }
     if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0', c.bb === true)); }
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);

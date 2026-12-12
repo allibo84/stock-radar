@@ -957,8 +957,8 @@ async function chargerFichierLot(input) {
         z.innerHTML = `<div class="scan-lot-form">${sel('scan-lot-col-code', 'Code (EAN / ASIN)', cCode)}${sel('scan-lot-col-prix', 'Prix d\'achat', cPrix)}${sel('scan-lot-col-qte', 'Quantité dispo', cQte, true)}
             <label>Prix <select id="scan-lot-ht" class="search-input"><option value="ht">HT</option><option value="ttc">TTC</option></select></label>
             <label>Remise <input type="text" id="scan-lot-remise" class="search-input" inputmode="decimal" placeholder="0" style="width:60px;"> %</label>
-            <label title="1 jeton Keepa par produit"><input type="checkbox" id="scan-lot-keepa" checked> Ventes estimées (Keepa)</label>
-            <label title="Ajoute 2 jetons Keepa par produit (3 au total avec les ventes)"><input type="checkbox" id="scan-lot-bb" checked> Buy Box moyenne 90 j</label>
+            <label title="Keepa n'est interrogé que pour les produits rentables ou à surveiller : 1 jeton chacun"><input type="checkbox" id="scan-lot-keepa" checked> Ventes estimées (Keepa)</label>
+            <label title="Ajoute 2 jetons Keepa par produit rentable (3 au total avec les ventes)"><input type="checkbox" id="scan-lot-bb" checked> Buy Box moyenne 90 j</label>
             <button type="button" class="scan-button" onclick="analyserFichierLot()">Analyser ${donnees.length} ligne(s)</button></div>
             <p class="kpi-sous">${escapeHtml(f.name)} · ${donnees.length} lignes · environ ${Math.max(1, Math.ceil(donnees.length / 20 * 14 / 60))} min (Amazon limite la vitesse : 20 produits toutes les 12 secondes)</p>`;
     } catch (e) { z.innerHTML = `<p class="kpi-sous" style="color:var(--danger)">Fichier illisible : ${escapeHtml(e.message)}</p>`; }
@@ -976,7 +976,7 @@ async function analyserFichierLot() {
         if (!code || !(prix > 0) || vus.has(code)) return;
         vus.set(code, { code, saisi: prix, cout: prix * (ht ? 1 + ta : 1) * (1 - remise / 100), dispo: cQte >= 0 ? nombreLot(l[cQte]) : NaN });
     });
-    const liste = [...vus.values()].slice(0, 2000);
+    const liste = [...vus.values()].slice(0, 12000);
     const z = document.getElementById('scan-lot-resultat');
     if (!liste.length) { z.innerHTML = '<p class="kpi-sous" style="color:var(--danger)">Aucune ligne avec un code valide et un prix. Vérifiez les colonnes choisies.</p>'; return; }
     lotEnCours = true; lotStop = false; lotResultats = [];
@@ -987,7 +987,7 @@ async function analyserFichierLot() {
         z.innerHTML = `<div class="scan-lot-progres"><div style="width:${Math.round(i / liste.length * 100)}%"></div></div><p class="kpi-sous">${i} / ${liste.length} produits analysés · reste ≈ ${reste > 90 ? Math.ceil(reste / 60) + ' min' : reste + ' s'} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${lotResultats.length ? ` · ${lotResultats.filter(x => x.verdict === 'ok').length} rentable(s) pour l'instant` : ''}</p>`;
         let data = null, erreur = '';
         for (let essai = 0; essai < 2 && !data; essai++) {
-            const r = await sb.functions.invoke('spapi-plus?action=scan_lot&compte=' + compteAmazon(), { body: { codes: tranche.map(x => x.code), keepa: avecKeepa, bb: avecBB } });
+            const r = await sb.functions.invoke('spapi-plus?action=scan_lot&compte=' + compteAmazon(), { body: { codes: tranche.map(x => x.code), keepa: false } });
             if (r.data && r.data.lignes) data = r.data; else { erreur = r.data?.erreur || r.error?.message || 'erreur'; await new Promise(ok => setTimeout(ok, 8000)); }
         }
         const parCode = new Map((data?.lignes || []).map(x => [x.code, x]));
@@ -995,8 +995,37 @@ async function analyserFichierLot() {
         const attente = 11500 - (Date.now() - t0);
         if (i + 20 < liste.length && !lotStop && attente > 0) await new Promise(ok => setTimeout(ok, attente));
     }
+    const duree1 = Math.round((Date.now() - debut) / 1000);
+    afficherResultatsLot(duree1);
+    // 2e temps : Keepa (ventes, Buy Box moyenne) seulement pour les produits rentables ou à surveiller, pour économiser les jetons
+    if (avecKeepa && !lotStop) await completerLotKeepa(avecBB);
     lotEnCours = false;
     afficherResultatsLot(Math.round((Date.now() - debut) / 1000));
+}
+async function completerLotKeepa(avecBB) {
+    const z = document.getElementById('scan-lot-resultat'); if (!z) return;
+    let etat = document.getElementById('scan-lot-etat');
+    if (!etat) { etat = document.createElement('p'); etat.id = 'scan-lot-etat'; etat.className = 'kpi-sous'; z.insertAdjacentElement('beforebegin', etat); }
+    const cand = lotResultats.filter(x => x.asin && (x.verdict === 'ok' || x.verdict === 'alerte') && x.calc).sort((a, b) => (b.calc.roi || 0) - (a.calc.roi || 0)).slice(0, 1500);
+    if (!cand.length) { etat.textContent = ''; return; }
+    const parAsin = new Map(); lotResultats.forEach((x, i) => { if (x.asin) parAsin.set(x.asin, [...(parAsin.get(x.asin) || []), i]); });
+    const TAILLE = 40; let faits = 0, manque = 0;
+    const attendre = (ms) => new Promise(ok => setTimeout(ok, ms));
+    for (let i = 0; i < cand.length && !lotStop; i += TAILLE) {
+        const lot = cand.slice(i, i + TAILLE).map(x => x.asin);
+        let data = null;
+        for (let essai = 0; essai < 40 && !data && !lotStop; essai++) {
+            etat.innerHTML = `Ventes et Buy Box moyenne (Keepa) pour les ${cand.length} produits rentables ou à surveiller : ${faits} / ${cand.length} · <a href="#" onclick="event.preventDefault();lotStop=true;">arrêter</a>${essai ? ` · en attente de jetons Keepa (essai ${essai})` : ''}`;
+            const r = await sb.functions.invoke('spapi-plus?action=keepa_lot&compte=' + compteAmazon(), { body: { asins: lot, bb: avecBB } });
+            if (r.data && r.data.donnees) data = r.data;
+            else await attendre(Math.min(90000, Math.max(8000, (r.data?.attente_ms || 0) + 2000)));
+        }
+        if (!data) { manque = cand.length - faits; break; }
+        lot.forEach(a => { const d = data.donnees[a]; if (d) (parAsin.get(a) || []).forEach(k => { lotResultats[k] = evaluerLigneLot({ ...lotResultats[k], keepa: d }); }); });
+        faits += lot.length;
+    }
+    etat.textContent = manque ? `Keepa n'a pas pu répondre pour ${manque} produits (plus de jetons) : leurs ventes ne sont pas affichées. Relancez l'analyse plus tard pour les compléter.`
+        : lotStop && faits < cand.length ? `Analyse Keepa arrêtée : ${faits} produits sur ${cand.length} ont leurs ventes.` : `Ventes et Buy Box moyenne récupérées pour ${faits} produits rentables ou à surveiller.`;
 }
 // Bénéfice, ROI et verdict d'une ligne du fichier (même calcul que la fiche de scan)
 function evaluerLigneLot(x) {
