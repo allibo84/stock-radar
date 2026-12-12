@@ -301,8 +301,16 @@ function chezVousScan(p, code) {
     const benefMoy = uTout ? v.reduce((t, x) => t + ((Number(x.benefice) || 0) - (typeof tvaDansBenefice === 'function' && tvaDansBenefice() && typeof tvaVente === 'function' ? tvaVente(x) : 0)), 0) / uTout : null;
     const ret = retours.filter(x => (x.produit_id && ids.has(x.produit_id)) || String(x.asin || '').toUpperCase() === a);
     const uRet = q(ret);
-    return { fiches, stock, total: stock.fba + stock.fbm + stock.ent, enRoute, dernierAchat: mesAchats[0] || null, nbAchats: mesAchats.length,
-        u90, uTout, prixMoy, benefMoy, uRet, tauxRetour: uTout ? uRet / uTout : null };
+    // Frais réels moyens, délai entre la mise en stock et la vente, coût des retours, stock en jours à votre rythme
+    const fraisMoy = uTout ? v.reduce((t, x) => t + (Number(x.frais) || 0), 0) / uTout : null;
+    const ajout = new Map(fiches.map(x => [x.id, x.date_ajout]));
+    const delais = v.map(x => { const a = ajout.get(x.produit_id); return a && x.date_vente ? (new Date(x.date_vente) - new Date(String(a).slice(0, 10))) / 864e5 : null; }).filter(d => d != null && d >= 0);
+    const delaiMoy = delais.length ? delais.reduce((t, d) => t + d, 0) / delais.length : null;
+    const rembRetours = ret.reduce((t, x) => t + Math.abs(Number(x.total) || Number(x.montant_produit) || 0), 0);
+    const total = stock.fba + stock.fbm + stock.ent;
+    const joursStock = u90 > 0 && total > 0 ? Math.round(total / (u90 / 90)) : null;
+    return { fiches, stock, total, enRoute, dernierAchat: mesAchats[0] || null, nbAchats: mesAchats.length,
+        u90, uTout, prixMoy, benefMoy, uRet, tauxRetour: uTout ? uRet / uTout : null, fraisMoy, delaiMoy, rembRetours, joursStock };
 }
 // Ventes par mois que vous pouvez espérer : marché ÷ vendeurs FBA (+ vous)
 function partMoisScan(p) {
@@ -390,7 +398,11 @@ function afficherScanAchat() {
             ${tuile('En route', nf(cv.enRoute), cv.enRoute ? 'achat(s) pas encore reçus' : 'rien', cv.enRoute ? 'alerte' : '')}
             ${tuile('Dernier achat', da ? eur(Number(da.prix_ttc) || Number(da.prix_ht) * 1.2) : '—', da ? `${escapeHtml(da.fournisseur_nom || 'fournisseur ?')} · ${new Date(da.date_achat).toLocaleDateString('fr-FR')}` : 'jamais acheté')}
             ${tuile('Mes ventes', nf(cv.u90) + ' en 90 j', cv.uTout ? `moy. ${eur(cv.prixMoy)} · ${cv.benefMoy >= 0 ? '+' : ''}${eur(cv.benefMoy)}/u${cv.tauxRetour ? ` · retours ${Math.round(cv.tauxRetour * 100)} %` : ''}` : 'jamais vendu', cv.tauxRetour > 0.1 ? 'alerte' : '')}
-        </div>` : '';
+        </div>${cv.uTout || cv.joursStock ? `<div class="scan-chezvous-detail">${[
+            cv.joursStock != null ? `stock = <b>${cv.joursStock} j</b> à votre rythme` : '',
+            cv.fraisMoy != null ? `frais réels moy. <b>${eur(cv.fraisMoy)}</b>/u` : '',
+            cv.delaiMoy != null ? `vendu en moy. <b>${Math.round(cv.delaiMoy)} j</b> après mise en stock` : '',
+            cv.uRet ? `<b>${cv.uRet}</b> retour(s)${cv.rembRetours ? `, ${eur(cv.rembRetours)} remboursés` : ''}` : ''].filter(Boolean).join(' · ')}</div>` : ''}` : '';
         return `<article class="scan-sa" data-i="${i}">
             <header class="scan-sa-tete">
                 ${p.image ? `<img src="${escapeHtml(p.image.replace(/(\.[a-z]+)$/i, '._SL200_$1'))}" alt="">` : '<div class="fiche-img vide"></div>'}
