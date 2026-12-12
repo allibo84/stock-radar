@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stock-radar-v149';
+const CACHE_NAME = 'stock-radar-v150';
 const urlsToCache = [
     './',
     './index.html',
