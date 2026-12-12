@@ -452,11 +452,13 @@ async function offresPays(t: string) {
 }
 
 // ───────── Scan avant achat ─────────
+// Pays comparés dans le scan (prix et frais de chaque place de marché)
+const PAYS_SCAN: [string, string][] = [['FR', FR], ['DE', DE], ['ES', ES], ['IT', IT]];
 async function scan(t: string, code: string) {
   code = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
   if (!code) return { erreur: 'code vide' };
   let items: any[] = [];
-  const inclus = 'summaries,images,salesRanks,identifiers';
+  const inclus = 'summaries,images,salesRanks,identifiers,attributes,relationships';
   if (/^B0[A-Z0-9]{8}$/.test(code)) {
     items = [await sp(t, `/catalog/2022-04-01/items/${code}?marketplaceIds=${FR}&includedData=${inclus}`)];
   } else {
@@ -474,24 +476,54 @@ async function scan(t: string, code: string) {
     const s = (it.summaries || [])[0] || {};
     const imgs = ((it.images || [])[0]?.images || []).filter((x: any) => x.variant === 'MAIN').sort((a: any, b: any) => (b.width || 0) - (a.width || 0));
     const sr = (it.salesRanks || [])[0] || {}, rg = (sr.displayGroupRanks || [])[0] || (sr.classificationRanks || [])[0];
-    const x: any = { asin, titre: s.itemName || '', marque: s.brand || '', image: imgs[0]?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '' };
+    const x: any = { asin, titre: s.itemName || '', marque: s.brand || '', image: imgs[0]?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '', alertes: [] as string[] };
+    // Alertes tirées de la fiche : marchandise dangereuse, piles, variations
+    const at = it.attributes || {};
+    const val = (k: string) => ((at[k] || [])[0] || {}).value;
+    const dg = String(val('supplier_declared_dg_hz_regulation') || '').toLowerCase();
+    if (dg && dg !== 'not_applicable' && dg !== 'unknown') x.alertes.push({ code: 'dangereux', texte: 'Marchandise dangereuse déclarée (' + dg + ')' });
+    if (val('batteries_required') === true || val('batteries_included') === true) x.alertes.push({ code: 'piles', texte: 'Contient ou nécessite des piles' });
+    if (((it.relationships || [])[0]?.relationships || []).some((r: any) => (r.parentAsins || []).length || (r.childAsins || []).length)) x.alertes.push({ code: 'variation', texte: 'Produit à variations (tailles, couleurs…)' });
+    // Offres et frais dans chaque pays : un appel groupé pour les offres, un autre pour les frais
+    x.pays = {};
     try {
-      const o = await sp(t, `/products/pricing/v0/items/${asin}/offers?MarketplaceId=${FR}&ItemCondition=New&CustomerType=Consumer`);
-      const p = o.payload || {}, of = p.Offers || [], bb = of.find((q: any) => q.IsBuyBoxWinner);
-      x.buybox = bb ? prixOffre(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null);
-      x.buybox_fba = bb ? !!bb.IsFulfilledByAmazon : null;
-      x.nb_offres = (p.Summary?.NumberOfOffers || []).reduce((s: number, q: any) => s + (q.OfferCount || 0), 0) || of.length;
-      x.nb_fba = of.filter((q: any) => q.IsFulfilledByAmazon).length;
-      x.prix_min_fba = of.filter((q: any) => q.IsFulfilledByAmazon).map(prixOffre).sort((a: number, b: number) => a - b)[0] ?? null;
-      x.deja_vendeur = !!of.find((q: any) => q.MyOffer || (moi && q.SellerId === moi));
+      const j = await sp(t, '/batches/products/pricing/v0/itemOffers', { method: 'POST', body: JSON.stringify({ requests: PAYS_SCAN.map(([, m]) => ({ uri: `/products/pricing/v0/items/${asin}/offers`, method: 'GET', MarketplaceId: m, ItemCondition: 'New', CustomerType: 'Consumer' })) }) });
+      (j.responses || []).forEach((rep: any, k: number) => {
+        const [cp] = PAYS_SCAN[k];
+        const p = rep?.body?.payload; if (!p) return;
+        const of = p.Offers || [], bb = of.find((q: any) => q.IsBuyBoxWinner);
+        const fba = of.filter((q: any) => q.IsFulfilledByAmazon), fbm = of.filter((q: any) => !q.IsFulfilledByAmazon);
+        x.pays[cp] = {
+          buybox: bb ? prixOffre(bb) : ((p.Summary?.BuyBoxPrices || [])[0]?.LandedPrice?.Amount ?? null),
+          buybox_fba: bb ? !!bb.IsFulfilledByAmazon : null,
+          buybox_amazon: bb ? AMAZON_IDS.has(bb.SellerId) : false,
+          nb_offres: (p.Summary?.NumberOfOffers || []).reduce((s: number, q: any) => s + (q.OfferCount || 0), 0) || of.length,
+          nb_fba: fba.length,
+          prix_min_fba: fba.map(prixOffre).sort((a: number, b: number) => a - b)[0] ?? null,
+          prix_min_fbm: fbm.map(prixOffre).sort((a: number, b: number) => a - b)[0] ?? null,
+          amazon: of.some((q: any) => AMAZON_IDS.has(q.SellerId)),
+          deja_vendeur: !!of.find((q: any) => q.MyOffer || (moi && q.SellerId === moi)),
+          offres: of.slice(0, 10).map((q: any) => ({ p: Math.round(prixOffre(q) * 100) / 100, f: !!q.IsFulfilledByAmazon, bb: !!q.IsBuyBoxWinner, a: AMAZON_IDS.has(q.SellerId), m: !!(q.MyOffer || (moi && q.SellerId === moi)) })),
+        };
+      });
     } catch (e) { x.erreur_offres = (e as Error).message.slice(0, 150); }
-    if (x.buybox || x.prix_min_fba) {
+    const fr = x.pays.FR || {};
+    Object.assign(x, { buybox: fr.buybox ?? null, buybox_fba: fr.buybox_fba ?? null, nb_offres: fr.nb_offres ?? null, nb_fba: fr.nb_fba ?? 0, prix_min_fba: fr.prix_min_fba ?? null, prix_min_fbm: fr.prix_min_fbm ?? null, deja_vendeur: !!fr.deja_vendeur });
+    if (fr.amazon) x.alertes.push({ code: 'amazon', texte: 'Amazon vend ce produit en France' + (fr.buybox_amazon ? ' et détient la Buy Box' : '') });
+    // Frais Amazon (barème HT) au prix de la Buy Box de chaque pays
+    const demandes = PAYS_SCAN.map(([cp, m]) => ({ cp, m, prix: x.pays[cp]?.buybox || x.pays[cp]?.prix_min_fba })).filter(d => d.prix > 0);
+    if (demandes.length) {
       try {
-        const prix = x.buybox || x.prix_min_fba;
-        const f = await sp(t, `/products/fees/v0/items/${asin}/feesEstimate`, { method: 'POST', body: JSON.stringify({ FeesEstimateRequest: { MarketplaceId: FR, IsAmazonFulfilled: true, Identifier: 'scan', PriceToEstimateFees: { ListingPrice: { CurrencyCode: 'EUR', Amount: prix } } } }) });
-        const est = f.payload?.FeesEstimateResult?.FeesEstimate;
-        x.frais_prix = prix; x.frais = est?.TotalFeesEstimate?.Amount ?? null;
-        x.frais_fba = (est?.FeeDetailList || []).filter((d: any) => /FBA/i.test(d.FeeType || '')).reduce((s: number, d: any) => s + (d.FinalFee?.Amount || 0), 0);
+        const corps = demandes.map((d, k) => ({ IdType: 'ASIN', IdValue: asin, FeesEstimateRequest: { MarketplaceId: d.m, IsAmazonFulfilled: true, Identifier: 'scan' + k, PriceToEstimateFees: { ListingPrice: { CurrencyCode: 'EUR', Amount: d.prix } } } }));
+        const f = await sp(t, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(corps) });
+        (Array.isArray(f) ? f : []).forEach((r: any, k: number) => {
+          const est = r?.FeesEstimate, d = demandes[k];
+          if (r?.Status !== 'Success' || !est) return;
+          const fba = (est.FeeDetailList || []).filter((q: any) => /FBA/i.test(q.FeeType || '')).reduce((s: number, q: any) => s + (q.FinalFee?.Amount || 0), 0);
+          const total = est.TotalFeesEstimate?.Amount ?? null;
+          x.pays[d.cp] = { ...(x.pays[d.cp] || {}), frais_prix: d.prix, frais: total, frais_fba: fba, frais_vente: total != null ? total - fba : null };
+          if (d.cp === 'FR') { x.frais_prix = d.prix; x.frais = total; x.frais_fba = fba; }
+        });
       } catch (e) { x.erreur_frais = (e as Error).message.slice(0, 150); }
     }
     if (moi) {
@@ -504,19 +536,19 @@ async function scan(t: string, code: string) {
     } else x.vente = 'inconnu';
     res.push(x);
   }
-  // Ventes estimées par Keepa (un seul appel pour tous les ASIN trouvés)
-  const kp = await keepa(res.map(x => x.asin)).catch(e => ({ erreur: (e as Error).message.slice(0, 150) }));
+  // Ventes estimées et historique (30 / 90 / 180 jours) par Keepa : un seul appel pour tous les ASIN trouvés
+  const kp = await keepa(res.map(x => x.asin), true).catch(e => ({ erreur: (e as Error).message.slice(0, 150) }));
   if ((kp as any).erreur) res.forEach(x => x.keepa = { erreur: (kp as any).erreur });
   else res.forEach(x => x.keepa = (kp as any)[x.asin] || null);
   return { code, trouves: items.length, produits: res, keepa_jetons: (kp as any)._jetons ?? null };
 }
 
 // ───────── Keepa : « X achetés le mois dernier » d'Amazon, baisses de classement (≈ ventes), moyennes 90 jours ─────────
-async function keepa(asins: string[]) {
+async function keepa(asins: string[], historique = false) {
   const cle = Deno.env.get('KEEPA_API_KEY');
   if (!cle) return { erreur: 'cle_absente' };
   if (!asins.length) return {};
-  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asins.join(',')}&stats=90&history=0&buybox=1`);
+  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asins.join(',')}&stats=${historique ? 180 : 90}&history=0&buybox=1`);
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim() };
   const out: any = { _jetons: j.tokensLeft ?? null };
@@ -534,6 +566,13 @@ async function keepa(asins: string[]) {
       amazon_vend: typeof (st.current || [])[0] === 'number' && st.current[0] > 0,
       vendeurs: typeof (st.current || [])[11] === 'number' && st.current[11] >= 0 ? st.current[11] : null,
     };
+    // Pour le scan : actuel / moyenne 30 / 90 / 180 jours (classement, Buy Box, Amazon, FBA, FBM, vendeurs)
+    if (historique) {
+      const serie = (i: number, conv: (v: any) => any) => [st.current, st.avg30, st.avg90, st.avg180].map(a => conv((a || [])[i]));
+      const nb = (v: any) => (typeof v === 'number' && v >= 0 ? v : null);
+      out[p.asin].histo = { rang: serie(3, moy), buybox: serie(18, prix), amazon: serie(0, prix), fba: serie(10, prix), fbm: serie(7, prix), vendeurs: serie(11, nb) };
+      out[p.asin].baisses180 = typeof st.salesRankDrops180 === 'number' && st.salesRankDrops180 >= 0 ? st.salesRankDrops180 : null;
+    }
   }
   return out;
 }
