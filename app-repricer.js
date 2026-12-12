@@ -501,6 +501,12 @@ function blocPaysRepricer(on) {
                 <option value="0"${actifs.tva_fr ? '' : ' selected'}>Celle du pays de l'acheteur (guichet unique OSS ou numéros de TVA locaux)</option><option value="1"${actifs.tva_fr ? ' selected' : ''}>La TVA française (pas encore inscrit à l'OSS)</option></select></label>
         <label class="rep-pays-sup" title="Facultatif : une marge de sécurité par unité, ajoutée au plancher des autres pays en plus des frais d'Amazon.">Marge de sécurité en plus hors France <input type="text" inputmode="decimal" value="${actifs.supplement ? String(actifs.supplement).replace('.', ',') : ''}" placeholder="0" ${on ? '' : 'disabled'} onchange="reglerSupplementPays(this.value)" aria-label="Supplément de frais par unité hors France"> € par unité</label></div>`;
 }
+// Change un réglage des pays en relisant d'abord la version enregistrée : un réglage modifié ailleurs entre-temps n'est pas écrasé
+async function majPaysRepricer(uid, modif) {
+    const lu = await sb.from('repricer_reglages').select('pays').eq('user_id', uid).single();
+    if (lu.error) return lu;
+    return sb.from('repricer_reglages').update({ pays: { ...(lu.data.pays || {}), ...modif }, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+}
 async function chargerPaysRepricer(btn) {
     if (btn) { btn.disabled = true; btn.textContent = '…'; }
     try {
@@ -512,8 +518,7 @@ async function chargerPaysRepricer(btn) {
 }
 async function reglerPanEuRepricer(oui) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
-    const pays = { ...((repReglage && repReglage.pays) || {}), paneu: !!oui };
-    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    const { data, error } = await majPaysRepricer(uid, { paneu: !!oui });
     if (error) return toastError('Repricer', error.message);
     repReglage = data;
     toastSuccess('Repricer', oui ? 'Pan-européen : frais locaux de chaque pays' : 'Sans pan-européen : frais d\'expédition vers l\'étranger ajoutés aux planchers');
@@ -521,16 +526,14 @@ async function reglerPanEuRepricer(oui) {
 }
 async function reglerOptionPaysRepricer(cle, val, message) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
-    const pays = { ...((repReglage && repReglage.pays) || {}), [cle]: val };
-    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    const { data, error } = await majPaysRepricer(uid, { [cle]: val });
     if (error) return toastError('Repricer', error.message);
     repReglage = data; toastSuccess('Repricer', message); displayRepricer();
 }
 async function reglerSupplementPays(v) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
     const n = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0);
-    const pays = { ...((repReglage && repReglage.pays) || {}), supplement: n };
-    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    const { data, error } = await majPaysRepricer(uid, { supplement: n });
     if (error) return toastError('Repricer', error.message);
     repReglage = data;
     toastSuccess('Repricer', n ? `Supplément de ${String(n).replace('.', ',')} € ajouté au plancher des autres pays` : 'Supplément retiré');
@@ -540,8 +543,7 @@ async function basculerPaysRepricer(code, on, el) {
     const nom = (REP_PAYS[code] || [code])[0];
     if (!uid || !repricerActif()) { if (el) el.checked = !on; return; }
     if (on && !(await srConfirm(`Activer le repricer en ${nom} ?\n\nStock Radar changera vos prix sur Amazon ${nom} pour les produits que vous y vendez, avec les mêmes règles qu'en France. Le plancher est recalculé pour ce pays (TVA, frais Amazon, devise). Les premiers changements arrivent après le repérage de vos offres, sous 1 à 2 heures.\n\nVous pouvez le couper ici à tout moment.`, 'Repricer · ' + nom, false, 'Activer'))) { if (el) el.checked = false; return; }
-    const pays = { ...((repReglage && repReglage.pays) || {}), [code]: !!on };
-    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    const { data, error } = await majPaysRepricer(uid, { [code]: !!on });
     if (error) { toastError('Repricer', error.message); if (el) el.checked = !on; return; }
     repReglage = data;
     toastSuccess('Repricer', on ? `${nom} activé` : `${nom} désactivé : plus aucun prix n'y sera changé`);
