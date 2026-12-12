@@ -750,7 +750,7 @@ async function scan(t: string, code: string) {
 }
 
 // ───────── Analyse d'un fichier fournisseur : 20 codes par appel (EAN, UPC ou ASIN), données compactes ─────────
-async function scanLot(t: string, codes: string[], avecKeepa: boolean) {
+async function scanLot(t: string, codes: string[], avecKeepa: boolean, avecBB = false) {
   codes = [...new Set((codes || []).map(c => String(c || '').trim().toUpperCase().replace(/[^0-9A-Z]/g, '')).filter(Boolean))].slice(0, 20);
   if (!codes.length) return { lignes: [] };
   const type = (c: string) => /^B0[A-Z0-9]{8}$/.test(c) ? 'ASIN' : c.length === 12 ? 'UPC' : /^\d{8,14}$/.test(c) ? 'EAN' : '';
@@ -759,13 +759,16 @@ async function scanLot(t: string, codes: string[], avecKeepa: boolean) {
     const lot = codes.filter(c => type(c) === ty);
     if (!lot.length) continue;
     try {
-      const j = await sp(t, `/catalog/2022-04-01/items?identifiers=${lot.join(',')}&identifiersType=${ty}&marketplaceIds=${FR}&includedData=summaries,salesRanks,identifiers,images&pageSize=20`);
+      const j = await sp(t, `/catalog/2022-04-01/items?identifiers=${lot.join(',')}&identifiersType=${ty}&marketplaceIds=${FR}&includedData=summaries,salesRanks,identifiers,images,relationships&pageSize=20`);
       for (const it of j.items || []) {
         const ids = ((it.identifiers || [])[0]?.identifiers || []).map((x: any) => String(x.identifier || '').replace(/^0+/, ''));
         const sr = (it.salesRanks || [])[0] || {}, rg = (sr.displayGroupRanks || [])[0] || (sr.classificationRanks || [])[0];
         const s = (it.summaries || [])[0] || {};
         const img = ((it.images || [])[0]?.images || []).find((x: any) => x.variant === 'MAIN');
-        const x = { asin: it.asin, titre: s.itemName || '', marque: s.brand || '', image: img?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '' };
+        const rel = ((it.relationships || [])[0]?.relationships || []).filter((r: any) => !r.type || r.type === 'VARIATION');
+        const enf = new Set<string>(rel.flatMap((r: any) => r.childAsins || []));
+        const par = rel.flatMap((r: any) => r.parentAsins || [])[0] || '';
+        const x: any = { asin: it.asin, titre: s.itemName || '', marque: s.brand || '', image: img?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '', variations: !!(enf.size || par), nb_variations: enf.size || null, _parent: enf.size ? '' : par };
         for (const c of lot) {
           if (!(ty === 'ASIN' ? c === it.asin : ids.includes(c.replace(/^0+/, '')))) continue;
           const av = parCode.get(c);      // plusieurs fiches pour un même code : on garde la mieux classée
@@ -774,6 +777,22 @@ async function scanLot(t: string, codes: string[], avecKeepa: boolean) {
       }
     } catch (e) { for (const c of lot) if (!parCode.has(c)) parCode.set(c, { erreur: (e as Error).message.slice(0, 120) }); }
     await pause(600);
+  }
+  // Nombre de variantes quand la fiche est une variante : on lit la fiche parente (gratuit, une fois par famille)
+  {
+    const parents = [...new Set([...parCode.values()].filter(x => x._parent && !x.nb_variations).map(x => x._parent))].slice(0, 12);
+    const compte = new Map<string, number>();
+    for (let i = 0; i < parents.length; i += 2) {
+      await Promise.all(parents.slice(i, i + 2).map(async (pa) => {
+        try {
+          const pj = await sp(t, `/catalog/2022-04-01/items/${pa}?marketplaceIds=${FR}&includedData=relationships`);
+          const en = (((pj.relationships || [])[0]?.relationships || []).filter((r: any) => !r.type || r.type === 'VARIATION')).flatMap((r: any) => r.childAsins || []);
+          compte.set(pa, new Set(en).size);
+        } catch (_e) { /* nombre inconnu : la ligne indiquera seulement « variations » */ }
+      }));
+      await pause(500);
+    }
+    for (const x of parCode.values()) { if (x._parent && compte.get(x._parent)) x.nb_variations = compte.get(x._parent); delete x._parent; }
   }
   const asins = [...new Set([...parCode.values()].map(x => x.asin).filter(Boolean))];
   const info = new Map<string, any>();
@@ -807,8 +826,8 @@ async function scanLot(t: string, codes: string[], avecKeepa: boolean) {
       await pause(220);
     }
     if (avecKeepa) {
-      const kp: any = await keepa(asins, false, false).catch(() => ({}));   // sans l'option Buy Box : 1 jeton par produit
-      for (const a of asins) if (kp[a] && info.get(a)) info.get(a).keepa = { mois: kp[a].mois, baisses30: kp[a].baisses30, amazon_vend: kp[a].amazon_vend };
+      const kp: any = await keepa(asins, false, avecBB).catch(() => ({}));   // sans l'option Buy Box : 1 jeton par produit ; avec : 3
+      for (const a of asins) if (kp[a] && info.get(a)) info.get(a).keepa = { mois: kp[a].mois, baisses30: kp[a].baisses30, amazon_vend: kp[a].amazon_vend, bb90: kp[a].bb90 };
       (info as any).jetons = kp._jetons ?? null;
     }
   }
@@ -1054,7 +1073,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'keepa_courbe') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await courbeKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90)))); }
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
     if (action === 'variations') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await variations(t, a)); }
-    if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0')); }
+    if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0', c.bb === true)); }
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }
