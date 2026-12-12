@@ -654,6 +654,9 @@ async function scan(t: string, code: string) {
     const imgs = ((it.images || [])[0]?.images || []).filter((x: any) => x.variant === 'MAIN').sort((a: any, b: any) => (b.width || 0) - (a.width || 0));
     const sr = (it.salesRanks || [])[0] || {}, rg = (sr.displayGroupRanks || [])[0] || (sr.classificationRanks || [])[0];
     const x: any = { asin, titre: s.itemName || '', marque: s.brand || '', image: imgs[0]?.link || '', rang: rg?.rank ?? null, categorie: rg?.title || '', alertes: [] as string[] };
+    // Code-barres (EAN, sinon UPC) donné par le catalogue Amazon
+    const idsCat = ((it.identifiers || [])[0]?.identifiers || []) as any[];
+    x.ean = String((idsCat.find(i => /^ean$/i.test(i.identifierType || '')) || idsCat.find(i => /^(upc|gtin)$/i.test(i.identifierType || '')) || {}).identifier || '') || null;
     // Taille et poids du colis (cm, kg), pour la catégorie de frais FBA et le stockage
     const pk = ((it.dimensions || [])[0] || {}).package || ((it.dimensions || [])[0] || {}).item || null;
     if (pk) {
@@ -724,6 +727,11 @@ async function scan(t: string, code: string) {
   const kp = await keepa(res.map(x => x.asin), true).catch(e => ({ erreur: (e as Error).message.slice(0, 150) }));
   if ((kp as any).erreur) res.forEach(x => x.keepa = { erreur: (kp as any).erreur });
   else res.forEach(x => x.keepa = (kp as any)[x.asin] || null);
+  // Ventes du mois dans chaque autre pays (Keepa, 1 jeton par produit et par pays)
+  if (!(kp as any).erreur) {
+    const autres = await keepaVentesPays(res.map(x => x.asin)).catch(() => ({}));
+    res.forEach(x => { if (x.keepa) x.keepa.pays_mois = (autres as any)[x.asin] || null; });
+  }
   // Petit graphique Keepa (90 jours : Buy Box, Amazon, neuf, classement), renvoyé en image pour ne jamais exposer la clé
   res.forEach(x => (x.keepa?.bb_partage || []).forEach((b: any) => { b.moi = !!moi && b.v === moi; delete b.v; }));
   if (!(kp as any).erreur) await Promise.all(res.map(async x => { x.keepa_graph = await graphiqueKeepa(x.asin).catch(() => null); }));
@@ -797,6 +805,26 @@ async function scanLot(t: string, codes: string[], avecKeepa: boolean) {
 }
 
 // ───────── Keepa : « X achetés le mois dernier » d'Amazon, baisses de classement (≈ ventes), moyennes 90 jours ─────────
+// Ventes estimées du mois dans les autres pays du scan (Keepa : Allemagne 3, Italie 8, Espagne 9)
+async function keepaVentesPays(asins: string[]) {
+  const cle = Deno.env.get('KEEPA_API_KEY');
+  if (!cle || !asins.length) return {};
+  const out: any = {};
+  await Promise.all([['DE', 3], ['IT', 8], ['ES', 9]].map(async ([pays, dom]) => {
+    const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=${dom}&asin=${asins.join(',')}&stats=30&history=0`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) return;
+    for (const p of j.products || []) {
+      const st = p.stats || {};
+      (out[p.asin] ||= {})[pays as string] = {
+        mois: typeof p.monthlySold === 'number' && p.monthlySold > 0 ? p.monthlySold : null,
+        baisses30: typeof st.salesRankDrops30 === 'number' && st.salesRankDrops30 >= 0 ? st.salesRankDrops30 : null,
+      };
+    }
+  }));
+  return out;
+}
+
 async function keepa(asins: string[], historique = false, avecBuyBox = true) {
   const cle = Deno.env.get('KEEPA_API_KEY');
   if (!cle) return { erreur: 'cle_absente' };

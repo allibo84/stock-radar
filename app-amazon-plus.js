@@ -451,7 +451,7 @@ function afficherScanAchat() {
                 ${p.image ? `<img src="${escapeHtml(p.image.replace(/(\.[a-z]+)$/i, '._SL200_$1'))}" alt="">` : '<div class="fiche-img vide"></div>'}
                 <div><h3>${escapeHtml(p.titre)}</h3>
                     <div class="kpi-sous">${p.marque ? escapeHtml(p.marque) + ' · ' : ''}${escapeHtml(p.categorie || '')}${ta ? ` · ${ta.cat}` : ''}</div>
-                    <div class="fiche-codes"><span class="code-copiable">${boutonCopier(p.asin, 'ASIN')}<span class="code-lib">ASIN</span><span>${escapeHtml(p.asin)}</span></span>${/^\d{8,14}$/.test(d.code) ? `<span class="code-copiable">${boutonCopier(d.code, 'EAN')}<span class="code-lib">EAN</span><span>${escapeHtml(d.code)}</span></span>` : ''}</div>
+                    <div class="fiche-codes"><span class="code-copiable">${boutonCopier(p.asin, 'ASIN')}<span class="code-lib">ASIN</span><span>${escapeHtml(p.asin)}</span></span>${(() => { const e = /^\d{8,14}$/.test(d.code) ? d.code : (p.ean || ''); return e ? `<span class="code-copiable">${boutonCopier(e, 'EAN')}<span class="code-lib">EAN</span><span>${escapeHtml(e)}</span></span>` : ''; })()}</div>
                     <div class="scan-sa-liens"><button type="button" onclick="openAmazon('${escapeHtml(p.asin)}')">Amazon</button><button type="button" onclick="openKeepa('${escapeHtml(p.asin)}')">Keepa</button><button type="button" onclick="window.open('https://www.google.com/search?q=${encodeURIComponent(d.code)}','_blank','noopener')">Google</button><button type="button" class="garder" onclick="garderScan(${i})">${garde ? '★ Gardé' : '☆ Garder'}</button><button type="button" class="acheter" onclick="acheterDepuisScan(${i})">+ Achat</button></div>
                 </div>
             </header>
@@ -498,7 +498,7 @@ function afficherScanAchat() {
             ${h ? `<details class="scan-sa-bloc"><summary>Classement et prix · 30 / 90 / 180 j</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Actuel</th><th>30 j</th><th>90 j</th><th>180 j</th></tr></thead><tbody>
                 ${ligneHisto('BSR', h.rang, v => nf(Math.round(v)))}${ligneHisto('Buy Box', h.buybox, eur)}${ligneHisto('Amazon', h.amazon, eur)}${ligneHisto('FBA', h.fba, eur)}${ligneHisto('FBM', h.fbm, eur)}${ligneHisto('Vendeurs', h.vendeurs, nf)}
                 ${k.baisses30 != null || k.baisses90 != null ? `<tr><th>Baisses BSR</th><td>—</td><td>${nf(k.baisses30)}</td><td>${nf(k.baisses90)}</td><td>${nf(k.baisses180)}</td></tr>` : ''}</tbody></table></div></details>` : ''}
-            <details class="scan-sa-bloc"><summary>Autres pays</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Buy Box</th><th>Vendeurs</th><th>Frais</th><th>Bénéfice</th><th>ROI</th><th title="Bénéfice ÷ prix de vente. Rouge sous 12 %">Marge</th></tr></thead><tbody data-calc="pays"></tbody></table></div></details>
+            <details class="scan-sa-bloc"><summary>Autres pays</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Buy Box</th><th title="Ventes estimées du mois par Keepa. « + » : minimum affiché par Amazon ; « ≈ » : estimation d'après le classement">Ventes / mois</th><th>Vendeurs</th><th>Frais</th><th>Bénéfice</th><th>ROI</th><th title="Bénéfice ÷ prix de vente. Rouge sous 12 %">Marge</th></tr></thead><tbody data-calc="pays"></tbody></table></div></details>
             ${alertes.length || (p.vente_detail || []).some(x => x.message) || ta ? `<details class="scan-sa-bloc"><summary>Détails du produit</summary><div class="scan-details">
                 ${alertes.map(a => `<div>⚠ ${escapeHtml(a.texte)}</div>`).join('')}
                 ${(p.vente_detail || []).filter(x => x.message).map(x => `<div>${escapeHtml(x.message)}${x.lien ? ` · <a href="${escapeHtml(x.lien)}" target="_blank" rel="noopener">demander l'autorisation</a>` : ''}</div>`).join('')}
@@ -606,12 +606,19 @@ function majCalculsScan() {
         el.querySelector('.scan-verdict').className = 'scan-verdict ' + v;
         // Autres pays
         set('pays', Object.keys(PAYS_SCAN_NOMS).map(cp => {
-            const x = (p.pays || {})[cp]; if (!x) return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td colspan="6" class="kpi-sous">pas d'offre</td></tr>`;
+            const x = (p.pays || {})[cp]; if (!x) return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td colspan="7" class="kpi-sous">pas d'offre</td></tr>`;
             const r = calculScan(p, cp, x.buybox || x.prix_min_fba, cout);
-            return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td>${eur(x.buybox || x.prix_min_fba)}</td><td>${x.nb_offres ?? '—'}${x.amazon ? ' <small>+AMZ</small>' : ''}</td><td>${r ? eur(r.frais) : '—'}</td>
+            return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td>${eur(x.buybox || x.prix_min_fba)}</td><td>${ventesPaysScan(p, cp)}</td><td>${x.nb_offres ?? '—'}${x.amazon ? ' <small>+AMZ</small>' : ''}</td><td>${r ? eur(r.frais) : '—'}</td>
                 <td>${r && avecCout ? `<strong style="color:${r.benef >= 0 ? 'var(--success)' : 'var(--danger)'}">${r.benef >= 0 ? '+' : ''}${eur(r.benef)}</strong>` : '—'}</td><td>${r && avecCout ? pc(r.roi) : '—'}</td><td>${r && avecCout ? `<strong style="color:${r.marge < 0.12 ? 'var(--danger)' : 'var(--success)'}">${pc(r.marge)}</strong>` : '—'}</td></tr>`;
         }).join(''));
     });
+}
+// Ventes du mois dans un pays : France d'après la fiche Keepa, les autres d'après la requête par pays
+function ventesPaysScan(p, cp) {
+    const nf = (n) => Number(n).toLocaleString('fr-FR');
+    const k = p.keepa || {}, v = cp === 'FR' ? { mois: k.mois, baisses30: k.baisses30 } : (k.pays_mois || {})[cp];
+    if (!v) return '—';
+    return v.mois ? nf(v.mois) + '+' : v.baisses30 != null ? '≈ ' + nf(v.baisses30) : '—';
 }
 let scanDernierVerdict = '';
 function majRemiseScan(v) { scanRemise = parseFloat(String(v).replace(',', '.')) || 0; document.querySelectorAll('.scan-remise').forEach(x => { if (x !== document.activeElement) x.value = scanRemise || ''; }); majCalculsScan(); }
