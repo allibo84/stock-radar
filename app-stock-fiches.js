@@ -162,6 +162,8 @@ function restaurerFraisStock() {
 async function completerFraisStock(liste) {
     if (fraisStockEnCours || typeof preparerEstimationsFrais !== 'function' || typeof estimFraisApi === 'undefined') return;
     restaurerFraisStock();
+    // Barème Amazon relevé par le serveur : s'il vient d'arriver, la prévision est recalculée avec
+    if (typeof chargerBaremeAmazon === 'function' && await chargerBaremeAmazon() > 0 && typeof displayStock === 'function') { try { displayStock(); } catch (e) { /* affichage différé */ } }
     if (typeof calculerHistoFrais === 'function') calculerHistoFrais();
     const lignes = [];
     liste.forEach(p => {

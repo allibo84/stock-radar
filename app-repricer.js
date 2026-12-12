@@ -16,6 +16,7 @@ let repBb90 = new Map();   // asin → { prix, source }
 let repReglage = null, repJournal = [], repChargeUid = null;
 
 async function loadRepricer() {
+    if (typeof chargerBaremeAmazon === 'function') await chargerBaremeAmazon();
     const uid = typeof getUserFilter === 'function' ? getUserFilter() : null;
     let q1 = sb.from('repricer_regles').select('*').order('par_defaut', { ascending: false }).order('created_at');
     let q2 = sb.from('repricer_produits').select('*');
@@ -67,7 +68,10 @@ function modeleProfit(produit, asin) {
     if (typeof calculerHistoFrais === 'function' && !estimFraisHisto) calculerHistoFrais();
     const h = produit && estimFraisHisto ? estimFraisHisto.get(produit.id) : null;
     let comm = 0.15, fbaU = 3.5;
-    if (h && h.qteF > 0) ({ comm, fbaU } = modeleFrais(h));
+    const bar = estimFraisApi.get(String(asin).toUpperCase() + '|amazon.fr');
+    // Barème Amazon relevé par le serveur : frais exacts du moment, avant l'historique des ventes
+    if (typeof baremeFrais === 'function' && baremeFrais(bar) && bar.prix > 0) { comm = Math.max(0, bar.total - bar.fba) / bar.prix; fbaU = bar.fba; }
+    else if (h && h.qteF > 0) ({ comm, fbaU } = modeleFrais(h));
     else { const e = estimFraisApi.get(String(asin).toUpperCase() + '|amazon.fr'); if (e && e.prix > 0) { comm = Math.max(0, e.total - e.fba) / e.prix; fbaU = e.fba; } else if (estimFraisGlobal) ({ comm, fbaU } = modeleFrais(estimFraisGlobal)); }
     const tvaOn = typeof tvaDansBenefice === 'function' && tvaDansBenefice();
     if (tvaOn && typeof tvaFraisRecuperable === 'function' && tvaFraisRecuperable()) { comm /= 1.2; fbaU /= 1.2; }

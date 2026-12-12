@@ -3088,12 +3088,49 @@ function calculerHistoFrais() {
 const modeleFrais = (h) => h.qteF > 0 && h.prixF > 0
     ? { comm: Math.max(0, (h.fraisF - h.fba) / h.prixF), fbaU: h.fba / h.qteF }
     : { comm: h.frais / h.prix, fbaU: 0 };
+// Barème Amazon relevé par le serveur toutes les heures (frais exacts de chaque offre, par pays) :
+// chargé dans estimFraisApi, il passe devant les estimations et l'historique tant qu'il a moins de 3 jours.
+let baremeCharge = 0, baremeUid = null;
+const baremeFrais = (e) => !!(e && e.bareme && Date.now() - (e.t || 0) < 3 * 86400000);
+async function chargerBaremeAmazon(force) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null;
+    if (!uid || typeof sb === 'undefined') return 0;
+    if (!force && baremeUid === uid && Date.now() - baremeCharge < 30 * 60000) return 0;
+    try {
+        const lignes = [];
+        for (let de = 0; de < 20000; de += 1000) {
+            const { data, error } = await sb.from('frais_bareme').select('asin,marketplace,prix,devise,fba,commission,maj').eq('user_id', uid).range(de, de + 999);
+            if (error) throw error;
+            lignes.push(...(data || []));
+            if (!data || data.length < 1000) break;
+        }
+        if (baremeUid !== uid) estimFraisApi.forEach((e, k) => { if (e.bareme) estimFraisApi.delete(k); });   // autre compte affiché
+        if (lignes.some(x => x.devise && x.devise !== 'EUR') && typeof chargerTauxBce === 'function') await chargerTauxBce();
+        const domaine = Object.fromEntries(Object.entries(MARCHES_FRAIS).map(([d, m]) => [m, d]));
+        const jour = new Date().toISOString().slice(0, 10);
+        let n = 0;
+        lignes.forEach(x => {
+            const d = domaine[x.marketplace]; if (!d || !(Number(x.prix) > 0)) return;
+            const k = x.devise && x.devise !== 'EUR' ? (typeof unitesParEuro === 'function' ? unitesParEuro(x.devise, jour) : null) : 1;
+            if (!k) return;
+            // Mis TTC comme les frais réellement prélevés (TVA 20 %, taxe sur les services numériques selon le pays)
+            const fba = Number(x.fba || 0) / k * 1.2, comm = Number(x.commission || 0) / k * 1.2 * (TAXE_NUMERIQUE_FRAIS[d] || 1);
+            estimFraisApi.set(String(x.asin).toUpperCase() + '|' + d, { asin: x.asin, marketplace: d, prix: Number(x.prix) / k, total: comm + fba, fba, devise: 'EUR', ttc: true, bareme: true, t: new Date(x.maj).getTime() });
+            n++;
+        });
+        baremeCharge = Date.now(); baremeUid = uid;
+        return n;
+    } catch (e) { console.warn('Barème Amazon :', e.message || e); return 0; }
+}
 function estimerFraisVente(produitId, asin, marketplace, prixTotal, qte, fraisPct, fba) {
     if (!estimFraisHisto) calculerHistoFrais();
     const arrondi = (x) => parseFloat(Math.max(0, x).toFixed(2));
     const h = produitId && estimFraisHisto.get(produitId);
     const hp = produitId && estimFraisHistoPays ? estimFraisHistoPays.get(produitId + '|' + String(marketplace || '').toLowerCase()) : null;
     const plausible = (f) => f <= prixTotal * 0.8;      // au-delà, on préfère la source suivante
+    // 0. Barème Amazon relevé par le serveur pour ce produit dans ce pays (frais exacts du moment)
+    { const b = asin && MARCHES_FRAIS[marketplace] && estimFraisApi.get(String(asin).toUpperCase() + '|' + marketplace);
+      if (baremeFrais(b) && b.prix > 0) { const f = arrondi(prixTotal * Math.max(0, b.total - b.fba) / b.prix + (fba ? b.fba * qte : 0)); if (plausible(f)) return { frais: f, source: 'bareme' }; } }
     // 1. Même produit, même pays (frais réels complets)
     if (hp && hp.qteF > 0) { const m = modeleFrais(hp), f = arrondi(prixTotal * m.comm + (fba ? m.fbaU * qte : 0)); if (plausible(f)) return { frais: f, source: 'produit-pays' }; }
     // 2. Barème Amazon du pays de la vente (Pan-européen : frais de l'entrepôt local)
