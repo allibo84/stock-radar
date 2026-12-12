@@ -114,6 +114,7 @@ async function loadAllData() {
     setupRealtimeSync();
     // Ouvert dans le panneau de l'extension Chrome : uniquement le scan, sans appliquer les synchros (l'onglet principal s'en charge)
     if (modePanneau()) { demarrerModePanneau(); return; }
+    if (location.hash.length > 1 && pageExiste(location.hash.slice(1))) allerPageDepuisAdresse();   // actualisation : on reste sur la page ouverte
     if (typeof appliquerSynchroServeur === 'function') setTimeout(appliquerSynchroServeur, 3000);
 }
 
@@ -434,6 +435,24 @@ const GROUPES_MENU = {
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
 
+// Historique du navigateur : chaque page a son adresse (#achats, #envois-fba…), pour que
+// « actualiser » reste sur la page et que le bouton retour revienne à la page précédente.
+let navDepuisHistorique = false;
+const pageExiste = (id) => !!id && !!document.getElementById(id)?.classList.contains('tab-content');
+function majHistoriquePage(tabName) {
+    if (navDepuisHistorique || modePanneau()) return;
+    const h = tabName === 'dashboard' ? '' : '#' + tabName;
+    if (location.hash === h || (!h && !location.hash)) return;
+    try { history.pushState({ tab: tabName }, '', h || location.pathname + location.search); } catch (e) { /* adresse non modifiable */ }
+}
+function allerPageDepuisAdresse() {
+    if (modePanneau()) return;
+    const t = location.hash.slice(1);
+    navDepuisHistorique = true;
+    try { switchTab(pageExiste(t) ? t : 'dashboard'); } finally { navDepuisHistorique = false; }
+}
+window.addEventListener('popstate', () => { if (document.getElementById('main-content')?.style.display === 'block') allerPageDepuisAdresse(); });
+
 function switchTab(tabName) {
     // Sans ça, la caméra reste allumée en arrière-plan et continue d'écrire dans le formulaire
     if (tabName !== 'nouveau-produit') stopScanner();
@@ -484,6 +503,7 @@ function switchTab(tabName) {
     if (typeof afficherAmazonPlus === 'function') afficherAmazonPlus(tabName, true);
     if (tabName === 'repricer' && typeof displayRepricer === 'function') displayRepricer();
     if (tabName === 'outils-export') loadSauvegardes();
+    majHistoriquePage(tabName);
 }
 
 // Accès rapides du dashboard
