@@ -638,7 +638,7 @@ function displayEnvoisFba() {
         const ec = ecartEnvoi(e);
         const pill = e.statut === 'CLOSED' ? 'pill-ok' : ['RECEIVING', 'CHECKED_IN', 'DELIVERED'].includes(e.statut) ? 'pill-info' : 'pill-neutre';
         h += `<tr style="cursor:default;">
-            <td class="c-prod"><div class="achat-nom">${escapeHtml(e.nom || e.shipment_id)}</div><div class="achat-codes"><span class="code-copiable">${boutonCopier(e.shipment_id, 'n° d\'envoi')}<span>${escapeHtml(e.shipment_id)}</span></span>${e.destination ? `<span class="code-lib">vers ${escapeHtml(e.destination)}</span>` : ''}</div></td>
+            <td class="c-prod"><div class="achat-nom">${escapeHtml(e.nom || e.shipment_id)}</div><div class="achat-codes"><span class="code-copiable">${boutonCopier(e.shipment_id, 'n° d\'envoi')}<span>${escapeHtml(e.shipment_id)}</span></span>${e.destination ? `<span class="code-lib">vers ${escapeHtml(e.destination)}</span>` : ''}<a class="lien-amazon-envoi" target="_blank" rel="noopener" href="https://sellercentral.amazon.fr/fba/inbound-shipment/summary/${encodeURIComponent(e.shipment_id)}/" title="Ouvre cet envoi dans Seller Central : contenu, suivi et onglet Problèmes (ce qui manque)">Voir sur Amazon ↗</a></div></td>
             <td><span class="pill ${pill}">${escapeHtml(STATUT_ENVOI[e.statut] || e.statut || '-')}</span></td>
             <td style="white-space:nowrap;" data-l="Créé">${e.date_creation ? new Date(e.date_creation).toLocaleDateString('fr-FR') : '-'}</td>
             <td style="white-space:nowrap;" data-l="Mis à jour">${e.date_maj ? new Date(e.date_maj).toLocaleDateString('fr-FR') : '-'}</td>
