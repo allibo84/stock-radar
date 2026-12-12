@@ -329,9 +329,10 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
   const defaut = regles.find((r: any) => r.par_defaut) || regles[0];
   let affect = new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${M}`)).map((x: any) => [x.asin, x]));
   const offres = await sbTout(`offres_amazon?select=*&user_id=eq.${u}&marketplace=eq.${M}`);
+  let bornesEssai: any[] = [];
   const affFR = code === 'FR' ? affect : new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${FR}`)).map((x: any) => [x.asin, x]));
   if (code !== 'FR') {
-    try { await bornesPays(t, code, affFR, affect, offres, essai); } catch (e) { console.warn('bornes ' + code + ' :', (e as Error).message); }
+    try { bornesEssai = (await bornesPays(t, code, affFR, affect, offres, essai)).map((x: any) => ({ asin: x.asin, plancher_fr: Number(affFR.get(x.asin)?.plancher), plancher: x.plancher, plafond_fr: affFR.get(x.asin)?.plafond, plafond: x.plafond })); } catch (e) { bornesEssai = [{ erreur: (e as Error).message.slice(0, 200) }]; }
     affect = new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${M}`)).map((x: any) => [x.asin, x]));
   }
   const skus = await sbTout(`etiquettes_fba?select=sku,asin,etat&user_id=eq.${u}`);
@@ -401,7 +402,7 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
     const sku = skus[0]?.sku;
     let acces = 'aucun SKU';
     if (sku) try { const j = await sp(t, `/listings/2021-08-01/items/${moi}/${encodeURIComponent(sku)}?marketplaceIds=${M}&includedData=offers`); acces = 'ok : ' + JSON.stringify(j.offers || []).slice(0, 200); } catch (e) { acces = (e as Error).message.slice(0, 200); }
-    return { essai: true, pays: code, actif: !!reg?.actif, heure_paris: h, acces_fiches: acces, a_changer: lot, ignores };
+    return { essai: true, pays: code, actif: !!reg?.actif, heure_paris: h, acces_fiches: acces, a_changer: lot, ignores, ...(code !== 'FR' ? { planchers_du_pays: bornesEssai } : {}) };
   }
   for (const d of lot) {
     for (const sku of d.skus) {
