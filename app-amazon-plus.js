@@ -493,8 +493,8 @@ function afficherScanAchat() {
                     <div class="scan-bblegende">${k.bb_partage.map((b, n) => `<span><i class="${b.amz ? 'amz' : b.moi ? 'moi' : 'c' + (n % 4)}"></i>${b.amz ? 'Amazon' : b.moi ? 'Vous' : (b.fba ? 'FBA' : 'FBM')} <b>${b.pc} %</b>${b.prix ? ` <small>${eur(b.prix)}</small>` : ''}</span>`).join('')}</div>
                     <small>${(() => { const n = k.bb_partage.filter(b => !b.amz && b.pc >= 10).length, a = k.bb_partage.find(b => b.amz); return (a && a.pc >= 60 ? 'Amazon garde presque toute la Buy Box : difficile à prendre.' : n >= 2 ? `Buy Box partagée entre ${n} vendeurs : vous pouvez en prendre une part.` : n === 1 ? 'Un seul vendeur tient la Buy Box.' : ''); })()}</small></div>` : ''}</details>
             ${p.keepa_graph ? `<details class="scan-sa-bloc" open><summary>Graphique Keepa</summary>
-                <div class="scan-graph-jours">${[30, 90, 180, 365].map(j => `<button type="button" class="${j === 90 ? 'actif' : ''}" onclick="changerGraphKeepa(${i}, ${j}, this)">${j === 365 ? '1 an' : j + ' j'}</button>`).join('')}</div>
-                <img class="scan-graph" src="${p.keepa_graph}" alt="Historique Keepa : Buy Box, Amazon, prix neuf et classement" onclick="openKeepa('${escapeHtml(p.asin)}')"></details>` : ''}
+                <div class="scan-graph-jours">${[30, 90, 180, 365].map(j => `<button type="button" data-j="${j}" class="${j === 90 ? 'actif' : ''}" onclick="changerGraphKeepa(${i}, ${j}, this)">${j === 365 ? '1 an' : j + ' j'}</button>`).join('')}<button type="button" class="scan-courbe-btn" onclick="courbeInteractiveScan(${i}, this)" title="Survolez la courbe pour lire le prix exact de la Buy Box à chaque date (1 jeton Keepa)">🔍 Courbe interactive</button></div>
+                <img class="scan-graph" src="${p.keepa_graph}" alt="Historique Keepa : Buy Box, Amazon, prix neuf et classement" onclick="openKeepa('${escapeHtml(p.asin)}')"><div class="scan-courbe" hidden></div></details>` : ''}
             ${h ? `<details class="scan-sa-bloc"><summary>Classement et prix · 30 / 90 / 180 j</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Actuel</th><th>30 j</th><th>90 j</th><th>180 j</th></tr></thead><tbody>
                 ${ligneHisto('BSR', h.rang, v => nf(Math.round(v)))}${ligneHisto('Buy Box', h.buybox, eur)}${ligneHisto('Amazon', h.amazon, eur)}${ligneHisto('FBA', h.fba, eur)}${ligneHisto('FBM', h.fbm, eur)}${ligneHisto('Vendeurs', h.vendeurs, nf)}
                 ${k.baisses30 != null || k.baisses90 != null ? `<tr><th>Baisses BSR</th><td>—</td><td>${nf(k.baisses30)}</td><td>${nf(k.baisses90)}</td><td>${nf(k.baisses180)}</td></tr>` : ''}</tbody></table></div></details>` : ''}
@@ -631,11 +631,85 @@ function mettrePrixMaxScan(i) {
     const v = c.coutMax / lotScan(p) / (1 - Math.min(95, scanRemise) / 100) / (ht ? 1 + ta : 1);
     majCoutScan(String(Math.floor(v * 100) / 100).replace('.', ','));
 }
+// Courbe interactive : les vraies séries Keepa (Buy Box, Amazon, neuf FBA) lues au survol
+async function courbeInteractiveScan(i, btn) {
+    const bloc = btn.closest('.scan-sa-bloc'), zone = bloc.querySelector('.scan-courbe'), img = bloc.querySelector('img.scan-graph');
+    if (bloc.dataset.interactif === '1') { bloc.dataset.interactif = ''; zone.hidden = true; img.hidden = false; btn.classList.remove('actif'); return; }
+    bloc.dataset.interactif = '1'; btn.classList.add('actif');
+    const jours = parseInt((bloc.querySelector('.scan-graph-jours button[data-j].actif') || {}).dataset?.j, 10) || 90;
+    await chargerCourbeScan(i, jours, bloc);
+}
+async function chargerCourbeScan(i, jours, bloc) {
+    const p = scanResultat?.produits?.[i]; if (!p) return;
+    const zone = bloc.querySelector('.scan-courbe'), img = bloc.querySelector('img.scan-graph');
+    img.hidden = true; zone.hidden = false; zone.innerHTML = '<div class="kpi-sous" style="padding:30px;text-align:center;">Chargement de la courbe…</div>';
+    try {
+        const cle = p.asin + '|' + jours;
+        if (!courbesScan[cle]) {
+            const { data, error } = await sb.functions.invoke(`spapi-plus?action=keepa_courbe&asin=${p.asin}&jours=${jours}&compte=${compteAmazon()}`, { method: 'GET' });
+            if (error || !data || data.erreur) throw new Error((data && data.erreur) || (error && error.message) || 'réponse vide');
+            courbesScan[cle] = data;
+        }
+        dessinerCourbeScan(zone, courbesScan[cle]);
+    } catch (e) {
+        zone.innerHTML = `<div class="kpi-sous" style="padding:14px;">Courbe indisponible (${escapeHtml(e.message)}). <button type="button" class="scan-button export" onclick="this.closest('.scan-sa-bloc').querySelector('.scan-courbe-btn').click()">Revenir à l'image</button></div>`;
+    }
+}
+let courbesScan = {};
+function dessinerCourbeScan(zone, d) {
+    const W = Math.max(280, zone.clientWidth || 600), H = 260, g = 46, dr = 10, hh = 10, b = 22;
+    const t1 = d.maintenant, t0 = t1 - d.jours * 86400000;
+    const lignes = [['buybox', 'Buy Box', '#dc2626', 2.4], ['amazon', 'Amazon', '#f59e0b', 1.4], ['fba', 'Neuf FBA', '#2563eb', 1.4]].filter(l => (d[l[0]] || []).some(x => x[1] != null));
+    const vals = lignes.flatMap(l => d[l[0]].filter(x => x[1] != null && x[0] >= t0 - 86400000).map(x => x[1]));
+    if (!vals.length) { zone.innerHTML = '<div class="kpi-sous" style="padding:14px;">Pas de prix pour cette période.</div>'; return; }
+    let mn = Math.min(...vals), mx = Math.max(...vals); const marge = (mx - mn) * 0.08 || 1; mn = Math.max(0, mn - marge); mx += marge;
+    const X = t => g + (Math.min(Math.max(t, t0), t1) - t0) / (t1 - t0) * (W - g - dr), Y = v => hh + (1 - (v - mn) / (mx - mn)) * (H - hh - b);
+    const eur2 = v => v.toFixed(2).replace('.', ',') + ' €';
+    let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;touch-action:pan-y;">`;
+    for (let k = 0; k <= 4; k++) { const v = mn + (mx - mn) * k / 4, y = Y(v); svg += `<line x1="${g}" x2="${W - dr}" y1="${y}" y2="${y}" stroke="#e5e7eb"/><text x="${g - 4}" y="${y + 4}" text-anchor="end" font-size="11" fill="#6b7280">${Math.round(v * 100) / 100}</text>`; }
+    for (let k = 0; k <= 4; k++) { const t = t0 + (t1 - t0) * k / 4; svg += `<text x="${X(t)}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 4 ? 'end' : 'middle'}" font-size="11" fill="#6b7280">${new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })}</text>`; }
+    lignes.forEach(([cle, , col, ep]) => {
+        const pts = d[cle]; let path = '', prec = null;
+        pts.forEach(([t, v]) => {
+            if (t > t1) return;
+            if (v == null) { prec = null; return; }
+            const x = X(t), y = Y(v);
+            path += prec == null ? `M${x},${y}` : `L${x},${prec}L${x},${y}`; prec = y;
+        });
+        if (prec != null) path += `L${X(t1)},${prec}`;
+        svg += `<path d="${path}" fill="none" stroke="${col}" stroke-width="${ep}" stroke-linejoin="round"/>`;
+    });
+    svg += `<line class="sc-v" x1="0" x2="0" y1="${hh}" y2="${H - b}" stroke="#374151" stroke-dasharray="3 3" visibility="hidden"/>`;
+    lignes.forEach(([, , col]) => { svg += `<circle class="sc-pt" r="4" fill="${col}" stroke="#fff" stroke-width="1.5" visibility="hidden"/>`; });
+    svg += '</svg><div class="scan-courbe-tip" hidden></div><div class="scan-courbe-legende">' + lignes.map(l => `<span><i style="background:${l[2]}"></i>${l[1]}</span>`).join('') + '</div>';
+    zone.innerHTML = svg;
+    const el = zone.querySelector('svg'), tip = zone.querySelector('.scan-courbe-tip'), ligneV = el.querySelector('.sc-v'), pts = [...el.querySelectorAll('.sc-pt')];
+    const valeurA = (serie, t) => { let r = null; for (const [tt, v] of serie) { if (tt > t) break; r = v; } return r; };
+    const survol = (ev) => {
+        const r = el.getBoundingClientRect(), px = (ev.clientX - r.left) * (W / r.width);
+        const t = t0 + Math.min(1, Math.max(0, (px - g) / (W - g - dr))) * (t1 - t0);
+        ligneV.setAttribute('x1', X(t)); ligneV.setAttribute('x2', X(t)); ligneV.setAttribute('visibility', 'visible');
+        let html = `<strong>${new Date(t).toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })} ${new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</strong>`;
+        lignes.forEach(([cle, lib, col], n) => {
+            const v = valeurA(d[cle], t);
+            html += `<div><i style="background:${col}"></i>${lib} : <b>${v == null ? '—' : eur2(v)}</b></div>`;
+            if (v == null) pts[n].setAttribute('visibility', 'hidden'); else { pts[n].setAttribute('cx', X(t)); pts[n].setAttribute('cy', Y(v)); pts[n].setAttribute('visibility', 'visible'); }
+        });
+        const rang = valeurA(d.rang || [], t); if (rang != null) html += `<div style="color:#6b7280;">Classement : ${Number(rang).toLocaleString('fr-FR')}</div>`;
+        tip.innerHTML = html; tip.hidden = false;
+        const zr = zone.getBoundingClientRect(), gauche = ev.clientX - zr.left;
+        tip.style.left = Math.min(Math.max(4, gauche + 12), zr.width - tip.offsetWidth - 4) + 'px';
+        tip.style.top = '8px';
+    };
+    el.addEventListener('pointermove', survol); el.addEventListener('pointerdown', survol);
+    el.addEventListener('pointerleave', () => { tip.hidden = true; ligneV.setAttribute('visibility', 'hidden'); pts.forEach(x => x.setAttribute('visibility', 'hidden')); });
+}
 // Graphique Keepa : change la période (30 j, 90 j, 180 j, 1 an)
 async function changerGraphKeepa(i, jours, btn) {
     const p = scanResultat?.produits?.[i]; if (!p) return;
     const bloc = btn.closest('.scan-sa-bloc'), img = bloc.querySelector('img');
-    bloc.querySelectorAll('.scan-graph-jours button').forEach(b => b.classList.toggle('actif', b === btn));
+    bloc.querySelectorAll('.scan-graph-jours button[data-j]').forEach(b => b.classList.toggle('actif', b === btn));
+    if (bloc.dataset.interactif === '1') return chargerCourbeScan(i, jours, bloc);
     img.style.opacity = '.4';
     try {
         const { data } = await sb.functions.invoke(`spapi-plus?action=keepa_graph&asin=${p.asin}&jours=${jours}&compte=${compteAmazon()}`, { method: 'GET' });

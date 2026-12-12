@@ -948,6 +948,35 @@ async function graphiqueKeepa(asin: string, jours = 90) {
   return `data:${r.headers.get('content-type')};base64,${btoa(s)}`;
 }
 
+// Courbes Keepa exactes (Buy Box, Amazon, neuf FBA, classement) pour le graphique interactif du scan : 1 jeton, sur demande
+async function courbeKeepa(asin: string, jours = 90) {
+  const cle = Deno.env.get('KEEPA_API_KEY');
+  if (!cle) return { erreur: 'cle_absente' };
+  const r = await fetch(`https://api.keepa.com/product?key=${encodeURIComponent(cle)}&domain=4&asin=${asin}&stats=0&history=1&days=${jours}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) return { erreur: `Keepa ${r.status} ${j.error?.message || j.error?.type || ''}`.trim() };
+  const p = (j.products || [])[0];
+  if (!p || !p.csv) return { erreur: 'produit introuvable chez Keepa' };
+  const debut = Date.now() - jours * 86400000;
+  // csv[i] = suite de paires (minute Keepa, valeur) ; certains types ajoutent le port en 3e valeur
+  const serie = (i: number, pas: number, prix: boolean) => {
+    const c: number[] = p.csv[i] || [], out: any[] = [];
+    for (let k = 0; k + 1 < c.length; k += pas) {
+      const t = (c[k] + 21564000) * 60000, v = c[k + 1];
+      out.push([t, v < 0 ? null : prix ? Math.round((v + (pas === 3 && c[k + 2] > 0 ? c[k + 2] : 0))) / 100 : v]);
+    }
+    // on garde le dernier point avant la période pour que la courbe démarre au bon niveau
+    let d = out.findIndex(x => x[0] >= debut); if (d < 0) d = Math.max(0, out.length - 1); else if (d > 0) d -= 1;
+    return out.slice(d);
+  };
+  return {
+    asin, jours, maintenant: Date.now(),
+    buybox: serie(18, p.csv[18] && p.csv[18].length % 3 === 0 && p.csv[18].length % 2 !== 0 ? 3 : 2, true),
+    amazon: serie(0, 2, true), neuf: serie(1, 2, true), fba: serie(10, 2, true), rang: serie(3, 2, false),
+    _jetons: j.tokensLeft ?? null,
+  };
+}
+
 // Relevé Keepa quotidien des produits en stock (100 ASIN par appel) → rapports_plus 'keepa_stock'
 async function keepaStock() {
   const asins = await asinsEnStock();
@@ -1011,6 +1040,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1', String(u.searchParams.get('pays') || '').toUpperCase()));
     if (action === 'pays') return json(await paysPossibles(t));
     if (action === 'bareme') return json(await bareme(t, Math.min(600, parseInt(u.searchParams.get('n') || '400') || 400)));
+    if (action === 'keepa_courbe') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await courbeKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90)))); }
     if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
     if (action === 'variations') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json(await variations(t, a)); }
     if (action === 'scan_lot') { const c = await req.json().catch(() => ({})); return json(await scanLot(t, c.codes || (u.searchParams.get('codes') || '').split(','), c.keepa !== false && u.searchParams.get('keepa') !== '0')); }

@@ -1599,7 +1599,13 @@
         .scan-sa-table th, .scan-sa-table td { padding: 5px 6px; text-align: right; border-bottom: 1px solid var(--border-color, #eee); white-space: nowrap; }
         .scan-sa-table th:first-child { text-align: left; }
         .scan-graph { width: 100%; height: auto; border-radius: 8px; margin-top: 6px; background: #fff; cursor: zoom-in; }
-        .scan-graph-jours { display: flex; gap: 4px; margin-top: 6px; }
+        .scan-graph-jours { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+        .scan-courbe-btn { margin-left: auto; }
+        .scan-graph-jours button.scan-courbe-btn.actif { background: #dc2626; color: #fff; border-color: transparent; }
+        .scan-courbe { position: relative; margin-top: 6px; background: #fff; border-radius: 8px; }
+        .scan-courbe-tip { position: absolute; z-index: 5; pointer-events: none; background: rgba(17,24,39,.94); color: #fff; font-size: 12px; line-height: 1.5; padding: 6px 9px; border-radius: 8px; white-space: nowrap; }
+        .scan-courbe-tip i, .scan-courbe-legende i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+        .scan-courbe-legende { display: flex; gap: 12px; padding: 2px 8px 6px; font-size: 12px; color: #6b7280; }
         .scan-graph-jours button { border: 1px solid var(--border-color, #d1d5db); background: transparent; color: inherit; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
         .scan-graph-jours button.actif { background: var(--primary, #2d6a2d); color: #fff; border-color: transparent; }
         .scan-offres { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
@@ -3166,7 +3172,7 @@
     <script src="app-stock-fiches.js?v=20261212-9"></script>
     <script src="app-menu.js?v=20261212-6"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
-    <script src="app-amazon-plus.js?v=20261212-16"></script>
+    <script src="app-amazon-plus.js?v=20261212-17"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="app-reachat.js?v=20261212-4"></script>
     <script src="app-repricer.js?v=20261212-13"></script>
