@@ -146,23 +146,34 @@ function demarrerModePanneau() {
 async function chargerTable(table, colTri, ascendant, libelle) {
     const PAS = 1000;
     const uid = getUserFilter();
-    const lignes = [];
-    for (let debut = 0; ; debut += PAS) {
-        let query = sb.from(table).select('*')
+    const page = (debut, compter) => {
+        let query = sb.from(table).select('*', compter ? { count: 'exact' } : undefined)
             .order(colTri, { ascending: ascendant })
             .order('id', { ascending: true })
             .range(debut, debut + PAS - 1);
         if (uid) query = query.eq('user_id', uid);
-        const { data, error } = await query;
-        if (error) {
-            console.warn('Erreur ' + libelle + ':', error.message);
-            if (debut > 0) toastError('Chargement incomplet', `Seule une partie des ${libelle} a pu être chargée (${lignes.length} lignes). Rechargez la page.`);
-            break;
-        }
-        lignes.push(...(data || []));
-        if (!data || data.length < PAS) break;
+        return query;
+    };
+    // Première page avec le nombre total, puis toutes les autres en même temps (6 à la fois) :
+    // 16 000 ventes se chargent en 3 allers-retours au lieu de 17 à la suite.
+    const premiere = await page(0, true);
+    if (premiere.error) { console.warn('Erreur ' + libelle + ':', premiere.error.message); return []; }
+    const lignes = [...(premiere.data || [])];
+    const total = premiere.count ?? lignes.length;
+    if (lignes.length < PAS || total <= PAS) return lignes;
+    const debuts = [];
+    for (let d = PAS; d < total; d += PAS) debuts.push(d);
+    const pages = new Array(debuts.length);
+    let incomplet = false;
+    for (let i = 0; i < debuts.length; i += 6) {
+        const lot = await Promise.all(debuts.slice(i, i + 6).map(d => page(d, false)));
+        lot.forEach((r, k) => { if (r.error) { incomplet = true; console.warn('Erreur ' + libelle + ':', r.error.message); } pages[i + k] = r.data || []; });
     }
-    return lignes;
+    pages.forEach(p => lignes.push(...p));
+    // Une ligne ajoutée pendant le chargement peut décaler les pages : on écarte les doublons éventuels
+    const vus = new Set(), uniques = lignes.filter(l => l.id == null || (!vus.has(l.id) && vus.add(l.id)));
+    if (incomplet) toastError('Chargement incomplet', `Seule une partie des ${libelle} a pu être chargée (${uniques.length} lignes). Rechargez la page.`);
+    return uniques;
 }
 
 // Clés des commandes Amazon déjà en base (paginé pour la même raison)

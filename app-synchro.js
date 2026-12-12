@@ -359,3 +359,34 @@ window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || e.data.type !== 'SR_SYNC_AUTO') return;
     lancerSynchroAuto(e.data);
 });
+
+// ───────── Alertes sur le téléphone (ntfy) : le serveur surveille toutes les 20 minutes, même application fermée ─────────
+// Le sujet tient lieu de mot de passe : long et tiré au hasard. Il est enregistré sur le compte.
+function sujetAlerte() { return typeof reglageRenta === 'function' ? reglageRenta('alerte-ntfy', '') : ''; }
+function afficherAlerteReglage() {
+    const i = document.getElementById('alerte-ntfy'), e = document.getElementById('alerte-etat');
+    if (!i) return;
+    if (document.activeElement !== i) i.value = sujetAlerte();
+    if (e) e.textContent = sujetAlerte() ? 'Alertes activées sur le sujet ci-dessus. Videz la case et enregistrez pour les couper.' : 'Alertes désactivées : aucun sujet enregistré.';
+}
+function creerSujetAlerte() {
+    const a = new Uint8Array(12); crypto.getRandomValues(a);
+    document.getElementById('alerte-ntfy').value = 'stockradar-' + Array.from(a, x => x.toString(36).padStart(2, '0')).join('').slice(0, 20);
+}
+function enregistrerSujetAlerte() {
+    const v = document.getElementById('alerte-ntfy').value.trim();
+    if (v && !/^[A-Za-z0-9_-]{12,64}$/.test(v)) return toastError('Sujet refusé', '12 à 64 caractères : lettres, chiffres, tirets. Utilisez « Créer un sujet ».');
+    setReglageRenta('alerte-ntfy', v);
+    afficherAlerteReglage();
+    toastSuccess('Alertes', v ? 'Sujet enregistré. Abonnez-vous à ce sujet dans l\'application ntfy, puis testez.' : 'Alertes coupées.');
+}
+async function testerAlerte() {
+    const v = sujetAlerte();
+    if (!v) return toastError('Aucun sujet', 'Créez un sujet et enregistrez-le d\'abord.');
+    try {
+        const r = await fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify({ topic: v, title: 'Stock Radar', message: 'Test : les alertes arrivent bien sur ce téléphone.', tags: ['white_check_mark'] }) });
+        if (!r.ok) throw new Error('ntfy a répondu ' + r.status);
+        toastSuccess('Test envoyé', 'La notification doit arriver dans quelques secondes.');
+    } catch (e) { toastError('Test impossible', e.message); }
+}
+document.addEventListener('click', () => setTimeout(afficherAlerteReglage, 50));
