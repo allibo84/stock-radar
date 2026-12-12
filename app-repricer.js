@@ -496,6 +496,9 @@ function blocPaysRepricer(on) {
             <select ${on ? '' : 'disabled'} onchange="reglerPanEuRepricer(this.value === '1')" aria-label="Programme pan-européen">
                 <option value="0"${actifs.paneu ? '' : ' selected'}>Non : mon stock part de France</option><option value="1"${actifs.paneu ? ' selected' : ''}>Oui</option></select>
             <span class="kpi-sous">${actifs.paneu ? 'Frais d\'expédition locaux de chaque pays.' : 'Les frais d\'expédition vers l\'étranger d\'Amazon sont ajoutés automatiquement au plancher de chaque pays.'}</span></label>
+        <label class="rep-pays-sup">TVA sur les ventes à l'étranger
+            <select ${on ? '' : 'disabled'} onchange="reglerOptionPaysRepricer('tva_fr', this.value === '1', this.value === '1' ? 'TVA française appliquée aux autres pays' : 'TVA de chaque pays appliquée')" aria-label="TVA sur les ventes à l'étranger">
+                <option value="0"${actifs.tva_fr ? '' : ' selected'}>Celle du pays de l'acheteur (guichet unique OSS ou numéros de TVA locaux)</option><option value="1"${actifs.tva_fr ? ' selected' : ''}>La TVA française (pas encore inscrit à l'OSS)</option></select></label>
         <label class="rep-pays-sup" title="Facultatif : une marge de sécurité par unité, ajoutée au plancher des autres pays en plus des frais d'Amazon.">Marge de sécurité en plus hors France <input type="text" inputmode="decimal" value="${actifs.supplement ? String(actifs.supplement).replace('.', ',') : ''}" placeholder="0" ${on ? '' : 'disabled'} onchange="reglerSupplementPays(this.value)" aria-label="Supplément de frais par unité hors France"> € par unité</label></div>`;
 }
 async function chargerPaysRepricer(btn) {
@@ -515,6 +518,13 @@ async function reglerPanEuRepricer(oui) {
     repReglage = data;
     toastSuccess('Repricer', oui ? 'Pan-européen : frais locaux de chaque pays' : 'Sans pan-européen : frais d\'expédition vers l\'étranger ajoutés aux planchers');
     displayRepricer();
+}
+async function reglerOptionPaysRepricer(cle, val, message) {
+    const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+    const pays = { ...((repReglage && repReglage.pays) || {}), [cle]: val };
+    const { data, error } = await sb.from('repricer_reglages').update({ pays, maj: new Date().toISOString() }).eq('user_id', uid).select().single();
+    if (error) return toastError('Repricer', error.message);
+    repReglage = data; toastSuccess('Repricer', message); displayRepricer();
 }
 async function reglerSupplementPays(v) {
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
