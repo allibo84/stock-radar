@@ -61,7 +61,7 @@ function lignesReachat() {
     (products || []).forEach(p => {
         const k = cle(p);
         let x = par.get(k);
-        if (!x) { x = { cle: k, asin: String(p.asin || '').toUpperCase(), ean: p.ean || '', nom: p.nom || '', produit: p, stock: 0, fba: 0, fbm: 0, ent: 0, u90: 0, u30: 0, pays: {}, premier: null, cout: 0, ids: new Set(), jours: [] }; par.set(k, x); }
+        if (!x) { x = { cle: k, asin: String(p.asin || '').toUpperCase(), ean: p.ean || '', nom: p.nom || '', produit: p, stock: 0, fba: 0, fbm: 0, ent: 0, u90: 0, u30: 0, pays: {}, premier: null, cout: 0, ids: new Set(), jours: [], benef90: 0 }; par.set(k, x); }
         const fba = p.qte_fba || 0, fbm = p.qte_fbm || 0, ent = p.qte_entrepot || 0;
         x.fba += fba; x.fbm += fbm; x.ent += ent; x.stock += fba + fbm + ent;
         if ((p.prix_achat || 0) > 0) x.cout = Math.max(x.cout, Number(p.prix_achat));
@@ -75,6 +75,7 @@ function lignesReachat() {
         const t = new Date(String(v.date_vente).slice(0, 10) + 'T12:00:00').getTime(); if (t < debut) return;
         const q = Number(v.quantite) || 1;
         x.u90 += q; if (t >= Date.now() - 30 * J) x.u30 += q;
+        x.benef90 += typeof beneficeNet === 'function' ? beneficeNet(v) : (Number(v.benefice) || 0);
         const kj = Math.floor((finJour - t) / J); if (kj >= 0 && kj < 90) x.jours[kj] = (x.jours[kj] || 0) + q;
         const c = PAYS_REACHAT[String(v.marketplace || '').toLowerCase()] || (String(v.canal || '').startsWith('Amazon') ? (v.marketplace ? 'AUTRE' : 'FR') : 'AUTRE');
         x.pays[c] = (x.pays[c] || 0) + q;
@@ -107,6 +108,9 @@ x.base = age;
         x.besoin = x.parJour * reachat.jours;
         x.acheter = Math.max(0, Math.ceil(x.besoin - x.stock - x.enRoute));
         x.budget = x.acheter * (x.prixAchat || 0);
+        // Bénéfice attendu du rachat : bénéfice moyen par unité sur les ventes des 90 derniers jours
+        x.benefU = x.u90 > 0 ? x.benef90 / x.u90 : 0;
+        x.benefAttendu = x.acheter * x.benefU;
         x.classement = Object.entries(x.pays).sort((a, b) => b[1] - a[1]);
         x.tendance = x.u90 > 0 ? (x.u30 / 30) / (x.u90 / 90) : 1;   // > 1 : les ventes accélèrent sur le dernier mois
         x.mois = Math.ceil(x.parJour * 30);                             // ce qu'il faudrait pour vendre tout un mois sans rupture
@@ -122,12 +126,13 @@ function afficherReachat() {
     const nf = (n) => Number(n).toLocaleString('fr-FR');
     const q = R.q.trim().toLowerCase();
     let l = toutes.filter(x => (!R.seulement || x.acheter > 0) && (!q || x.nom.toLowerCase().includes(q) || x.asin.toLowerCase().includes(q) || String(x.ean).includes(q) || String(x.fournisseur).toLowerCase().includes(q)));
-    const tris = { acheter: (a, b) => b.acheter - a.acheter || b.u90 - a.u90, ventes: (a, b) => b.u90 - a.u90, couverture: (a, b) => a.couverture - b.couverture, budget: (a, b) => b.budget - a.budget, manquees: (a, b) => (b.manquees || 0) - (a.manquees || 0) };
+    const tris = { acheter: (a, b) => b.acheter - a.acheter || b.u90 - a.u90, ventes: (a, b) => b.u90 - a.u90, couverture: (a, b) => a.couverture - b.couverture, budget: (a, b) => b.budget - a.budget, benef: (a, b) => b.benefAttendu - a.benefAttendu, manquees: (a, b) => (b.manquees || 0) - (a.manquees || 0) };
     l.sort(tris[R.tri] || tris.acheter);
     const aAcheter = toutes.filter(x => x.acheter > 0);
     // Pays où ça se vend le plus, tous produits confondus
     const global = {}; toutes.forEach(x => Object.entries(x.pays).forEach(([c, n]) => { global[c] = (global[c] || 0) + n; }));
     const totalG = Object.values(global).reduce((s, n) => s + n, 0) || 1, classG = Object.entries(global).sort((a, b) => b[1] - a[1]);
+    const budgetT = aAcheter.reduce((s2, x) => s2 + x.budget, 0), benefT = aAcheter.reduce((s2, x) => s2 + x.benefAttendu, 0), perte = aAcheter.filter(x => x.benefU < 0).length;
     const tuile = (lib, val, sous) => `<div class="rep-tuile"><b>${lib}</b><span>${val}</span><small>${sous}</small></div>`;
     const barrePays = (x) => { const tot = x.u90 || 1; return `<div class="reachat-pays"><strong>${NOMS_REACHAT[x.classement[0][0]] || x.classement[0][0]} ${Math.round(x.classement[0][1] / tot * 100)} %</strong>${x.classement.slice(1, 4).map(([c, n]) => ` · ${c} ${Math.round(n / tot * 100)} %`).join('')}${x.classement.length > 4 ? ` · +${x.classement.length - 4}` : ''}<div class="reachat-barre">${x.classement.map(([c, n], i) => `<i class="c${Math.min(i, 4)}" style="flex:${n}" title="${NOMS_REACHAT[c] || c} : ${n} vendu(s)"></i>`).join('')}</div></div>`; };
     z.innerHTML = `<div class="emp-panneau">
@@ -139,18 +144,19 @@ function afficherReachat() {
         <div class="rep-tuiles">
             ${tuile('Produits à racheter', nf(aAcheter.length), `sur ${nf(toutes.length)} vendus en 90 jours`)}
             ${tuile('Unités à racheter', nf(aAcheter.reduce((s, x) => s + x.acheter, 0)), `pour tenir ${R.jours} jours`)}
-            ${tuile('Budget estimé', fmtEur(aAcheter.reduce((s, x) => s + x.budget, 0)), 'au dernier prix d\'achat')}
+            ${tuile('Budget de rachat', fmtEur(budgetT), 'à dépenser, au dernier prix d\'achat')}
+            ${tuile('Bénéfice attendu', `<span style="color:${benefT >= 0 ? 'var(--success)' : 'var(--danger)'}">${benefT >= 0 ? '+' : ''}${fmtEur(benefT)}</span>`, budgetT > 0 ? `${Math.round(benefT / budgetT * 100)} % du budget${perte ? ` · ${perte} produit(s) à perte` : ''}` : 'sur ces rachats')}
             ${tuile('Ventes manquées', reachatMouv ? '≈ ' + nf(toutes.reduce((s2, x) => s2 + (x.manquees || 0), 0)) : '…', reachatMouv ? `${nf(toutes.filter(x => x.rupture > 0).length)} produit(s) ont été en rupture` : 'calcul des ruptures en cours')}
             ${tuile('Pays n° 1', classG.length ? (NOMS_REACHAT[classG[0][0]] || classG[0][0]) : '—', classG.length ? `${Math.round(classG[0][1] / totalG * 100)} % des unités vendues` : '')}
         </div>
         ${classG.length > 1 ? `<div class="reachat-global"><span>Où ça se vend, tous produits :</span>${classG.map(([c, n]) => `<b>${NOMS_REACHAT[c] || c}</b> ${Math.round(n / totalG * 100)} % <small>(${nf(n)} u.)</small>`).join(' · ')}</div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;align-items:center;">
             <input type="search" class="search-input" style="max-width:280px;" placeholder="Produit, ASIN, EAN ou fournisseur" value="${escapeHtml(R.q)}" oninput="reachat.q=this.value;clearTimeout(window._reaT);window._reaT=setTimeout(afficherReachat,300)">
-            <select onchange="setReachat('tri', this.value)" aria-label="Tri">${[['acheter', 'Le plus à racheter d\'abord'], ['couverture', 'Le plus proche de la rupture'], ['manquees', 'Le plus de ventes manquées'], ['ventes', 'Les meilleures ventes'], ['budget', 'Le plus gros budget']].map(([k, lib]) => `<option value="${k}"${R.tri === k ? ' selected' : ''}>${lib}</option>`).join('')}</select>
+            <select onchange="setReachat('tri', this.value)" aria-label="Tri">${[['acheter', 'Le plus à racheter d\'abord'], ['couverture', 'Le plus proche de la rupture'], ['manquees', 'Le plus de ventes manquées'], ['ventes', 'Les meilleures ventes'], ['budget', 'Le plus gros budget'], ['benef', 'Le plus de bénéfice attendu']].map(([k, lib]) => `<option value="${k}"${R.tri === k ? ' selected' : ''}>${lib}</option>`).join('')}</select>
             <span class="kpi-sous" style="margin-left:auto;">${nf(l.length)} produit(s)</span>
             <button type="button" class="scan-button export" onclick="exporterReachat()">Exporter</button>
         </div>
-        <div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th class="num" title="Unités vendues sur 90 jours, tous pays">Ventes 90 j</th><th class="num" title="Ventes par jour, comptées sur les seuls jours où le produit était en vente">Par jour</th><th class="num" title="Jours sans stock vendable (FBA ou FBM) sur la période, et ventes que vous auriez faites">Rupture</th><th class="num" title="Quantité pour vendre un mois entier sans rupture">Pour 1 mois</th><th>Où ça se vend</th><th class="num">Stock</th><th class="num" title="Achats pas encore reçus">En route</th><th class="num" title="Nombre de jours tenus avec le stock et ce qui est en route">Tient</th><th class="num">À racheter<br><small>pour ${R.jours} j</small></th><th class="num">Budget</th><th>Dernier fournisseur</th></tr></thead><tbody>
+        <div class="products-table"><table class="achats-table"><thead><tr><th>Produit</th><th class="num" title="Unités vendues sur 90 jours, tous pays">Ventes 90 j</th><th class="num" title="Ventes par jour, comptées sur les seuls jours où le produit était en vente">Par jour</th><th class="num" title="Jours sans stock vendable (FBA ou FBM) sur la période, et ventes que vous auriez faites">Rupture</th><th class="num" title="Quantité pour vendre un mois entier sans rupture">Pour 1 mois</th><th>Où ça se vend</th><th class="num">Stock</th><th class="num" title="Achats pas encore reçus">En route</th><th class="num" title="Nombre de jours tenus avec le stock et ce qui est en route">Tient</th><th class="num">À racheter<br><small>pour ${R.jours} j</small></th><th class="num" title="Ce qu'il faut dépenser : quantité × dernier prix d'achat">Budget</th><th class="num" title="Quantité à racheter × bénéfice moyen par unité sur vos ventes des 90 derniers jours">Bénéfice attendu</th><th>Dernier fournisseur</th></tr></thead><tbody>
         ${l.slice(0, 400).map(x => `<tr style="cursor:default;">
             <td class="c-prod"><div class="achat-nom">${escapeHtml(x.nom || x.asin)}</div><div class="sous-prix">${typeof boutonCopier === 'function' && x.asin ? boutonCopier(x.asin, 'ASIN') : ''}${escapeHtml(x.asin || x.ean)}${x.asin ? ` · <a href="#" onclick="openAmazon('${escapeHtml(x.asin)}');return false;">Amazon</a>` : ''}</div></td>
             <td class="num"><strong>${nf(x.u90)}</strong><div class="sous-prix">${nf(x.u30)} sur 30 j${x.tendance > 1.3 ? ' <span style="color:var(--success)">▲ accélère</span>' : x.tendance < 0.7 ? ' <span style="color:var(--danger)">▼ ralentit</span>' : ''}</div></td>
@@ -163,14 +169,15 @@ function afficherReachat() {
             <td class="num"><strong style="color:${x.couverture < 7 ? 'var(--danger)' : x.couverture < R.jours ? 'var(--warning, #b45309)' : 'inherit'}">${isFinite(x.couverture) ? Math.round(x.couverture) + ' j' : '—'}</strong></td>
             <td class="num">${x.acheter > 0 ? `<strong class="reachat-qte">${nf(x.acheter)}</strong>` : '<span class="kpi-sous">rien</span>'}</td>
             <td class="num">${x.acheter > 0 && x.prixAchat ? fmtEur(x.budget) : '—'}${x.prixAchat ? `<div class="sous-prix">${fmtEur(x.prixAchat)} l'unité</div>` : ''}</td>
-            <td>${escapeHtml(x.fournisseur || '—')}</td></tr>`).join('') || '<tr><td colspan="12" class="kpi-sous" style="text-align:center;padding:20px;">Rien à racheter pour cette durée.</td></tr>'}</tbody></table></div>
+            <td class="num">${x.acheter > 0 ? `<strong style="color:${x.benefU >= 0 ? 'var(--success)' : 'var(--danger)'}">${x.benefAttendu >= 0 ? '+' : ''}${fmtEur(x.benefAttendu)}</strong>` : '—'}<div class="sous-prix"${x.benefU < 0 ? ' style="color:var(--danger)"' : ''}>${x.benefU >= 0 ? '+' : ''}${fmtEur(x.benefU)} l'unité${x.benefU < 0 ? ' · à perte' : ''}</div></td>
+            <td>${escapeHtml(x.fournisseur || '—')}</td></tr>`).join('') || '<tr><td colspan="13" class="kpi-sous" style="text-align:center;padding:20px;">Rien à racheter pour cette durée.</td></tr>'}</tbody></table></div>
         ${l.length > 400 ? `<p class="kpi-sous">400 premiers produits affichés sur ${nf(l.length)}.</p>` : ''}
-        <p class="kpi-sous" style="margin-top:8px;">Calcul : unités vendues sur les 90 derniers jours dans tous les pays, divisées par 90 (ou par le nombre de jours depuis l'arrivée du produit s'il est plus récent) = ventes par jour. À racheter = ventes par jour × durée voulue − stock (FBA, FBM, entrepôt) − achats en route. <strong>Les jours de rupture sont retirés</strong> : Stock Radar retrouve, avec l'historique des mouvements, les jours où le produit n'avait plus de stock vendable (FBA ou FBM) et calcule la vitesse sur les seuls jours où il était en vente. « Ventes manquées » = cette vitesse × les jours de rupture. « Pour 1 mois » = ce qu'il faut pour vendre 30 jours sans rupture.</p></div>`;
+        <p class="kpi-sous" style="margin-top:8px;">Calcul : unités vendues sur les 90 derniers jours dans tous les pays, divisées par 90 (ou par le nombre de jours depuis l'arrivée du produit s'il est plus récent) = ventes par jour. À racheter = ventes par jour × durée voulue − stock (FBA, FBM, entrepôt) − achats en route. <strong>Les jours de rupture sont retirés</strong> : Stock Radar retrouve, avec l'historique des mouvements, les jours où le produit n'avait plus de stock vendable (FBA ou FBM) et calcule la vitesse sur les seuls jours où il était en vente. « Ventes manquées » = cette vitesse × les jours de rupture. « Pour 1 mois » = ce qu'il faut pour vendre 30 jours sans rupture. Le budget est l'argent à dépenser ; le bénéfice attendu applique à ces rachats le bénéfice moyen par unité de vos ventes des 90 derniers jours.</p></div>`;
 }
 function exporterReachat() {
     const l = lignesReachat().filter(x => x.acheter > 0).sort((a, b) => b.acheter - a.acheter);
     if (!l.length) return typeof toastInfo === 'function' ? toastInfo('Réachat', 'Rien à racheter pour cette durée.') : null;
-    const lignes = [['Produit', 'ASIN', 'EAN', 'Ventes 90 j', 'Ventes par jour (hors rupture)', 'Jours de rupture', 'Ventes manquées', 'Pour 1 mois', 'Pays n° 1', 'Stock', 'En route', 'Tient (jours)', `À racheter (${reachat.jours} j)`, 'Prix d\'achat', 'Budget', 'Dernier fournisseur']]
-        .concat(l.map(x => [x.nom, x.asin, x.ean, x.u90, Math.round(x.parJour * 100) / 100, x.rupture || 0, x.manquees || 0, x.mois, NOMS_REACHAT[x.classement[0][0]] || x.classement[0][0], x.stock, x.enRoute, isFinite(x.couverture) ? Math.round(x.couverture) : '', x.acheter, x.prixAchat || '', Math.round(x.budget * 100) / 100, x.fournisseur]));
+    const lignes = [['Produit', 'ASIN', 'EAN', 'Ventes 90 j', 'Ventes par jour (hors rupture)', 'Jours de rupture', 'Ventes manquées', 'Pour 1 mois', 'Pays n° 1', 'Stock', 'En route', 'Tient (jours)', `À racheter (${reachat.jours} j)`, 'Prix d\'achat', 'Budget', 'Bénéfice par unité', 'Bénéfice attendu', 'Dernier fournisseur']]
+        .concat(l.map(x => [x.nom, x.asin, x.ean, x.u90, Math.round(x.parJour * 100) / 100, x.rupture || 0, x.manquees || 0, x.mois, NOMS_REACHAT[x.classement[0][0]] || x.classement[0][0], x.stock, x.enRoute, isFinite(x.couverture) ? Math.round(x.couverture) : '', x.acheter, x.prixAchat || '', Math.round(x.budget * 100) / 100, Math.round(x.benefU * 100) / 100, Math.round(x.benefAttendu * 100) / 100, x.fournisseur]));
     if (typeof XLSX !== 'undefined') { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lignes), 'Réachat'); XLSX.writeFile(wb, `reachat-${reachat.jours}-jours.xlsx`); }
 }

@@ -52,10 +52,19 @@ function rendreMenu() {
 }
 
 // ───────── Nouveautés de la version ─────────
-const VERSION_SR = '6.0';
+const VERSION_SR = '6.1';
 function nouveautesVues() { try { return localStorage.getItem('sr-nouveautes-vues') === VERSION_SR; } catch (e) { return true; } }
 const NOUVEAUTES_SR = [
-    ['Nouveau en 6.0 : un repricer complet', [
+    ['Nouveau en 6.1 : savoir quoi racheter, avec les vrais frais', [
+        'Estimateur de réachat (menu Ventes) : vitesse de vente sur 90 jours dans tous les pays, quantité à racheter pour 7, 15 ou 30 jours',
+        'Les jours de rupture sont retirés du calcul : la vitesse est comptée sur les seuls jours où le produit était en vente',
+        'Ventes manquées pendant les ruptures, et quantité qu\'il faut pour vendre un mois entier sans rupture',
+        'Pays où chaque produit se vend le plus, avec la répartition, et les produits qui accélèrent ou ralentissent',
+        'Budget de rachat et bénéfice attendu pour chaque produit, avec les rachats à perte signalés ; export Excel',
+        'Barème Amazon relevé toutes les heures : frais d\'expédition et commission exacts de chaque offre, dans chaque pays',
+        'Changements de frais Amazon (menu Argent) : l\'avant, l\'après et la raison, dès qu\'Amazon modifie un frais',
+        'Le barème sert maintenant aux planchers du repricer, au bénéfice prévu du stock et aux frais estimés des ventes']],
+    ['Version 6.0 : un repricer complet', [
         'Menu Repricer : Dashboard, Suivi Buy Box, Prix et règles, Prix changés, Historique des réglages',
         'Règles personnalisées : s\'aligner ou passer sous la Buy Box, fenêtre de prix entre un minimum et un maximum (ROI, marge ou profit), choix face au FBM et à Amazon, vendeurs exclus',
         'Changement des prix par le serveur toutes les 30 minutes, même application fermée ; interrupteur par compte, par pays et par produit, tous éteints au départ',
@@ -139,7 +148,7 @@ function ouvrirNouveautes() {
     }
     m.innerHTML = `<div class="modal-content wide nouveautes" role="dialog" aria-labelledby="nouveautes-titre">
         <span class="close-modal" onclick="fermerNouveautes()" aria-label="Fermer">&times;</span>
-        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec le rappel des versions 5.0 et 5.0.1</span></h2>
+        <h2 id="nouveautes-titre">Mise à jour ${VERSION_SR} <span class="kpi-sous">· décembre 2026 · avec le rappel des versions 6.0, 5.0.1 et 5.0</span></h2>
         ${NOUVEAUTES_SR.map(([t, l]) => `<h3>${escapeHtml(t)}</h3><ul>${l.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`).join('')}
         <div style="text-align:right;margin-top:14px;"><button type="button" class="scan-button" onclick="fermerNouveautes()">C'est noté</button></div>
     </div>`;
