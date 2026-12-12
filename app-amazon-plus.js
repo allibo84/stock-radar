@@ -565,15 +565,16 @@ function infosAmazonFiche(p) {
     }
     return (l.length ? `<div class="fiche-sous">${l.join(' · ')}</div>` : '') + (lk.length ? `<div class="fiche-sous" title="Keepa, relevé du ${escapeHtml(k.jour || '')}">${lk.join(' · ')}</div>` : '');
 }
-function afficherAmazonPlus(tab) {
+function afficherAmazonPlus(tab, entree = false) {
     const mettre = (id, html) => { const z = document.getElementById(id); if (z) z.innerHTML = html; };
     if (tab === 'retours') mettre('retours-raisons', blocRaisonsRetours());
     if (tab === 'tresorerie') mettre('tresorerie-amazon', blocArgentAmazon());
     if (tab === 'tva') mettre('tva-amazon', blocTvaAmazon());
     if (tab === 'recuperer') mettre('recuperer-auto', grandLivre?.auto ? `Pertes et dommages vérifiés automatiquement avec le grand livre Amazon (relevé du ${escapeHtml(grandLivre.auto)}) : plus besoin de le déposer.` : '');
-    if (tab !== 'scan-achat' && typeof arreterCameraScanAchat === 'function') arreterCameraScanAchat();
+    if (tab !== 'scan-achat' && typeof arreterCameraScanAchat === 'function' && scanAchatLecteur) arreterCameraScanAchat();
     if (tab === 'scan-achat') { const r = document.getElementById('scan-achat-roi'); if (r && !r.value) r.value = roiCibleScan(); afficherMemoScan(); }
-    if (tab === 'scan-achat') setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches && !(typeof modePanneau === 'function' && modePanneau())) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
+    // La caméra ne s'ouvre seule qu'en arrivant sur la page, pas quand les données se rechargent après un scan
+    if (tab === 'scan-achat' && entree) setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches && !(typeof modePanneau === 'function' && modePanneau())) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
 }
 // Virement échoué → alerte dans « À faire »
 // Un virement échoué est reporté par Amazon en solde de départ de la période suivante (même devise) :
@@ -614,7 +615,7 @@ async function demarrerCameraScanAchat() {
             info.textContent = 'Lu : ' + code + ' · recherche…';
             arreterCameraScanAchat();                        // on coupe la caméra pour lire le résultat
             await lancerScanAchat();
-            document.getElementById('scan-achat-cout')?.focus();
+            document.getElementById('scan-achat-resultat')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             scanAchatPause = false;
         });
     } catch (e) {
@@ -624,6 +625,9 @@ async function demarrerCameraScanAchat() {
 }
 function arreterCameraScanAchat() {
     if (scanAchatLecteur) { try { scanAchatLecteur.reset(); } catch (e) {} scanAchatLecteur = null; }
+    // Coupe vraiment la caméra (voyant éteint), même si la bibliothèque a gardé le flux
+    const v = document.getElementById('scan-achat-video');
+    if (v && v.srcObject) { try { v.srcObject.getTracks().forEach(t => t.stop()); } catch (e) {} v.srcObject = null; }
     const zone = document.getElementById('scan-achat-camera'), btn = document.getElementById('scan-achat-camera-btn');
     if (zone) zone.style.display = 'none';
     if (btn) { btn.textContent = '📷 Caméra'; btn.setAttribute('aria-pressed', 'false'); }

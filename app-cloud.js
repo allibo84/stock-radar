@@ -470,7 +470,7 @@ function switchTab(tabName) {
     if (tabName === 'tresorerie' && typeof displayTresorerie === 'function') displayTresorerie();
     if (tabName === 'recuperer' && typeof displayRecuperer === 'function') displayRecuperer();
     if (tabName === 'fournitures') displayChargesAmazon();
-    if (typeof afficherAmazonPlus === 'function') afficherAmazonPlus(tabName);
+    if (typeof afficherAmazonPlus === 'function') afficherAmazonPlus(tabName, true);
     if (tabName === 'repricer' && typeof displayRepricer === 'function') displayRepricer();
     if (tabName === 'outils-export') loadSauvegardes();
 }
