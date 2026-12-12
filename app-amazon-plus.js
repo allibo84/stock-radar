@@ -456,6 +456,7 @@ function afficherScanAchat() {
                 </div>
             </header>
             <div class="scan-verdict" data-calc="verdict"></div>
+            ${p.vente === 'restreint' ? `<a class="scan-autorisation" target="_blank" rel="noopener" href="${escapeHtml(((p.vente_detail || []).find(x => /^https:\/\/sellercentral[.-]/.test(x.lien || '')) || {}).lien || 'https://sellercentral.amazon.fr/hz/approvalrequest/restrictions/approve?asin=' + encodeURIComponent(p.asin))}">🔓 Demander l'autorisation de vendre<small>${escapeHtml(((p.vente_detail || []).find(x => x.message) || {}).message || 'Ouvre la demande dans Seller Central')}</small></a>` : ''}
             ${chezVous}
             <div class="scan-rapide">
                 <div class="scan-rapide-prix">${[5, 10, 15, 20, 30, 50].map(v => `<button type="button" onclick="majCoutScan('${v}')">${v} €</button>`).join('')}<button type="button" data-calc="btnmax" onclick="mettrePrixMaxScan(${i})" title="Mettre le prix d'achat maximum pour le ROI visé">= max</button></div>
