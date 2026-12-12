@@ -404,7 +404,34 @@ function garderScan(i) {
     const b = document.querySelector(`.scan-sa[data-i="${i}"] .garder`); if (b) b.textContent = k >= 0 ? '☆ Garder' : '★ Gardé';
     toastInfo('Liste à acheter', k >= 0 ? 'Retiré de la liste' : 'Ajouté à la liste');
 }
-function rescannerMemo(code) { if (!document.getElementById('scan-achat')?.classList.contains('active')) switchTab('scan-achat'); const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat().then(() => document.getElementById('scan-achat-resultat')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } }
+// Fiche de scan avant achat dans un panneau à droite (on reste sur la page des résultats)
+let scanPanneauOrigine = null;
+function ouvrirScanPanneau(code, cout, tr) {
+    let pn = document.getElementById('scan-panneau');
+    if (!pn) {
+        pn = document.createElement('aside'); pn.id = 'scan-panneau'; pn.className = 'scan-panneau';
+        pn.innerHTML = '<div class="scan-panneau-tete"><strong>Scan avant achat</strong><button type="button" class="scan-panneau-x" onclick="fermerScanPanneau()" aria-label="Fermer">✕</button></div><div class="scan-panneau-corps"></div>';
+        document.body.appendChild(pn);
+    }
+    const z = document.getElementById('scan-achat-resultat'), corps = pn.querySelector('.scan-panneau-corps');
+    if (z && z.parentNode !== corps) { scanPanneauOrigine = { parent: z.parentNode, suivant: z.nextSibling }; corps.appendChild(z); z.style.maxWidth = 'none'; z.style.marginTop = '0'; }
+    document.querySelectorAll('.scan-lot-table tr.sel').forEach(r => r.classList.remove('sel')); tr?.classList.add('sel');
+    const inp = document.getElementById('scan-achat-code'), c = document.getElementById('scan-achat-cout'), t = document.getElementById('scan-achat-cout-type');
+    if (inp) inp.value = code;
+    scanRemise = 0; scanLot = {};
+    if (t) t.value = 'ttc';
+    if (c) { c.value = cout > 0 ? String(Math.round(cout * 100) / 100).replace('.', ',') : ''; c.dataset.auto = ''; }
+    pn.classList.add('ouvert'); document.body.classList.add('scan-panneau-ouvert');
+    return lancerScanAchat();
+}
+function fermerScanPanneau() {
+    const pn = document.getElementById('scan-panneau'), z = document.getElementById('scan-achat-resultat');
+    if (z && scanPanneauOrigine) { const { parent, suivant } = scanPanneauOrigine; if (suivant && suivant.parentNode === parent) parent.insertBefore(z, suivant); else parent.appendChild(z); z.style.maxWidth = '760px'; z.style.marginTop = '12px'; scanPanneauOrigine = null; }
+    pn?.classList.remove('ouvert'); document.body.classList.remove('scan-panneau-ouvert');
+    document.querySelectorAll('.scan-lot-table tr.sel').forEach(r => r.classList.remove('sel'));
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.getElementById('scan-panneau')?.classList.contains('ouvert')) fermerScanPanneau(); });
+function rescannerMemo(code) { if (document.getElementById('scan-panneau')?.classList.contains('ouvert')) fermerScanPanneau(); if (!document.getElementById('scan-achat')?.classList.contains('active')) switchTab('scan-achat'); const inp = document.getElementById('scan-achat-code'); if (inp) { inp.value = code; lancerScanAchat().then(() => document.getElementById('scan-achat-resultat')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } }
 function viderMemoScan(cle) { ecrireMemoScan(cle, [], cle === 'sr-scan-liste'); afficherMemoScan(); }
 function afficherMemoScan() {
     const z = document.getElementById('scan-achat-memo'); if (!z) return;
@@ -830,6 +857,7 @@ function afficherAmazonPlus(tab, entree = false) {
     if (tab === 'tva') mettre('tva-amazon', blocTvaAmazon());
     if (tab === 'recuperer') mettre('recuperer-auto', grandLivre?.auto ? `Pertes et dommages vérifiés automatiquement avec le grand livre Amazon (relevé du ${escapeHtml(grandLivre.auto)}) : plus besoin de le déposer.` : '');
     if (tab !== 'scan-achat' && typeof arreterCameraScanAchat === 'function' && scanAchatLecteur) arreterCameraScanAchat();
+    if (tab === 'scan-achat' && document.getElementById('scan-panneau')?.classList.contains('ouvert')) fermerScanPanneau();
     if (tab === 'scan-achat') { const r = document.getElementById('scan-achat-roi'); if (r && !r.value) r.value = roiCibleScan(); afficherMemoScan(); }
     // La caméra ne s'ouvre seule qu'en arrivant sur la page, pas quand les données se rechargent après un scan
     if (tab === 'scan-achat' && entree) setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches && !(typeof modePanneau === 'function' && modePanneau())) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
@@ -1098,10 +1126,10 @@ function afficherResultatsLot(duree) {
             <label><input type="checkbox" id="scan-lot-ok" ${seulOk ? 'checked' : ''} onchange="afficherResultatsLot()"> Masquer les ❌ et introuvables</label>
             <button type="button" class="scan-button export" onclick="exporterLot()">Exporter (Excel)</button>
             <button type="button" class="scan-button export" onclick="garderRentablesLot()">☆ Garder les ✅</button></div>
-        <div style="overflow-x:auto;"><table class="scan-sa-table scan-lot-table"><thead><tr><th class="lot-radar-h" title="Radar : gardez les produits qui vous intéressent"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg></th><th class="lot-prod">Produit</th><th>Achat TTC</th><th>Buy Box</th><th>Ventes / mois</th><th>Bénéf. / u</th><th>Prix max</th><th>Vendeurs</th></tr></thead><tbody>
+        <div style="overflow-x:auto;"><table class="scan-sa-table scan-lot-table"><thead><tr><th class="lot-radar-h" title="Radar : gardez les produits qui vous intéressent"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg></th><th class="lot-prod">Produit</th><th>Achat TTC</th><th>Buy Box</th><th>Ventes / mois</th><th>Bénéf. / u</th><th>Prix max</th><th>Vendeurs</th><th class="lot-scan-h">Scan</th></tr></thead><tbody>
         ${lignes.slice(0, 500).map(x => { const titre = escapeHtml((x.titre || 'Introuvable').slice(0, 90)), bb90 = x.keepa?.bb90;
             const garde = x.asin && gardesRadar.has(x.asin);
-            return `<tr class="v-${x.verdict}" onclick="rescannerMemo('${escapeHtml(x.asin || x.code)}')" title="Ouvrir la fiche complète">
+            return `<tr class="v-${x.verdict}" onclick="ouvrirScanPanneau('${escapeHtml(x.asin || x.code)}', ${isFinite(x.cout) ? x.cout : 0}, this)" title="Ouvrir la fiche de scan sur la droite">
             <td class="lot-radar-c">${x.asin ? `<button type="button" class="btn-radar${garde ? ' on' : ''}" onclick="event.stopPropagation();radarLot('${escapeHtml(x.asin)}',this)" title="${garde ? 'Gardé dans « À acheter » (cliquer pour retirer)' : 'Garder ce produit dans « À acheter »'}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg></button>` : ''}</td>
             <th class="lot-prod"><span class="scan-lot-titre">${ico[x.verdict]} ${x.asin ? `<a class="lien-amazon-lot" href="https://www.amazon.${PAYS_LOT_LIB[paysLot()][1]}/dp/${encodeURIComponent(x.asin)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Ouvrir la fiche sur Amazon">${titre} ↗</a>` : titre}</span><small>${escapeHtml(x.code)}${x.asin && x.asin !== x.code ? ' · ' + escapeHtml(x.asin) : ''}${x.nb_fiches > 1 ? ` · ${x.nb_fiches} fiches` : ''}</small>${x.variations ? `<small class="lot-var">⚠ ${x.nb_variations ? x.nb_variations + ' variantes' : 'produit à variations'}</small>` : ''}${x.raison ? `<small>${escapeHtml(x.raison)}</small>` : ''}</th>
             <td>${eur(x.cout)}${isFinite(x.dispo) ? `<small>dispo ${x.dispo}</small>` : ''}</td>
@@ -1109,7 +1137,8 @@ function afficherResultatsLot(duree) {
             <td>${x.ventes != null ? '<b>' + (x.keepa.mois ? x.ventes + '+' : '≈ ' + x.ventes) + '</b>' + (x.part != null ? `<small>≈ ${Math.round(x.part)} pour vous</small>` : '') : '—'}</td>
             <td>${x.calc ? `<b class="${x.calc.benef >= 0 ? 'pos' : 'neg'}">${x.calc.benef >= 0 ? '+' : ''}${eur(x.calc.benef)}</b><small>ROI ${pc(x.calc.roi)}</small>` : '—'}</td>
             <td>${x.calc ? eur(x.calc.coutMax) : '—'}</td>
-            <td>${x.nb_offres ?? '—'}${x.nb_fba != null ? `<small>${x.nb_fba} FBA${x.amazon ? ' + AMZ' : ''}</small>` : ''}</td></tr>`; }).join('')}
+            <td>${x.nb_offres ?? '—'}${x.nb_fba != null ? `<small>${x.nb_fba} FBA${x.amazon ? ' + AMZ' : ''}</small>` : ''}</td>
+            <td class="lot-scan-c"><button type="button" class="btn-scan-lot" onclick="event.stopPropagation();ouvrirScanPanneau('${escapeHtml(x.asin || x.code)}', ${isFinite(x.cout) ? x.cout : 0}, this.closest('tr'))" title="Scan avant achat : ouvrir la fiche sur la droite">🔍 Scan</button></td></tr>`; }).join('')}
         </tbody></table></div>${lignes.length > 500 ? `<p class="kpi-sous">500 premières lignes affichées sur ${lignes.length} : l'export Excel les contient toutes.</p>` : ''}`;
 }
 function exporterLot() {
