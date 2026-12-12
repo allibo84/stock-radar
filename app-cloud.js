@@ -940,7 +940,7 @@ function displayAchats() {
                 : `<span class="pill pill-warn">En attente</span><button type="button" class="btn-recep" onclick="toggleRecu(${a.id},true)">Réceptionner</button>`;
         const actions = `<button type="button" class="ico-btn ico-dup" onclick="duplicateAchat(${a.id})" title="Dupliquer" aria-label="Dupliquer l'achat"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg></button>`
             + ((a.asin || a.ean) ? `<button type="button" class="ico-btn ico-sas" onclick="openSellerAmp('${escapeHtml(a.asin || a.ean)}')" title="Analyser sur SellerAmp" aria-label="Analyser sur SellerAmp"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L5 14h6l-1 8 8-12h-6z"/></svg></button>` : '')
-            + (a.asin ? `<button type="button" class="ico-btn ico-sc" onclick="openSellerCentral('${escapeHtml(a.asin)}')" title="Ajouter l'offre sur Amazon Seller Central" aria-label="Ajouter l'offre sur Amazon Seller Central"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>` : '')
+            + ((a.asin || a.ean) ? `<button type="button" class="ico-btn ico-sc" onclick="openSellerCentral('${escapeHtml(a.asin || '')}','${escapeHtml(a.ean || '')}')" title="${a.asin ? "Créer l'offre sur Amazon (Seller Central)" : "Chercher ou créer la fiche sur Amazon (Seller Central, par EAN)"}" aria-label="Créer l'offre sur Amazon Seller Central"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>` : '')
             + `<button type="button" class="ico-btn ico-del" onclick="deleteAchat(${a.id})" title="Supprimer" aria-label="Supprimer l'achat"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>`;
         h += `<tr onclick="editAchat(${a.id})">
             <td style="white-space:nowrap;" data-l="Acheté le">${d}</td>
@@ -3984,8 +3984,9 @@ function openSellerAmp(code) {
     window.open('https://sas.selleramp.com/sas/lookup?search_term=' + encodeURIComponent(code), '_blank');
 }
 
-function openSellerCentral(asin) {
-    if (!asin) return toastError('ASIN manquant', "Renseignez l'ASIN de l'achat pour créer l'offre Amazon.");
+function openSellerCentral(asin, ean) {
+    if (!asin && ean) return window.open('https://sellercentral.amazon.fr/product-search/search?q=' + encodeURIComponent(ean), '_blank');
+    if (!asin) return toastError('ASIN et EAN manquants', "Renseignez l'ASIN ou l'EAN de l'achat pour créer l'offre Amazon.");
     window.open('https://sellercentral.amazon.fr/abis/listing/syh/offer?_encoding=UTF8&mons_sel_best_mkid=amzn1.mp.o.A13V1IB3VIYZZH&ld=AMZUDP&coliid=&asin=' + encodeURIComponent(asin) + '&colid=&qid=&sr=#offer', '_blank');
 }
 
