@@ -422,7 +422,7 @@ function afficherAmazonPlus(tab) {
     if (tab === 'recuperer') mettre('recuperer-auto', grandLivre?.auto ? `Pertes et dommages vérifiés automatiquement avec le grand livre Amazon (relevé du ${escapeHtml(grandLivre.auto)}) : plus besoin de le déposer.` : '');
     if (tab !== 'scan-achat' && typeof arreterCameraScanAchat === 'function') arreterCameraScanAchat();
     if (tab === 'scan-achat') { const r = document.getElementById('scan-achat-roi'); if (r && !r.value) r.value = roiCibleScan(); }
-    if (tab === 'scan-achat') setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
+    if (tab === 'scan-achat') setTimeout(() => { if (window.matchMedia('(max-width: 768px)').matches && !(typeof modePanneau === 'function' && modePanneau())) demarrerCameraScanAchat(); else document.getElementById('scan-achat-code')?.focus(); }, 80);
 }
 // Virement échoué → alerte dans « À faire »
 // Un virement échoué est reporté par Amazon en solde de départ de la période suivante (même devise) :

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Stock Radar – Scan</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f3f4f6; font-family: system-ui, sans-serif; }
+  #barre { display: flex; gap: 6px; padding: 6px; background: #2d5a27; }
+  #barre input { flex: 1; min-width: 0; border: 0; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+  #barre button { border: 0; border-radius: 8px; padding: 8px 12px; background: #fff; color: #2d5a27; font-weight: 600; cursor: pointer; }
+  #page { font-size: 12px; color: #e5e7eb; padding: 0 8px 6px; background: #2d5a27; min-height: 14px; }
+  iframe { display: block; width: 100%; height: calc(100% - 70px); border: 0; background: #fff; }
+</style>
+</head>
+<body>
+  <form id="barre"><input id="code" placeholder="EAN, UPC ou ASIN" autocomplete="off"><button type="submit">Scanner</button></form>
+  <div id="page"></div>
+  <iframe id="sr" src="https://allibo84.github.io/stock-radar/?panneau=scan" allow="clipboard-write"></iframe>
+  <script src="panneau.js"></script>
+</body>
+</html>

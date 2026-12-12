@@ -112,7 +112,32 @@ async function loadAllData() {
     document.getElementById('main-content').style.display = 'block';
     updateDashboard();
     setupRealtimeSync();
+    // Ouvert dans le panneau de l'extension Chrome : uniquement le scan, sans appliquer les synchros (l'onglet principal s'en charge)
+    if (modePanneau()) { demarrerModePanneau(); return; }
     if (typeof appliquerSynchroServeur === 'function') setTimeout(appliquerSynchroServeur, 3000);
+}
+
+// ───────── Mode panneau : Stock Radar dans le panneau latéral de l'extension Chrome ─────────
+function modePanneau() { return new URLSearchParams(location.search).get('panneau') === 'scan'; }
+function scannerDepuisPanneau(code) {
+    code = String(code || '').trim(); if (!code) return;
+    switchTab('scan-achat');
+    const inp = document.getElementById('scan-achat-code'); if (!inp) return;
+    if (inp.value === code && typeof scanResultat !== 'undefined' && scanResultat && scanResultat.code === code.toUpperCase()) return;
+    inp.value = code;
+    if (typeof lancerScanAchat === 'function') lancerScanAchat();
+}
+function demarrerModePanneau() {
+    document.body.classList.add('mode-panneau');
+    switchTab('scan-achat');
+    const code = new URLSearchParams(location.search).get('code');
+    if (code) scannerDepuisPanneau(code);
+    // L'extension envoie l'ASIN de la page Amazon ouverte, ou un code sélectionné
+    window.addEventListener('message', (e) => {
+        if (!/^chrome-extension:\/\//.test(e.origin)) return;
+        if (e.data && e.data.type === 'SR_SCAN') scannerDepuisPanneau(e.data.code);
+    });
+    try { window.parent.postMessage({ type: 'SR_PANNEAU_PRET' }, '*'); } catch (e) { /* hors extension */ }
 }
 
 // Lit une table en entier, par pages de 1000 : Supabase plafonne chaque requête à

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Stock Radar – Scan",
+  "version": "1.0.0",
+  "description": "Le scan avant achat de Stock Radar dans un panneau à côté d'Amazon : rentabilité, prix max, Buy Box, Keepa, droit de vendre.",
+  "icons": { "48": "icone-48.png", "128": "icone-128.png" },
+  "action": { "default_title": "Stock Radar – Scan" },
+  "side_panel": { "default_path": "panneau.html" },
+  "permissions": ["sidePanel", "contextMenus", "tabs"],
+  "host_permissions": [
+    "https://www.amazon.fr/*", "https://www.amazon.de/*", "https://www.amazon.es/*", "https://www.amazon.it/*",
+    "https://www.amazon.co.uk/*", "https://www.amazon.nl/*", "https://www.amazon.com.be/*"
+  ],
+  "background": { "service_worker": "fond.js" }
+}
