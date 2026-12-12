@@ -18,7 +18,7 @@ const ICONES_MENU = {
 };
 const MENU_SECTIONS = [
     { id: 'pilotage', titre: 'Pilotage', pages: [['dashboard', 'Tableau de bord'], ['decisions', 'Décisions'], ['sante', 'Santé des données']] },
-    { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
+    { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['classement', 'Meilleurs produits'], ['reachat', 'Estimateur de réachat'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
     { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
     { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['scan-achat', 'Scan avant achat'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
     { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },
@@ -83,7 +83,8 @@ const NOUVEAUTES_SR = [
         'Alertes sur le téléphone si des ventes attendent, si Amazon ne répond plus ou si le repricer s\'arrête',
         'Import des ventes par le serveur en essai à blanc : il compare son calcul à celui de l\'application avant de prendre le relais',
         'Port offert par Amazon plus compté dans le chiffre d\'affaires',
-        'Page Ventes : huit compteurs sur 30 jours avec la tendance contre les 30 jours d\'avant']],
+        'Page Ventes : huit compteurs sur 30 jours avec la tendance contre les 30 jours d\'avant',
+        'Estimateur de réachat : vitesse de vente sur 90 jours dans tous les pays, quantité à racheter pour 7, 15 ou 30 jours, et pays où chaque produit se vend le plus']],
     ['Stock, frais et argent', [
         'Stock : prix de revente à la Buy Box, bénéfice par unité et bénéfice prévu sur tout le stock, produits à perte montrés à part',
         'Frais Amazon complets, même pour un produit jamais vendu',

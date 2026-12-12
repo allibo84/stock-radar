@@ -1488,6 +1488,11 @@
         .rep-forces input { width: 62px; text-align: right; border: 1px solid var(--border-color, #d1d5db); border-radius: 6px; padding: 3px 5px; margin-left: 3px; background: var(--card-bg); color: inherit; font-size: 13px; }
         .rep-mini-int { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
         tr.rep-coupe { opacity: .55; }
+        .reachat-pays { font-size: 12px; min-width: 170px; }
+        .reachat-barre { display: flex; height: 6px; border-radius: 3px; overflow: hidden; gap: 1px; margin-top: 4px; background: var(--border-color, #e5e7eb); }
+        .reachat-barre i { min-width: 2px; } .reachat-barre .c0 { background: #16a34a; } .reachat-barre .c1 { background: #2563eb; } .reachat-barre .c2 { background: #f59e0b; } .reachat-barre .c3 { background: #7c3aed; } .reachat-barre .c4 { background: #94a3b8; }
+        .reachat-global { margin-top: 10px; font-size: 13px; } .reachat-global span { opacity: .7; margin-right: 6px; }
+        .reachat-qte { display: inline-block; min-width: 34px; padding: 2px 8px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 15px; }
         .rep-titre-vue { margin: 0 0 12px; font-size: 17px; }
         .rep-onglets { display: flex; gap: 4px; margin-bottom: 14px; border-bottom: 2px solid var(--border-color, #e5e7eb); overflow-x: auto; }
         .rep-onglets button { flex: none; padding: 10px 16px; border: 0; background: none; color: var(--text-2, #64748b); font-size: 14px; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; }
@@ -2522,6 +2527,12 @@
                     <div id="anciennete-container"></div>
                 </div>
 
+                <!-- ══════ ESTIMATEUR DE RÉACHAT ══════ -->
+                <div id="reachat" class="tab-content">
+                    <div class="section-header"><div><h2>Estimateur de réachat</h2><div class="resume-ligne">À quelle vitesse chaque produit se vend, combien en racheter, et dans quel pays il se vend le plus.</div></div></div>
+                    <div id="reachat-container"></div>
+                </div>
+
                 <!-- ══════ CHANGEMENTS DE FRAIS AMAZON ══════ -->
                 <div id="frais-changes" class="tab-content">
                     <div class="section-header"><div><h2>Changements de frais Amazon</h2><div class="resume-ligne">Les produits dont les frais Amazon ont bougé d'une vente à l'autre, pays par pays.</div></div></div>
@@ -3151,11 +3162,12 @@
     <script src="app-images.js?v=20261208-2"></script>
     <script src="app-accueil.js?v=20261209-1"></script>
     <script src="app-stock-fiches.js?v=20261212-9"></script>
-    <script src="app-menu.js?v=20261212-4"></script>
+    <script src="app-menu.js?v=20261212-5"></script>
     <script src="app-etiquettes.js?v=20261208-2"></script>
     <script src="app-amazon-plus.js?v=20261212-13"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
-    <script src="app-repricer.js?v=20261212-12"></script>
+    <script src="app-reachat.js?v=20261212-1"></script>
+    <script src="app-repricer.js?v=20261212-13"></script>
     <script src="auth.js?v=20261209-3"></script>
     <script>
         if ("serviceWorker" in navigator) {

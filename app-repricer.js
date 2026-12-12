@@ -942,7 +942,7 @@ const REP_VUES = { 'repricer': 'bord', 'repricer-suivi': 'suivi', 'repricer-regl
 (function () {
     const ouvrir = switchTab;
     switchTab = function (tab, ...reste) {
-        if (!REP_VUES[tab]) { const r0 = ouvrir.call(this, tab, ...reste); try { if (tab === 'frais-changes') afficherChangementsFrais().catch(e => console.warn(e)); if (tab === 'ventes') afficherTendancesVentes(); } catch (e) { console.warn(e); } return r0; }
+        if (!REP_VUES[tab]) { const r0 = ouvrir.call(this, tab, ...reste); try { if (tab === 'frais-changes') afficherChangementsFrais().catch(e => console.warn(e)); if (tab === 'ventes') afficherTendancesVentes(); if (tab === 'reachat' && typeof afficherReachat === 'function') afficherReachat(); } catch (e) { console.warn(e); } return r0; }
         repOnglet = REP_VUES[tab];
         const r = ouvrir.call(this, 'repricer', ...reste);
         if (typeof majMenuActif === 'function') majMenuActif(tab);
