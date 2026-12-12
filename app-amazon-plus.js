@@ -498,7 +498,7 @@ function afficherScanAchat() {
             ${h ? `<details class="scan-sa-bloc"><summary>Classement et prix · 30 / 90 / 180 j</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Actuel</th><th>30 j</th><th>90 j</th><th>180 j</th></tr></thead><tbody>
                 ${ligneHisto('BSR', h.rang, v => nf(Math.round(v)))}${ligneHisto('Buy Box', h.buybox, eur)}${ligneHisto('Amazon', h.amazon, eur)}${ligneHisto('FBA', h.fba, eur)}${ligneHisto('FBM', h.fbm, eur)}${ligneHisto('Vendeurs', h.vendeurs, nf)}
                 ${k.baisses30 != null || k.baisses90 != null ? `<tr><th>Baisses BSR</th><td>—</td><td>${nf(k.baisses30)}</td><td>${nf(k.baisses90)}</td><td>${nf(k.baisses180)}</td></tr>` : ''}</tbody></table></div></details>` : ''}
-            <details class="scan-sa-bloc"><summary>Autres pays</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Buy Box</th><th>Vendeurs</th><th>Frais</th><th>Bénéfice</th><th>ROI</th></tr></thead><tbody data-calc="pays"></tbody></table></div></details>
+            <details class="scan-sa-bloc"><summary>Autres pays</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Buy Box</th><th>Vendeurs</th><th>Frais</th><th>Bénéfice</th><th>ROI</th><th title="Bénéfice ÷ prix de vente. Rouge sous 12 %">Marge</th></tr></thead><tbody data-calc="pays"></tbody></table></div></details>
             ${alertes.length || (p.vente_detail || []).some(x => x.message) || ta ? `<details class="scan-sa-bloc"><summary>Détails du produit</summary><div class="scan-details">
                 ${alertes.map(a => `<div>⚠ ${escapeHtml(a.texte)}</div>`).join('')}
                 ${(p.vente_detail || []).filter(x => x.message).map(x => `<div>${escapeHtml(x.message)}${x.lien ? ` · <a href="${escapeHtml(x.lien)}" target="_blank" rel="noopener">demander l'autorisation</a>` : ''}</div>`).join('')}
@@ -606,10 +606,10 @@ function majCalculsScan() {
         el.querySelector('.scan-verdict').className = 'scan-verdict ' + v;
         // Autres pays
         set('pays', Object.keys(PAYS_SCAN_NOMS).map(cp => {
-            const x = (p.pays || {})[cp]; if (!x) return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td colspan="5" class="kpi-sous">pas d'offre</td></tr>`;
+            const x = (p.pays || {})[cp]; if (!x) return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td colspan="6" class="kpi-sous">pas d'offre</td></tr>`;
             const r = calculScan(p, cp, x.buybox || x.prix_min_fba, cout);
             return `<tr><th>${PAYS_SCAN_NOMS[cp]}</th><td>${eur(x.buybox || x.prix_min_fba)}</td><td>${x.nb_offres ?? '—'}${x.amazon ? ' <small>+AMZ</small>' : ''}</td><td>${r ? eur(r.frais) : '—'}</td>
-                <td>${r && avecCout ? `<strong style="color:${r.benef >= 0 ? 'var(--success)' : 'var(--danger)'}">${r.benef >= 0 ? '+' : ''}${eur(r.benef)}</strong>` : '—'}</td><td>${r && avecCout ? pc(r.roi) : '—'}</td></tr>`;
+                <td>${r && avecCout ? `<strong style="color:${r.benef >= 0 ? 'var(--success)' : 'var(--danger)'}">${r.benef >= 0 ? '+' : ''}${eur(r.benef)}</strong>` : '—'}</td><td>${r && avecCout ? pc(r.roi) : '—'}</td><td>${r && avecCout ? `<strong style="color:${r.marge < 0.12 ? 'var(--danger)' : 'var(--success)'}">${pc(r.marge)}</strong>` : '—'}</td></tr>`;
         }).join(''));
     });
 }
