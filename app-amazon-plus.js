@@ -408,16 +408,16 @@ function afficherScanAchat() {
                 <div class="${p.rang && p.rang < 50000 ? 'ok' : ''}"><b>BSR</b><span>${p.rang ? nf(p.rang) : '—'}</span></div>
                 <div class="info"><b>Ventes est.</b><span>${ventesM != null ? (k.mois ? nf(k.mois) + '+' : '≈ ' + nf(ventesM)) + '/mois' : '—'}</span></div>
                 <div class="info"><b>Prix max</b><span data-calc="coutmax">—</span><small>ROI ${roiCibleScan()} %</small></div>
-                <div class="c2 saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="majCoutScan(this.value)" aria-label="Prix d'achat">
+                <div class="saisie"><b>Prix d'achat</b><span><input type="text" inputmode="decimal" class="scan-sa-cout" placeholder="0,00" value="${escapeHtml(document.getElementById('scan-achat-cout')?.value || '')}" oninput="majCoutScan(this.value)" aria-label="Prix d'achat">
                     <select onchange="majCoutTypeScan(this.value)" aria-label="TTC ou HT"><option value="ttc">TTC</option><option value="ht"${document.getElementById('scan-achat-cout-type')?.value === 'ht' ? ' selected' : ''}>HT</option></select></span></div>
-                <div class="c2 saisie"><b>Prix de vente</b><span><input type="text" inputmode="decimal" value="${prixVenteScan(p) ? String(prixVenteScan(p).toFixed(2)).replace('.', ',') : ''}" oninput="majPrixScan(${i}, this.value)" aria-label="Prix de vente"></span></div>
-                <div class="c2 saisie"><b>Quantité</b><span><input type="text" inputmode="numeric" value="${qteScan(p)}" oninput="majQteScan(${i}, this.value)" aria-label="Quantité" style="max-width:70px;"></span><small data-calc="qteconseil"></small></div>
+                <div class="saisie"><b>Prix de vente</b><span><input type="text" inputmode="decimal" value="${prixVenteScan(p) ? String(prixVenteScan(p).toFixed(2)).replace('.', ',') : ''}" oninput="majPrixScan(${i}, this.value)" aria-label="Prix de vente"></span></div>
+                <div class="saisie"><b>Quantité</b><span><input type="text" inputmode="numeric" value="${qteScan(p)}" oninput="majQteScan(${i}, this.value)" aria-label="Quantité" style="max-width:70px;"></span><small data-calc="qteconseil"></small></div>
                 <div data-zone="benef"><b>Bénéfice / u</b><span data-calc="benef">—</span></div>
                 <div data-zone="marge"><b>Marge</b><span data-calc="marge">—</span></div>
                 <div data-zone="roi"><b>ROI</b><span data-calc="roi">—</span></div>
-                <div data-zone="total" class="c2"><b>Bénéfice total</b><span data-calc="total">—</span><small data-calc="immo"></small></div>
-                <div class="c2 info"><b>Écoulement</b><span data-calc="ecoul">—</span><small data-calc="ecoulsous"></small></div>
-                <div class="c2 info"><b>Seuil</b><span data-calc="seuil">—</span><small data-calc="detail"></small></div>
+                <div data-zone="total"><b>Bénéfice total</b><span data-calc="total">—</span><small data-calc="immo"></small></div>
+                <div class="info"><b>Écoulement</b><span data-calc="ecoul">—</span><small data-calc="ecoulsous"></small></div>
+                <div class="info"><b>Seuil</b><span data-calc="seuil">—</span><small data-calc="detail"></small></div>
             </div>
             <details class="scan-sa-bloc" data-calc-open="risques"><summary>Risques <span data-calc="risquesresume"></span></summary><ul class="scan-risques" data-calc="risques"></ul></details>
             <details class="scan-sa-bloc" open><summary>Offres en France · ${nf(p.nb_offres)} vendeur(s) dont ${nf(p.nb_fba)} FBA${p.deja_vendeur ? ' · <strong>vous le vendez déjà</strong>' : ''}</summary>
@@ -450,7 +450,7 @@ function majCalculsScan() {
         const k = p.keepa || {}, h = k.histo || {}, fr = (p.pays || {}).FR || {};
         const c = calculScan(p, 'FR', prixVenteScan(p), cout);
         const set = (key, v) => { const x = el.querySelector(`[data-calc="${key}"]`); if (x) x.innerHTML = v; };
-        const zone = (key, cls) => { const x = el.querySelector(`[data-zone="${key}"]`); if (x) x.className = cls + (key === 'total' ? ' c2' : ''); };
+        const zone = (key, cls) => { const x = el.querySelector(`[data-zone="${key}"]`); if (x) x.className = cls; };
         const q = qteScan(p), avecCout = cout > 0;
         const cv = chezVousScan(p, d.code), part = partMoisScan(p), ta = tailleScan(p.colis);
         // Écoulement : votre stock + en route + la quantité envisagée, à votre part du marché
@@ -477,22 +477,22 @@ function majCalculsScan() {
         }
         // Risques
         const risques = [];   // [niveau 0 info / 1 attention / 2 danger, texte]
-        if (jours != null) risques.push([jours > 120 ? 2 : jours > 60 ? 1 : 0, `Écoulement de ${aEcouler} u. en ≈ ${jours} jours${conseil != null ? ` · quantité conseillée ≈ ${conseil} (45 jours de ventes)` : ''}`]);
+        if (jours != null) risques.push([jours > 120 ? 2 : jours > 60 ? 1 : 0, `Écoulement de ${aEcouler} u. en ≈ ${jours} jours${conseil != null ? ` · quantité conseillée ≈ ${conseil} (45 jours de ventes)` : ''}`, `écoulement ≈ ${jours} j`]);
         const stockMois = ta ? stockageMoisScan(ta.vol) : null;
-        if (stockMois && jours != null) { const cu = stockMois * Math.max(1, jours / 2 / 30); risques.push([c && c.benef > 0 && cu > c.benef * 0.25 ? 1 : 0, `Stockage FBA ≈ ${eur(stockMois)}/u par mois, ≈ ${eur(cu)}/u le temps de tout vendre (${ta.cat.toLowerCase()})`]); }
+        if (stockMois && jours != null) { const cu = stockMois * Math.max(1, jours / 2 / 30); risques.push([c && c.benef > 0 && cu > c.benef * 0.25 ? 1 : 0, `Stockage FBA ≈ ${eur(stockMois)}/u par mois, ≈ ${eur(cu)}/u le temps de tout vendre (${ta.cat.toLowerCase()})`, 'stockage coûteux']); }
         const vNow = (h.vendeurs || [])[0], v90 = (h.vendeurs || [])[2];
-        if (vNow != null && v90 != null && v90 > 0 && vNow >= v90 * 1.5 && vNow - v90 >= 2) risques.push([1, `Vendeurs en hausse : ${vNow} aujourd'hui contre ${Math.round(v90)} en moyenne sur 90 j`]);
+        if (vNow != null && v90 != null && v90 > 0 && vNow >= v90 * 1.5 && vNow - v90 >= 2) risques.push([1, `Vendeurs en hausse : ${vNow} aujourd'hui contre ${Math.round(v90)} en moyenne sur 90 j`, 'vendeurs en hausse']);
         const bbNow = (h.buybox || [])[0] ?? p.buybox, bb30 = (h.buybox || [])[1];
-        if (bbNow && bb30 && bbNow < bb30 * 0.9) risques.push([1, `Buy Box en baisse : ${eur(bbNow)} contre ${eur(bb30)} en moyenne sur 30 j`]);
-        if (bbNow && bb30 && bbNow > bb30 * 1.15) risques.push([1, `Buy Box au-dessus de sa moyenne : ${eur(bbNow)} contre ${eur(bb30)} sur 30 j (risque de retomber)`]);
-        if (fr.buybox_amazon) risques.push([2, 'Amazon détient la Buy Box']);
-        else if (k.amazon_presence90 != null && k.amazon_presence90 > 0) risques.push([k.amazon_presence90 >= 50 ? 2 : 1, `Amazon présent ${Math.round(k.amazon_presence90)} % du temps sur 90 j${k.amazon_bb90 != null ? `, Buy Box Amazon ${Math.round(k.amazon_bb90)} % du temps` : ''}`]);
-        else if (fr.amazon) risques.push([1, 'Amazon vend ce produit']);
-        if (k.bb_min90 && avecCout && k.bb_min90 < prixVenteScan(p) - 0.01) { const r = calculScan(p, 'FR', k.bb_min90, cout); if (r) risques.push([r.benef < 0 ? 2 : r.roi < roiCible ? 1 : 0, `Si la Buy Box retombe à son plus bas des 90 j (${eur(k.bb_min90)}) : ${r.benef >= 0 ? '+' : ''}${eur(r.benef)}/u, ROI ${pc(r.roi)}`]); }
-        if (cv.tauxRetour > 0.05) risques.push([cv.tauxRetour > 0.1 ? 2 : 1, `Taux de retour chez vous : ${Math.round(cv.tauxRetour * 100)} % (${cv.uRet} sur ${cv.uTout} vendus)`]);
-        if (cv.enRoute) risques.push([1, `${cv.enRoute} u. déjà achetée(s), pas encore reçue(s)`]);
-        if (p.vente === 'restreint') risques.push([2, 'Vente soumise à autorisation (voir Détails du produit)']);
-        (p.alertes || []).filter(a => a.code === 'dangereux').forEach(a => risques.push([2, a.texte]));
+        if (bbNow && bb30 && bbNow < bb30 * 0.9) risques.push([1, `Buy Box en baisse : ${eur(bbNow)} contre ${eur(bb30)} en moyenne sur 30 j`, 'Buy Box en baisse']);
+        if (bbNow && bb30 && bbNow > bb30 * 1.15) risques.push([1, `Buy Box au-dessus de sa moyenne : ${eur(bbNow)} contre ${eur(bb30)} sur 30 j (risque de retomber)`, 'Buy Box haute']);
+        if (fr.buybox_amazon) risques.push([2, 'Amazon détient la Buy Box', 'Amazon a la Buy Box']);
+        else if (k.amazon_presence90 != null && k.amazon_presence90 > 0) risques.push([k.amazon_presence90 >= 50 ? 2 : 1, `Amazon présent ${Math.round(k.amazon_presence90)} % du temps sur 90 j${k.amazon_bb90 != null ? `, Buy Box Amazon ${Math.round(k.amazon_bb90)} % du temps` : ''}`, `Amazon présent ${Math.round(k.amazon_presence90)} %`]);
+        else if (fr.amazon) risques.push([1, 'Amazon vend ce produit', 'Amazon vend']);
+        if (k.bb_min90 && avecCout && k.bb_min90 < prixVenteScan(p) - 0.01) { const r = calculScan(p, 'FR', k.bb_min90, cout); if (r) risques.push([r.benef < 0 ? 2 : r.roi < roiCible ? 1 : 0, `Si la Buy Box retombe à son plus bas des 90 j (${eur(k.bb_min90)}) : ${r.benef >= 0 ? '+' : ''}${eur(r.benef)}/u, ROI ${pc(r.roi)}`, r.benef < 0 ? `à perte si Buy Box à ${eur(k.bb_min90)}` : `ROI ${pc(r.roi)} au plus bas`]); }
+        if (cv.tauxRetour > 0.05) risques.push([cv.tauxRetour > 0.1 ? 2 : 1, `Taux de retour chez vous : ${Math.round(cv.tauxRetour * 100)} % (${cv.uRet} sur ${cv.uTout} vendus)`, `retours ${Math.round(cv.tauxRetour * 100)} %`]);
+        if (cv.enRoute) risques.push([1, `${cv.enRoute} u. déjà achetée(s), pas encore reçue(s)`, `${cv.enRoute} déjà en route`]);
+        if (p.vente === 'restreint') risques.push([2, 'Vente soumise à autorisation (voir Détails du produit)', 'autorisation nécessaire']);
+        (p.alertes || []).filter(a => a.code === 'dangereux').forEach(a => risques.push([2, a.texte, 'marchandise dangereuse']));
         risques.sort((x, y) => y[0] - x[0]);
         const ico = ['ℹ️', '⚠️', '⛔'];
         set('risques', risques.length ? risques.map(r => `<li class="n${r[0]}">${ico[r[0]]} ${r[1]}</li>`).join('') : '<li>Aucun risque particulier repéré.</li>');
@@ -510,7 +510,7 @@ function majCalculsScan() {
             v = c.roi >= roiCible ? 'ok' : 'alerte';
             raisons.push(`ROI ${pc(c.roi)} · +${eur(c.benef)}/u`);
             if (risques.some(r => r[0] === 2)) v = 'alerte';
-            risques.filter(r => r[0] > 0).slice(0, 2).forEach(r => raisons.push(r[1].split(' : ')[0].split(' (')[0].toLowerCase()));
+            risques.filter(r => r[0] > 0).slice(0, 2).forEach(r => raisons.push(r[2] || r[1]));
         }
         const titres = { ok: '✅ Acheter', alerte: '⚠️ À surveiller', ko: '❌ Non', neutre: '🔎 À compléter' };
         set('verdict', `<strong>${titres[v]}</strong><span>${raisons.join(' · ')}</span>`);
