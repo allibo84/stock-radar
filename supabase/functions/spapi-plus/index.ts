@@ -332,7 +332,7 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
   let bornesEssai: any[] = [];
   const affFR = code === 'FR' ? affect : new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${FR}`)).map((x: any) => [x.asin, x]));
   if (code !== 'FR') {
-    try { bornesEssai = (await bornesPays(t, code, affFR, affect, offres, essai, Math.max(0, Number(reg?.pays?.supplement) || 0))).map((x: any) => ({ asin: x.asin, plancher_fr: Number(affFR.get(x.asin)?.plancher), plancher: x.plancher, plafond_fr: affFR.get(x.asin)?.plafond, plafond: x.plafond })); } catch (e) { bornesEssai = [{ erreur: (e as Error).message.slice(0, 200) }]; }
+    try { bornesEssai = (await bornesPays(t, code, affFR, affect, offres, essai, Math.max(0, Number(reg?.pays?.supplement) || 0), reg?.pays?.paneu === true)).map((x: any) => ({ asin: x.asin, plancher_fr: Number(affFR.get(x.asin)?.plancher), plancher: x.plancher, plafond_fr: affFR.get(x.asin)?.plafond, plafond: x.plafond, frais_fba_fr: x.fba_fr, frais_fba_pays: x.fba_pays })); } catch (e) { bornesEssai = [{ erreur: (e as Error).message.slice(0, 200) }]; }
     affect = new Map<string, any>((await sbTout(`repricer_produits?select=*&user_id=eq.${u}&marketplace=eq.${M}`)).map((x: any) => [x.asin, x]));
   }
   const skus = await sbTout(`etiquettes_fba?select=sku,asin,etat&user_id=eq.${u}`);
@@ -426,7 +426,7 @@ async function repricerPays(t: string, essai: boolean, code: string, reg: any) {
 
 // Plancher et maximum d'un pays, calculés par le serveur à partir de ceux de la France :
 // même gain net qu'au plancher français, avec la TVA, les frais Amazon et la devise du pays.
-async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff: Map<string, any>, offres: any[], essai: boolean, supplement = 0) {
+async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff: Map<string, any>, offres: any[], essai: boolean, supplement = 0, panEu = false) {
   const u = compte().user, P = PAYS[code], tFR = PAYS.FR.tva / 100, tM = P.tva / 100;
   const k = await tauxDevise(P.devise);
   const regM = (await sbTout(`repricer_reglages?select=maj&user_id=eq.${u}`))[0], depuisReglage = regM?.maj ? new Date(regM.maj).getTime() : 0;
@@ -435,12 +435,13 @@ async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff:
     if (!f || !(Number(f.plancher) > 0) || !f.bornes_maj) return false;
     return !a || !a.bornes_maj || new Date(a.bornes_maj).getTime() < Math.max(new Date(f.bornes_maj).getTime(), depuisReglage) || Date.now() - new Date(a.bornes_maj).getTime() > 6 * 864e5;
   }).slice(0, 20);
-  const lignes: any[] = [];
+  const lignes: any[] = [], fraisVus: any[] = [];
   for (let i = 0; i < aFaire.length; i += 10) {
     const tr = aFaire.slice(i, i + 10);
     const corps = tr.flatMap((asin, n) => {
       const pFR = Number(affFR.get(asin).plancher), pM = Math.round(pFR / (1 + tFR) * (1 + tM) * k * 100) / 100;
-      return [[FR, 'EUR', pFR, 'f' + n], [P.m, P.devise, pM, 'm' + n]].map(([m, dev, prix, id]) => ({ IdType: 'ASIN', IdValue: asin, FeesEstimateRequest: { MarketplaceId: m, IsAmazonFulfilled: true, Identifier: id, PriceToEstimateFees: { ListingPrice: { CurrencyCode: dev, Amount: prix } } } }));
+      // Sans programme pan-européen, le colis part de France : on demande à Amazon ses frais d'expédition transfrontalière (EFN)
+      return [[FR, 'EUR', pFR, 'f' + n], [P.m, P.devise, pM, 'm' + n]].map(([m, dev, prix, id]) => ({ IdType: 'ASIN', IdValue: asin, FeesEstimateRequest: { MarketplaceId: m, IsAmazonFulfilled: true, Identifier: id, PriceToEstimateFees: { ListingPrice: { CurrencyCode: dev, Amount: prix } }, ...(m !== FR && !panEu ? { OptionalFulfillmentProgram: 'FBA_EFN' } : {}) } }));
     });
     const f = await sp(t, '/products/fees/v0/feesEstimate', { method: 'POST', body: JSON.stringify(corps) });
     const lire = (r: any) => {
@@ -460,12 +461,13 @@ async function bornesPays(t: string, code: string, affFR: Map<string, any>, aff:
       const plancherEur = Math.max((net + eM.fba / k) / den, pEssai) + supplement;
       const plancher = Math.ceil(plancherEur * k * 100) / 100;
       const plafond = Number(fr.plafond) > 0 ? Math.round(plancher * Number(fr.plafond) / pFR * 100) / 100 : null;
+      fraisVus.push({ asin, fba_fr: eFR.fba, fba_pays: Math.round(eM.fba / k * 100) / 100 });
       lignes.push({ user_id: u, asin, marketplace: P.m, plancher, plafond, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
     });
     if (i + 10 < aFaire.length) await pause(1200);
   }
   if (lignes.length && !essai) await sbEcrire('POST', 'repricer_produits?on_conflict=user_id,asin,marketplace', lignes, 'resolution=merge-duplicates,return=minimal');
-  return lignes;
+  return lignes.map(x => ({ ...x, ...(fraisVus.find(f => f.asin === x.asin) || {}) }));
 }
 
 // Repricer : la France d'abord, puis chaque pays activé dans les réglages (éteints par défaut)
