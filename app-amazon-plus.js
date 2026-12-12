@@ -484,7 +484,7 @@ function afficherScanAchat() {
             </div>
             <div class="scan-fbm" data-calc="fbm"></div>
             <details class="scan-sa-bloc" data-calc-open="risques"><summary>Risques <span data-calc="risquesresume"></span></summary><ul class="scan-risques" data-calc="risques"></ul></details>
-            ${alertes.some(x => x.code === 'variation') || k.parent ? `<details class="scan-sa-bloc scan-var"${scanVariations[p.asin] ? ' open' : ''}><summary>Variations (tailles, couleurs…)</summary><div data-var="${i}">${blocVariationsScan(p)}</div></details>` : ''}
+            ${alertes.some(x => x.code === 'variation') || k.parent ? `<details class="scan-sa-bloc scan-var"${scanVariations[p.asin] ? ' open' : ''}><summary>Variations (tailles, couleurs…)${p.nb_variations ? ` · <strong>${p.nb_variations} variante${p.nb_variations > 1 ? 's' : ''}</strong>` : ''}</summary><div data-var="${i}">${blocVariationsScan(p)}</div></details>` : ''}
             <details class="scan-sa-bloc" open><summary>Offres en France · ${nf(p.nb_offres)} vendeur(s) dont ${nf(p.nb_fba)} FBA${p.deja_vendeur ? ' · <strong>vous le vendez déjà</strong>' : ''}</summary>
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${eur(p.buybox)}</strong>${p.buybox_fba != null ? ` <span class="kpi-sous">${fr.buybox_amazon ? 'Amazon' : p.buybox_fba ? 'FBA' : 'FBM'}</span>` : ''}</dd><dt>FBA le moins cher</dt><dd>${eur(p.prix_min_fba)}</dd><dt>FBM le moins cher</dt><dd>${eur(p.prix_min_fbm)}</dd></dl>
                 ${offres ? `<div class="scan-offres">${offres}</div>` : ''}
@@ -737,13 +737,14 @@ function blocVariationsScan(p) {
     if (v.charge) return '<p class="kpi-sous">Recherche des variations…</p>';
     if (v.erreur) return `<p class="kpi-sous">Impossible pour l'instant : ${escapeHtml(v.erreur === 'cle_absente' ? 'clé Keepa absente' : v.erreur)}</p>${bouton('Réessayer')}`;
     const l = v.variations || [];
+    const totalVar = v.total || p.nb_variations || l.length;
     if (!l.length) return '<p class="kpi-sous">Ce produit n\'a pas d\'autres variations.</p>';
     const nf = (n) => n == null ? '—' : Number(n).toLocaleString('fr-FR');
     const rang = l.findIndex(x => x.asin === p.asin);
     const m = l[0], sur = m.mois || m.part != null;
     const phrase = !sur ? 'Pas assez de données pour les départager.'
         : rang === 0 ? `<strong>Vous avez scanné la variation qui se vend le mieux</strong> sur ${l.length}.`
-        : `La plus vendue : <strong>${escapeHtml(m.lib || m.asin)}</strong>${m.mois ? ` (${nf(m.mois)}+ achetés/mois)` : m.part != null ? ` (${String(m.part).replace('.', ',')} % des avis)` : ''}.${rang > 0 ? ` Celle que vous avez scannée est n° ${rang + 1} sur ${l.length}.` : ''}`;
+        : `La plus vendue : <strong>${escapeHtml(m.lib || m.asin)}</strong>${m.mois ? ` (${nf(m.mois)}+ achetés/mois)` : m.part != null ? ` (${String(m.part).replace('.', ',')} % des avis)` : ''}.${rang > 0 ? ` Celle que vous avez scannée est n° ${rang + 1} sur ${totalVar}${totalVar > l.length ? ` (${l.length} analysées)` : ''}.` : ''}`;
     return `<p class="scan-var-phrase">${phrase}</p>
         <div style="overflow-x:auto;"><table class="scan-sa-table scan-var-table"><thead><tr><th>Variation</th><th title="Chiffre affiché par Amazon, à partir de 50 ventes par mois">Achetés/mois</th><th title="Avis propres à la variation, et ceux gagnés en 90 jours">Avis</th><th title="${v.base === 'avis90' ? 'Part des avis gagnés en 90 jours' : 'Part des avis'}">Part</th><th>Prix</th><th>Vendeurs</th></tr></thead><tbody>
         ${l.map((x, n) => `<tr class="${x.asin === p.asin ? 'moi' : ''}"><th>${n === 0 && sur ? '🏆 ' : ''}<button type="button" class="scan-var-lien" onclick="rescannerMemo('${escapeHtml(x.asin)}')" title="Scanner cette variation (${escapeHtml(x.asin)})">${escapeHtml(x.lib || x.asin)}</button>${x.asin === p.asin ? ' <small>scannée</small>' : ''}</th>

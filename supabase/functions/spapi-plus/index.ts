@@ -671,6 +671,17 @@ async function scan(t: string, code: string) {
     if (dg && dg !== 'not_applicable' && dg !== 'unknown') x.alertes.push({ code: 'dangereux', texte: 'Marchandise dangereuse déclarée (' + dg + ')' });
     if (val('batteries_required') === true || val('batteries_included') === true) x.alertes.push({ code: 'piles', texte: 'Contient ou nécessite des piles' });
     if (((it.relationships || [])[0]?.relationships || []).some((r: any) => (r.parentAsins || []).length || (r.childAsins || []).length)) x.alertes.push({ code: 'variation', texte: 'Produit à variations (tailles, couleurs…)' });
+    // Nombre de variantes de la famille (le catalogue ne coûte rien ; Keepa n'est pas appelé)
+    try {
+      const rel = ((it.relationships || [])[0]?.relationships || []).filter((r: any) => !r.type || r.type === 'VARIATION');
+      let enf: string[] = rel.flatMap((r: any) => r.childAsins || []);
+      const par = rel.flatMap((r: any) => r.parentAsins || [])[0];
+      if (!enf.length && par) {
+        const pj = await sp(t, `/catalog/2022-04-01/items/${par}?marketplaceIds=${FR}&includedData=relationships`);
+        enf = (((pj.relationships || [])[0]?.relationships || []).filter((r: any) => !r.type || r.type === 'VARIATION')).flatMap((r: any) => r.childAsins || []);
+      }
+      x.nb_variations = new Set(enf).size || null;
+    } catch (_e) { x.nb_variations = null; }
     // Offres et frais dans chaque pays : un appel groupé pour les offres, un autre pour les frais
     x.pays = {};
     try {
