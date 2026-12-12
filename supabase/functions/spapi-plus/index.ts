@@ -540,6 +540,8 @@ async function scan(t: string, code: string) {
   const kp = await keepa(res.map(x => x.asin), true).catch(e => ({ erreur: (e as Error).message.slice(0, 150) }));
   if ((kp as any).erreur) res.forEach(x => x.keepa = { erreur: (kp as any).erreur });
   else res.forEach(x => x.keepa = (kp as any)[x.asin] || null);
+  // Petit graphique Keepa (90 jours : Buy Box, Amazon, neuf, classement), renvoyé en image pour ne jamais exposer la clé
+  if (!(kp as any).erreur) await Promise.all(res.map(async x => { x.keepa_graph = await graphiqueKeepa(x.asin).catch(() => null); }));
   return { code, trouves: items.length, produits: res, keepa_jetons: (kp as any)._jetons ?? null };
 }
 
@@ -575,6 +577,16 @@ async function keepa(asins: string[], historique = false) {
     }
   }
   return out;
+}
+
+async function graphiqueKeepa(asin: string, jours = 90) {
+  const cle = Deno.env.get('KEEPA_API_KEY');
+  if (!cle) return null;
+  const r = await fetch(`https://api.keepa.com/graphimage?key=${encodeURIComponent(cle)}&domain=4&asin=${asin}&width=600&height=260&range=${jours}&amazon=1&new=1&used=0&bb=1&fba=1&fbm=0&salesrank=1&cBackground=ffffff`);
+  if (!r.ok || !/image/.test(r.headers.get('content-type') || '')) return null;
+  const b = new Uint8Array(await r.arrayBuffer());
+  let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return `data:${r.headers.get('content-type')};base64,${btoa(s)}`;
 }
 
 // Relevé Keepa quotidien des produits en stock (100 ASIN par appel) → rapports_plus 'keepa_stock'
@@ -638,6 +650,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'offres_pays') return json(await offresPays(t));
     if (action === 'keepa_stock') return json(await keepaStock());
     if (action === 'repricer') return json(await repricer(t, u.searchParams.get('essai') === '1'));
+    if (action === 'keepa_graph') { const a = String(u.searchParams.get('asin') || '').toUpperCase(); if (!/^B0[A-Z0-9]{8}$/.test(a)) return json({ erreur: 'ASIN invalide' }, 400); return json({ image: await graphiqueKeepa(a, Math.min(365, Math.max(7, parseInt(u.searchParams.get('jours') || '90') || 90))) }); }
     if (action === 'scan') { const c = req.method === 'POST' ? await req.json().catch(() => ({})) : {}; return json(await scan(t, c.code || u.searchParams.get('code') || '')); }
     return json({ erreur: 'action inconnue' }, 400);
   } catch (e) { return json({ erreur: (e as Error).message }, 500); }

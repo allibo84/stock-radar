@@ -322,6 +322,9 @@ function afficherScanAchat() {
             <details class="scan-sa-bloc" open><summary>Offres en France · ${nf(p.nb_offres)} vendeur(s) dont ${nf(p.nb_fba)} FBA${p.deja_vendeur ? ' · <strong>vous le vendez déjà</strong>' : ''}</summary>
                 <dl class="fiche-dl"><dt>Buy Box</dt><dd><strong>${eur(p.buybox)}</strong>${p.buybox_fba != null ? ` <span class="kpi-sous">${fr.buybox_amazon ? 'Amazon' : p.buybox_fba ? 'FBA' : 'FBM'}</span>` : ''}</dd><dt>FBA le moins cher</dt><dd>${eur(p.prix_min_fba)}</dd><dt>FBM le moins cher</dt><dd>${eur(p.prix_min_fbm)}</dd></dl>
                 ${offres ? `<div class="scan-offres">${offres}</div>` : ''}</details>
+            ${p.keepa_graph ? `<details class="scan-sa-bloc" open><summary>Graphique Keepa</summary>
+                <div class="scan-graph-jours">${[30, 90, 180, 365].map(j => `<button type="button" class="${j === 90 ? 'actif' : ''}" onclick="changerGraphKeepa(${i}, ${j}, this)">${j === 365 ? '1 an' : j + ' j'}</button>`).join('')}</div>
+                <img class="scan-graph" src="${p.keepa_graph}" alt="Historique Keepa : Buy Box, Amazon, prix neuf et classement" onclick="openKeepa('${escapeHtml(p.asin)}')"></details>` : ''}
             ${h ? `<details class="scan-sa-bloc" open><summary>Classement et prix · Keepa</summary><div style="overflow-x:auto;"><table class="scan-sa-table"><thead><tr><th></th><th>Actuel</th><th>30 j</th><th>90 j</th><th>180 j</th></tr></thead><tbody>
                 ${ligneHisto('BSR', h.rang, v => nf(Math.round(v)))}${ligneHisto('Buy Box', h.buybox, eur)}${ligneHisto('Amazon', h.amazon, eur)}${ligneHisto('FBA', h.fba, eur)}${ligneHisto('FBM', h.fbm, eur)}${ligneHisto('Vendeurs', h.vendeurs, nf)}
                 ${k.baisses30 != null || k.baisses90 != null ? `<tr><th>Baisses BSR</th><td>—</td><td>${nf(k.baisses30)}</td><td>${nf(k.baisses90)}</td><td>${nf(k.baisses180)}</td></tr>` : ''}</tbody></table></div></details>` : ''}
@@ -362,6 +365,15 @@ function majCalculsScan() {
         }).join('');
         set('pays', lignes);
     });
+}
+async function changerGraphKeepa(i, jours, btn) {
+    const p = scanResultat?.produits?.[i]; if (!p) return;
+    const bloc = btn.closest('.scan-sa-bloc'), img = bloc.querySelector('img');
+    bloc.querySelectorAll('.scan-graph-jours button').forEach(b => b.classList.toggle('actif', b === btn));
+    img.style.opacity = '.4';
+    const { data } = await sb.functions.invoke(`spapi-plus?action=keepa_graph&asin=${p.asin}&jours=${jours}&compte=${compteAmazon()}`, { method: 'GET' });
+    if (data?.image) img.src = data.image;
+    img.style.opacity = '1';
 }
 function majCoutScan(v) {
     const top = document.getElementById('scan-achat-cout'); if (top) top.value = v;
