@@ -30,7 +30,16 @@ function retoursEntre(debut, fin) { return retours.filter(r => { const d = Strin
 function chiffresPeriode(debut, fin) {
     const vs = ventesEntre(debut, fin);
     const rets = retoursEntre(debut, fin);
-    const remb = rets.reduce((s, r) => s + (Number(r.total) || 0), 0), recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) || 0), 0);
+    const avecTva = typeof tvaDansBenefice === 'function' && tvaDansBenefice();
+    const remb = rets.reduce((s, r) => s + (Number(r.total) || 0), 0);
+    // Remboursement hors TVA (la TVA rendue au client baisse la TVA à reverser, comme pour les ventes)
+    const rembNet = rets.reduce((s, r) => {
+        const code = (typeof paysDeMarketplace === 'function' && paysDeMarketplace(r.marketplace)) || 'FR';
+        const t = avecTva && !(typeof PAYS_SANS_TVA_VENDEUR !== 'undefined' && PAYS_SANS_TVA_VENDEUR.has(code)) && typeof tauxTva === 'function' ? tauxTva(code) / 100 : 0;
+        return s + (Number(r.total) || 0) / (1 + t);
+    }, 0);
+    // Valeur récupérée : celle saisie, sinon le coût d'achat des articles remis en stock Amazon (ils se revendent)
+    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (r.devenir === 'stock_amazon' && typeof coutRetour === 'function' ? coutRetour(r) : 0)), 0);
     const somme = (f) => vs.reduce((s, v) => s + (f(v) || 0), 0);
     const chiffrees = vs.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const net = somme(v => typeof beneficeNet === 'function' ? beneficeNet(v) : v.benefice);
@@ -41,9 +50,9 @@ function chiffresPeriode(debut, fin) {
         commandes: new Set(vs.map(v => String(v.amazon_order_id || ('id' + v.id)).split('|')[0])).size,
         frais: somme(v => v.frais), tva: somme(v => typeof tvaVente === 'function' ? tvaVente(v) : 0),
         cout: somme(v => (v.prix_achat_unitaire || 0) * (v.quantite || 1)),
-        remb, recup, netVentes: net,
+        remb, rembNet, recup, netVentes: net,
         // le bénéfice net compte aussi ce qu'Amazon a rendu aux clients (moins ce qu'on a récupéré des retours)
-        net: net + remb + recup, marge: caC > 0 ? netC / caC : NaN, roi: coutC > 0 ? netC / coutC : NaN,
+        net: net + rembNet + recup, marge: caC > 0 ? netC / caC : NaN, roi: coutC > 0 ? netC / coutC : NaN,
         sansCout: vs.filter(v => !(v.prix_achat_unitaire > 0)).length,
     };
 }
@@ -204,7 +213,7 @@ function ouvrirDetailEntre(debut, fin, titre) {
             <td class="num" data-l="Unités">${x.unites}</td><td class="num" data-l="Ventes">${fmtEur(x.ca)}</td><td class="num" data-l="Frais">${fmtEur(-x.frais)}</td>
             <td class="num" data-l="Bénéfice" style="font-weight:700;color:${x.net >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(x.net)}</td></tr>`).join('') : '<tr><td colspan="5" class="kpi-sous">Aucune vente sur cette période.</td></tr>'}
         ${c.remb || c.recup ? `<tr style="cursor:default"><td class="c-prod"><div class="achat-nom">Remboursements clients (retours)</div><div class="sous-prix">${retoursEntre(debut, fin).length} retour(s)${c.recup ? ' · dont ' + fmtEur(c.recup) + ' récupérés' : ''}</div></td><td class="num"></td><td class="num"></td><td class="num"></td>
-            <td class="num" style="font-weight:700;color:${c.remb + c.recup >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(c.remb + c.recup)}</td></tr>` : ''}
+            <td class="num" style="font-weight:700;color:${c.rembNet + c.recup >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(c.rembNet + c.recup)}</td></tr>` : ''}
         </tbody></table></div></div>`;
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('detail-periode')?.remove(); });
