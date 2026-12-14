@@ -38,8 +38,8 @@ function chiffresPeriode(debut, fin) {
         const t = avecTva && !(typeof PAYS_SANS_TVA_VENDEUR !== 'undefined' && PAYS_SANS_TVA_VENDEUR.has(code)) && typeof tauxTva === 'function' ? tauxTva(code) / 100 : 0;
         return s + (Number(r.total) || 0) / (1 + t);
     }, 0);
-    // Valeur récupérée : celle saisie, sinon le coût d'achat des articles remis en stock Amazon (ils se revendent)
-    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (r.devenir === 'stock_amazon' && typeof coutRetour === 'function' ? coutRetour(r) : 0)), 0);
+    // Valeur récupérée : celle saisie, sinon le coût d'achat des articles remis en stock Amazon ou pas encore classés (la plupart des retours se revendent)
+    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (['stock_amazon', ''].includes(r.devenir || '') && typeof coutRetour === 'function' ? coutRetour(r) : 0)), 0);
     const somme = (f) => vs.reduce((s, v) => s + (f(v) || 0), 0);
     const chiffrees = vs.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const net = somme(v => typeof beneficeNet === 'function' ? beneficeNet(v) : v.benefice);
