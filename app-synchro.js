@@ -326,7 +326,7 @@ async function appliquerSynchroServeur() {
     finally { synchroApiEnCours = false; }
 }
 // Les ventes arrivent du serveur toutes les 10 minutes : on regarde toutes les 2 minutes, et dès qu'on revient sur l'application
-setInterval(() => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); }, 2 * 60 * 1000);
+setInterval(() => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); }, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); });
 
 // ───────── « À faire » ─────────
@@ -342,6 +342,22 @@ function lignesAFaireSynchro(ligne) {
         if (h > 26) ligne(1, 'warn', `Synchro Amazon arrêtée depuis ${ilYAHeures(der.created_at).replace('il y a ', '')}`, 'Ouvrez Chrome et vérifiez que vous êtes connecté à Seller Central', 'Voir', "switchTab('import-amazon')");
         const inv = synchroLog.find(s => s.details && s.details.inventaire && !s.details.inventaire.erreur);
         if (inv && inv.details.inventaire.aValider) ligne(inv.details.inventaire.aValider, 'warn', `Écart${inv.details.inventaire.aValider > 1 ? 's' : ''} de stock FBA trop important${inv.details.inventaire.aValider > 1 ? 's' : ''} pour être corrigé${inv.details.inventaire.aValider > 1 ? 's' : ''} seul${inv.details.inventaire.aValider > 1 ? 's' : ''}`, 'Plus de 10 unités d\'écart avec Amazon : à vérifier puis valider', 'Voir', "switchTab('recalage')");
+        // Commandes Amazon écartées car le produit n'a pas de fiche : leurs ventes ne sont pas comptées
+        const logCmd = synchroLog.find(x => x.details && x.details.commandes && Array.isArray(x.details.commandes.introuvables));
+        if (logCmd) {
+            const limite = dateLocaleISO(new Date(Date.now() - 4 * 86400000));
+            const par = {};
+            logCmd.details.commandes.introuvables.filter(x => !x.date || x.date >= limite).forEach(x => {
+                const k = x.asin || x.sku; if (!k) return;
+                (par[k] = par[k] || { nom: x.nom, n: 0 }).n += (x.qte || 1);
+            });
+            const liste = Object.values(par);
+            if (liste.length) {
+                const unites = liste.reduce((t, x) => t + x.n, 0);
+                ligne(liste.length, 'warn', `${liste.length} produit${liste.length > 1 ? 's' : ''} vendu${liste.length > 1 ? 's' : ''} sur Amazon sans fiche (${unites} vente${unites > 1 ? 's' : ''} non comptée${unites > 1 ? 's' : ''})`,
+                    liste.slice(0, 3).map(x => String(x.nom || '').slice(0, 40)).join(' · ') + (liste.length > 3 ? ' …' : '') + ' — créez la fiche (avec l\'ASIN) pour que ces ventes soient importées', 'Voir', "switchTab('import-amazon')");
+            }
+        }
     } catch (e) { console.warn('À faire (synchro):', e); }
 }
 
