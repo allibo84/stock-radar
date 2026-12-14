@@ -52,7 +52,7 @@ const FORMATS_ETIQ = {
 function formatEtiq() { try { const v = localStorage.getItem('sr-etiq-format'); return FORMATS_ETIQ[v] ? v : 'ql62x29'; } catch (e) { return 'ql62x29'; } }
 
 // ───────── Fenêtre de choix ─────────
-async function ouvrirEtiquettes(produitIds) {
+async function ouvrirEtiquettes(produitIds, qtes) {
     const ids = (Array.isArray(produitIds) ? produitIds : [produitIds]).map(Number).filter(Boolean);
     if (!ids.length) return toastError('Étiquettes', 'Aucun produit choisi.');
     await chargerEtiquettes();
@@ -65,7 +65,7 @@ async function ouvrirEtiquettes(produitIds) {
         // Neuf d'abord, puis l'état qui correspond à la fiche
         const voulu = p.etat_stock === 'occasion' ? 'Occasion' : 'Neuf';
         skus.sort((a, b) => (b.etat === voulu) - (a.etat === voulu));
-        const qte = p.fba_attente ? (p.qte_entrepot || 1) : 1;
+        const qte = (qtes && qtes[id]) || (p.fba_attente ? (p.qte_entrepot || 1) : 1);
         lignes.push({ p, skus, qte });
     });
     window._etiqLignes = lignes;
@@ -137,4 +137,17 @@ function imprimerEtiquettes() {
 function etiquettesSelection() {
     const ids = [...document.querySelectorAll('.stock-check:checked')].map(cb => parseInt(cb.dataset.id));
     ouvrirEtiquettes(ids);
+}
+
+// Depuis « Mes Achats » : étiquettes de la fiche produit liée à l'achat (même ASIN ou EAN), autant que la quantité achetée
+function etiquettesAchat(achatId) {
+    const a = achats.find(x => x.id === achatId);
+    if (!a) return;
+    const asin = String(a.asin || '').toUpperCase(), ean = String(a.ean || '');
+    const cand = products.filter(p => (asin && String(p.asin || '').toUpperCase() === asin) || (ean && p.ean === ean));
+    if (!cand.length) return toastError('Étiquettes', 'Aucune fiche produit liée à cet achat : réceptionnez-le d\'abord pour créer la fiche.');
+    // La fiche la plus récente (celle de cet achat en général), de préférence encore en stock
+    cand.sort((x, y) => ((y.vendu ? 0 : 1) - (x.vendu ? 0 : 1)) || String(y.date_ajout || '').localeCompare(String(x.date_ajout || '')) || (y.id - x.id));
+    const p = cand[0];
+    ouvrirEtiquettes([p.id], { [p.id]: a.quantite || 1 });
 }
