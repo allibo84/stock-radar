@@ -79,6 +79,38 @@ function definitionsTuiles() {
 const fmtE0 = (n) => (Math.round(n || 0)).toLocaleString('fr-FR') + ' €';
 const fmtPct = (x) => isFinite(x) ? (x * 100).toFixed(1).replace('.', ',') + ' %' : '–';
 
+// ───────── Ventes du jour « en direct » : lues dans le dernier rapport Amazon reçu par le serveur (toutes les 10 min) ─────────
+// Sert uniquement à l'affichage : l'import réel (stock, frais, bénéfice) se fait à l'ouverture de l'application.
+let directAuj = null, directAt = 0;
+async function chargerDirectAuj() {
+    try {
+        if (typeof sb === 'undefined' || typeof getEffectiveUserId !== 'function' || Date.now() - directAt < 60000) return;
+        directAt = Date.now();
+        const { data, error } = await sb.from('synchro_attente').select('created_at,donnees').eq('user_id', getEffectiveUserId()).eq('etat', 'pret').order('id', { ascending: false }).limit(1);
+        if (error || !data || !data[0] || !data[0].donnees || !data[0].donnees.commandes) return;
+        const L = String(data[0].donnees.commandes).split(/\r?\n/), h = L[0].split('\t').map(x => x.trim().toLowerCase());
+        const iO = h.indexOf('amazon-order-id'), iD = h.indexOf('purchase-date'), iS = h.indexOf('item-status') >= 0 ? h.indexOf('item-status') : h.indexOf('order-status');
+        const iQ = h.indexOf('quantity'), iP = h.indexOf('item-price'), iSh = h.indexOf('shipping-price'), iC = h.indexOf('currency');
+        if (iO < 0 || iD < 0) return;
+        const auj = jourISO(new Date()), cmds = new Set();
+        let unites = 0, ca = 0;
+        L.slice(1).forEach(l => {
+            const c = l.split('\t');
+            if (c.length < h.length - 3 || /cancel|annul/i.test(c[iS] || '')) return;
+            const d = new Date(c[iD]); if (isNaN(d) || jourISO(d) !== auj) return;
+            const q = parseInt(c[iQ]) || 0, p = parseFloat(String(c[iP] || '').replace(',', '.')) || 0, sh = iSh >= 0 ? (parseFloat(String(c[iSh] || '').replace(',', '.')) || 0) : 0;
+            if (q <= 0 || p <= 0) return;
+            let m = p + sh; const dev = iC >= 0 ? String(c[iC] || '').toUpperCase() : 'EUR';
+            if (dev && dev !== 'EUR') { const v = typeof versEur === 'function' ? versEur(m, dev, auj) : null; if (v === null || v === undefined) return; m = v; }
+            cmds.add(c[iO]); unites += q; ca += m;
+        });
+        directAuj = { commandes: cmds.size, unites, ca, maj: data[0].created_at };
+        if (typeof afficherTuiles === 'function' && document.getElementById('dash-tuiles')) afficherTuiles();
+    } catch (e) { console.warn('Ventes en direct:', e); }
+}
+setInterval(() => { if (document.visibilityState === 'visible') chargerDirectAuj(); }, 2 * 60 * 1000);
+setTimeout(chargerDirectAuj, 4000);
+
 function afficherTuiles() {
     const z = document.getElementById('dash-tuiles');
     if (!z) return;
@@ -117,6 +149,7 @@ function afficherTuiles() {
                 ${c.recup > 0 ? L('Valeur récupérée', approx + '+' + fmtE0(c.recup)) : ''}
                 ${L('Marge · ROI', fmtPct(c.marge) + (isFinite(c.roi) ? ' · ' + fmtPct(c.roi) : ''), 'fort')}
             </dl>
+            ${t.cle === 'jour' && !dashMarche && directAuj && directAuj.commandes > Math.round(c.commandes) ? `<span class="tuile-alerte" style="background:rgba(41,128,185,.12);color:#1f6aa5;" title="Chiffres lus dans le dernier rapport Amazon (${new Date(directAuj.maj).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}). Ils seront comptés au prochain import.">En direct Amazon : ${directAuj.commandes} cmd · ${fmtE0(directAuj.ca)} (+${directAuj.commandes - Math.round(c.commandes)} à importer)</span>` : ''}
             ${c.sansCout && !t.prevision ? `<span class="tuile-alerte">${c.sansCout} vente(s) sans coût d'achat</span>` : ''}
             <span class="tuile-lien">Détail par produit →</span>
         </button>`;
