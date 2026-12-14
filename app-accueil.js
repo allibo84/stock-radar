@@ -32,6 +32,7 @@ function chiffresPeriode(debut, fin) {
     const rets = retoursEntre(debut, fin);
     const avecTva = typeof tvaDansBenefice === 'function' && tvaDansBenefice();
     const remb = rets.reduce((s, r) => s + (Number(r.total) || 0), 0);
+    const tvaAch = avecTva && typeof tauxTvaAchat === 'function' ? tauxTvaAchat() / 100 : 0; // le coût récupéré est hors TVA : la TVA d'achat a déjà été déduite à la vente
     // Remboursement hors TVA (la TVA rendue au client baisse la TVA à reverser, comme pour les ventes)
     const rembNet = rets.reduce((s, r) => {
         const code = (typeof paysDeMarketplace === 'function' && paysDeMarketplace(r.marketplace)) || 'FR';
@@ -39,7 +40,7 @@ function chiffresPeriode(debut, fin) {
         return s + (Number(r.total) || 0) / (1 + t);
     }, 0);
     // Valeur récupérée : celle saisie, sinon le coût d'achat des articles remis en stock Amazon ou pas encore classés (la plupart des retours se revendent)
-    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (['stock_amazon', ''].includes(r.devenir || '') && typeof coutRetour === 'function' ? coutRetour(r) : 0)), 0);
+    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (['stock_amazon', ''].includes(r.devenir || '') && typeof coutRetour === 'function' ? coutRetour(r) / (1 + tvaAch) : 0)), 0);
     const somme = (f) => vs.reduce((s, v) => s + (f(v) || 0), 0);
     const chiffrees = vs.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const net = somme(v => typeof beneficeNet === 'function' ? beneficeNet(v) : v.benefice);
