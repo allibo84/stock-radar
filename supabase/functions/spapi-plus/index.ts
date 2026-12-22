@@ -1212,16 +1212,33 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'recup_commande') { const id = u.searchParams.get('id') || ''; if (!/^\d{3}-\d{7}-\d{7}$/.test(id)) return json({ erreur: 'numéro de commande invalide' }, 400); return json(await recupCommande(t, id)); }
     // Lecture seule : commandes d'une période présentes chez Amazon et absentes des ventes. N'écrit rien, ne passe pas par l'import.
     if (action === 'absentes_demander') {
-      const de = new Date((u.searchParams.get('de') || '') + 'T00:00:00Z').getTime(), fin = Date.now() - 6e5, ids: any[] = []; if (!de || fin - de > 300 * 864e5) return json({ erreur: 'date invalide' }, 400);
+      const de = new Date((u.searchParams.get('de') || '') + 'T00:00:00Z').getTime(), fin = Math.min(Date.now() - 6e5, new Date((u.searchParams.get('a') || '2100-01-01') + 'T00:00:00Z').getTime()), ids: any[] = []; if (!de || fin - de > 300 * 864e5) return json({ erreur: 'date invalide' }, 400);
       for (let x = de; x < fin; x += 29 * 864e5) {
         const y = Math.min(x + 29 * 864e5, fin), j = await sp(t, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify({ reportType: 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', marketplaceIds: [...Object.values(PAYS).map(p => p.m), 'A2VIGQ35RCS4UG', 'A17E79C6D8DWNP'], dataStartTime: new Date(x).toISOString(), dataEndTime: new Date(y).toISOString() }) });
         ids.push({ id: j.reportId, de: new Date(x).toISOString().slice(0, 10), a: new Date(y).toISOString().slice(0, 10) }); await pause(1500);
       }
       return json({ absentes_rapports: ids });
     }
+    // Lecture seule : montants et frais réels des expéditions d'une période (sans aucune donnée d'acheteur)
+    if (action === 'expeditions_lire') {
+      const de = u.searchParams.get('de') || '', a = u.searchParams.get('a') || '', stop = Date.now() + 110e3, l: any[] = []; let next = '', n = 0;
+      do {
+        const j = await sp(t, `/finances/v0/financialEvents?${next ? 'NextToken=' + encodeURIComponent(next) : `PostedAfter=${de}T00:00:00Z&PostedBefore=${a}T00:00:00Z&MaxResultsPerPage=100`}`);
+        for (const e of j.payload?.FinancialEvents?.ShipmentEventList || []) for (const x of e.ShipmentItemList || []) {
+          const som = (y: any[], c: string, f: (k: any) => boolean) => Math.round((y || []).filter(f).reduce((q: number, z: any) => q + (z[c]?.CurrencyAmount || 0), 0) * 100) / 100, ch = x.ItemChargeList || [];
+          l.push([e.AmazonOrderId, e.PostedDate, x.SellerSKU, x.QuantityShipped, ch[0]?.ChargeAmount?.CurrencyCode || '', som(ch, 'ChargeAmount', k => k.ChargeType === 'Principal'), som(ch, 'ChargeAmount', k => k.ChargeType === 'Tax'), som(ch, 'ChargeAmount', k => /^Shipping/.test(k.ChargeType)), som(x.PromotionList, 'PromotionAmount', () => true), som(x.ItemFeeList, 'FeeAmount', () => true), som((x.ItemTaxWithheldList || []).flatMap((w: any) => w.TaxesWithheld || []), 'ChargeAmount', () => true), String(e.MarketplaceName || '').toLowerCase()]);
+        }
+        next = j.payload?.NextToken || ''; n++; await pause(2050);
+      } while (next && Date.now() < stop);
+      return json({ expeditions_de: de, a, pages: n, complet: !next, dernier: l[l.length - 1]?.[1] || '', l });
+    }
     if (action === 'absentes_lire') {
       const id = u.searchParams.get('id') || ''; if (!/^\d+$/.test(id)) return json({ erreur: 'rapport invalide' }, 400);
       const r = await lireRapport(t, id); if (!r.texte) return json({ rapport: id, etat: r.etat });
+      if (u.searchParams.get('tout') === '1') {
+        const { entetes, lignes } = tableau(r.texte);
+        return json({ rapport: id, etat: 'DONE', entetes, toutes: lignes.map(l => [l['amazon-order-id'], l['purchase-date'], l['asin'], l['sku'], l['quantity'], l['currency'], l['item-price'], l['item-tax'], l['shipping-price'], l['shipping-tax'], l['item-promotion-discount'], l['ship-promotion-discount'], l['order-status'], l['item-status'], l['fulfillment-channel'], l['sales-channel'], l['order-item-id'] || '', (l['product-name'] || '').slice(0, 90)]) });
+      }
       const { entetes, lignes } = tableau(r.texte), connus = new Map<string, string[]>();
       (await sbTout(`ventes?select=amazon_order_id&user_id=eq.${compte().user}&amazon_order_id=neq.&order=id.asc`)).forEach((v: any) => { const [o, k] = String(v.amazon_order_id).split('|'); connus.set(o, [...(connus.get(o) || []), k || '']); });
       const nb: Record<string, number> = {}, absentes: any[] = [];
