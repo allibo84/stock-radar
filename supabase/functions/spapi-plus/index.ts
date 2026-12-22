@@ -1209,6 +1209,13 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'argent') return json(await argent(t));
     if (action === 'recup') return json(await recup(t));
     if (action === 'recup_commande') { const id = u.searchParams.get('id') || ''; if (!/^\d{3}-\d{7}-\d{7}$/.test(id)) return json({ erreur: 'numéro de commande invalide' }, 400); return json(await recupCommande(t, id)); }
+    // Lecture seule : les écritures d'une commande dans la nouvelle API des transactions (retenues sur remboursement comprises)
+    if (action === 'transactions_commande') {
+      const id = u.searchParams.get('id') || ''; if (!/^\d{3}-\d{7}-\d{7}$/.test(id)) return json({ erreur: 'numéro de commande invalide' }, 400);
+      const de = new Date(Date.now() - 170 * 864e5).toISOString(), l: any[] = []; let next = '';
+      for (let i = 0; i < 4; i++) { const j = await sp(t, `/finances/2024-06-19/transactions?postedAfter=${de}&relatedIdentifierName=ORDER_ID&relatedIdentifierValue=${id}${next ? '&nextToken=' + encodeURIComponent(next) : ''}`); l.push(...((j.payload || j).transactions || [])); next = (j.payload || j).nextToken || ''; if (!next) break; await pause(2100); }
+      return json(l.map((x: any) => ({ type: x.transactionType, statut: x.transactionStatus, desc: x.description, date: x.postedDate, total: x.totalAmount, detail: x.breakdowns, articles: (x.items || []).map((i: any) => ({ d: i.description, b: i.breakdowns })) })));
+    }
     if (action === 'bsr') return json(await bsr(t, Math.min(250, parseInt(u.searchParams.get('n') || '180') || 180)));
     if (action === 'offres_pays') return json(await offresPays(t));
     if (action === 'keepa_stock') return json(await keepaStock());
