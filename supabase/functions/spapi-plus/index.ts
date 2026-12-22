@@ -1210,6 +1210,29 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'argent') return json(await argent(t));
     if (action === 'recup') return json(await recup(t));
     if (action === 'recup_commande') { const id = u.searchParams.get('id') || ''; if (!/^\d{3}-\d{7}-\d{7}$/.test(id)) return json({ erreur: 'numéro de commande invalide' }, 400); return json(await recupCommande(t, id)); }
+    // Lecture seule : commandes d'une période présentes chez Amazon et absentes des ventes. N'écrit rien, ne passe pas par l'import.
+    if (action === 'absentes_demander') {
+      const de = new Date((u.searchParams.get('de') || '') + 'T00:00:00Z').getTime(), fin = Date.now() - 6e5, ids: any[] = []; if (!de || fin - de > 300 * 864e5) return json({ erreur: 'date invalide' }, 400);
+      for (let x = de; x < fin; x += 29 * 864e5) {
+        const y = Math.min(x + 29 * 864e5, fin), j = await sp(t, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify({ reportType: 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', marketplaceIds: [...Object.values(PAYS).map(p => p.m), 'A2VIGQ35RCS4UG', 'A17E79C6D8DWNP'], dataStartTime: new Date(x).toISOString(), dataEndTime: new Date(y).toISOString() }) });
+        ids.push({ id: j.reportId, de: new Date(x).toISOString().slice(0, 10), a: new Date(y).toISOString().slice(0, 10) }); await pause(1500);
+      }
+      return json({ absentes_rapports: ids });
+    }
+    if (action === 'absentes_lire') {
+      const id = u.searchParams.get('id') || ''; if (!/^\d+$/.test(id)) return json({ erreur: 'rapport invalide' }, 400);
+      const r = await lireRapport(t, id); if (!r.texte) return json({ rapport: id, etat: r.etat });
+      const { entetes, lignes } = tableau(r.texte), connus = new Map<string, string[]>();
+      (await sbTout(`ventes?select=amazon_order_id&user_id=eq.${compte().user}&amazon_order_id=neq.&order=id.asc`)).forEach((v: any) => { const [o, k] = String(v.amazon_order_id).split('|'); connus.set(o, [...(connus.get(o) || []), k || '']); });
+      const nb: Record<string, number> = {}, absentes: any[] = [];
+      for (const l of lignes) {
+        const o = l['amazon-order-id'], c = connus.get(o), st = l['item-status'] || l['order-status'] || '', d = l['purchase-date'] || '', k = d.slice(0, 7) + '|' + (/cancel/i.test(l['order-status'] + st) ? 'annulee' : c ? 'presente' : 'absente');
+        nb[k] = (nb[k] || 0) + 1;
+        if (c && (c.includes(l['order-item-id']) || c.includes(String(l['asin']).toUpperCase()) || c.includes(l['sku']) || c.includes(''))) continue;
+        absentes.push([o, d, l['asin'], l['sku'], (l['product-name'] || '').slice(0, 110), l['quantity'], l['currency'], l['item-price'], l['item-tax'], l['shipping-price'], l['shipping-tax'], l['item-promotion-discount'], l['ship-promotion-discount'], l['order-status'], st, l['fulfillment-channel'], l['sales-channel'], c ? 'ligne' : 'commande', l['order-item-id'] || '']);
+      }
+      return json({ rapport: id, etat: 'DONE', lignes: lignes.length, nb, entetes, absentes });
+    }
     // Lecture seule : les écritures d'une commande dans la nouvelle API des transactions (retenues sur remboursement comprises)
     if (action === 'transactions_commande') {
       const id = u.searchParams.get('id') || ''; if (!/^\d{3}-\d{7}-\d{7}$/.test(id)) return json({ erreur: 'numéro de commande invalide' }, 400);
