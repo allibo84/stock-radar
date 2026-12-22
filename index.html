@@ -1924,6 +1924,7 @@
                         </div>
                         <div style="display:flex;gap:10px;flex-wrap:wrap;">
                             <button class="scan-button" onclick="toggleAchatForm()">Nouvel achat</button>
+                            <button class="scan-button" onclick="ouvrirReceptionScan()">📷 Réceptionner</button>
                             <button class="scan-button export" onclick="exportAchatsCSV()">Exporter</button>
                         </div>
                     </div>
@@ -1964,7 +1965,6 @@
                                 <option value="prix-asc">💰 Prix ↑</option>
                                 <option value="qte-desc">📦 Qté ↓</option>
                             </select>
-                            <button class="scan-button" style="padding:8px 14px;font-size:13px;background:#27ae60;" onclick="ouvrirReceptionScan()">📷 Réceptionner en scannant</button>
                             <button class="scan-button" style="padding:8px 14px;font-size:13px;" onclick="resetAchatsFilters()">✖ Reset</button>
                         </div>
                     </div>
@@ -3194,7 +3194,7 @@
             <h3>Que voulez-vous faire ?</h3>
             <button type="button" onclick="fermerFeuilleScan();switchTab('scan-achat')"><strong>Scan avant achat</strong><span>Est-ce que ce produit vaut le coup ?</span></button>
             <button type="button" onclick="fermerFeuilleScan();openQuickScan()"><strong>Scanner un produit</strong><span>Le retrouver dans mon stock, le vendre, le réceptionner</span></button>
-            <button type="button" onclick="fermerFeuilleScan();allerAchatsEnAttente()"><strong>Réceptionner un achat</strong><span>Achats en attente de livraison</span></button>
+            <button type="button" onclick="fermerFeuilleScan();allerAchatsEnAttente();ouvrirReceptionScan()"><strong>Réceptionner un achat</strong><span>Scannez les produits : ils entrent en stock</span></button>
             <button type="button" onclick="fermerFeuilleScan();switchTab('entrepot');setTimeout(function(){var p=document.getElementById('emp-panneau-ranger');if(p&&p.style.display==='none')basculerPanneau('emp-panneau-ranger');},50)"><strong>Ranger en entrepôt</strong><span>Scanner un produit puis son emplacement</span></button>
             <button type="button" onclick="fermerFeuilleScan();switchTab('inventaire')"><strong>Inventaire</strong><span>Compter le stock</span></button>
             <button type="button" class="feuille-annuler" onclick="fermerFeuilleScan()">Annuler</button>
