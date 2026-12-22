@@ -814,7 +814,8 @@ function bornesPeriode(code) {
 }
 function chiffresVentes(debut, fin) {
     const vs = ventes.filter(v => { const d = String(v.date_vente || '').slice(0, 10); return (!debut || d >= debut) && (!fin || d <= fin); });
-    const rs = retours.filter(r => { const d = String(r.date_retour || ''); return (!debut || d >= debut) && (!fin || d <= fin); });
+    const rA = typeof rembAmazon === 'function' ? rembAmazon() : { comptees: [], remplaces: new Set() }, ram = rA.comptees.filter(l => (!debut || l.date >= debut) && (!fin || l.date <= fin));
+    const rs = retours.filter(r => { const d = String(r.date_retour || ''); return (!debut || d >= debut) && (!fin || d <= fin) && !rA.remplaces.has(r.id); });
     const chif = vs.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const caC = chif.reduce((s, v) => s + (v.prix_total || 0), 0);
     const coutC = chif.reduce((s, v) => s + (v.prix_achat_unitaire || 0) * (v.quantite || 1), 0);
@@ -823,8 +824,8 @@ function chiffresVentes(debut, fin) {
     const netC = chif.reduce((s, v) => s + (v.prix_total || 0) - (v.prix_achat_unitaire || 0) * (v.quantite || 1) - (v.frais || 0) - tvaV(v), 0);
     return {
         ca: vs.reduce((s, v) => s + (v.prix_total || 0), 0), benefice: vs.reduce((s, v) => s + benefV(v), 0), tva: vs.reduce((s, v) => s + tvaV(v), 0),
-        nb: vs.length, unites: vs.reduce((s, v) => s + (v.quantite || 0), 0), retours: rs.reduce((s, r) => s + (r.quantite || 0), 0),
-        remb: rs.reduce((s, r) => s + (Number(r.total) || 0), 0),
+        nb: vs.length, unites: vs.reduce((s, v) => s + (v.quantite || 0), 0), retours: rs.reduce((s, r) => s + (r.quantite || 0), 0) + ram.reduce((s, l) => s + l.qte, 0), recupAmazon: ram.reduce((s, l) => s + l.coutTtc + l.indem, 0),
+        remb: rs.reduce((s, r) => s + (Number(r.total) || 0), 0) + ram.reduce((s, l) => s + l.total, 0),
         marge: caC > 0 ? netC / caC : NaN, roi: coutC > 0 ? netC / coutC : NaN, sansCout: vs.filter(v => !(v.prix_achat_unitaire > 0)).length,
     };
 }
@@ -871,7 +872,7 @@ function majTendancesEtResultat() {
         const fraisAmz = ops.filter(o => o.categorie !== 'remboursement_fba').reduce((s, o) => s + (Number(o.total) || 0), 0);
         const ch = chargesInternesPeriode(debut, fin);
         const devOk = typeof recupereRetoursPeriode === 'function' && retoursDevenirOk === true;
-        const recup = devOk ? recupereRetoursPeriode(debut, fin) : 0;
+        const recup = (devOk ? recupereRetoursPeriode(debut, fin) : 0) + actu.recupAmazon;
         const resultat = actu.benefice + actu.remb + recup + rfba + fraisAmz - ch.ponctuel - ch.abonnements;
         const L = (lib, v, aide) => { if (Math.abs(v) < 0.005) v = 0; return `<div class="resultat-ligne"><span>${lib}${aide ? `<small>${aide}</small>` : ''}</span><span class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v > 0 ? '+' : ''}${fmtEur(v)}</span></div>`; };
         zone.innerHTML = `<h3>Résultat après retours et charges</h3>

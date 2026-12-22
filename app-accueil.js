@@ -27,26 +27,44 @@ const JOURS_SEM = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi'
 function ventesEntre(debut, fin) { return ventes.filter(v => { const d = String(v.date_vente || '').slice(0, 10); return d >= debut && d <= fin && filtreMarcheVente(v); }); }
 function retoursEntre(debut, fin) { return retours.filter(r => { const d = String(r.date_retour || '').slice(0, 10); return d >= debut && d <= fin && filtreMarcheRetour(r); }); }
 
+// Remboursements clients lus chez Amazon, en plus de ceux du fichier importé (calcul testé : app-remb-calcul.js). Aucun import Amazon → rien ne change.
+let rembCache = null;
+function rembAmazon() {
+    if (typeof calculerRemboursements !== 'function' || typeof recupEvts === 'undefined' || !recupEvts.length || typeof retoursTableAbsente !== 'undefined' && retoursTableAbsente) return { lignes: [], comptees: [], hors: [], remplaces: new Set() };
+    if (rembCache && rembCache.e === recupEvts && rembCache.r === retours && rembCache.v === ventes && Date.now() - rembCache.t < 15000) return rembCache.x;
+    const x = calculerRemboursements({ evts: recupEvts, retoursSR: retours, ventesSR: ventes, tauxAchat: (typeof tauxTvaAchat === 'function' ? tauxTvaAchat() : 20) / 100,
+        conv: (m, d, date) => (!d || d === 'EUR') ? m : (typeof versEur === 'function' ? versEur(m, d, date) : null),
+        sansTva: (site) => typeof PAYS_SANS_TVA_VENDEUR !== 'undefined' && typeof paysDeMarketplace === 'function' && PAYS_SANS_TVA_VENDEUR.has(paysDeMarketplace(site)) });
+    rembCache = { e: recupEvts, r: retours, v: ventes, t: Date.now(), x };
+    return x;
+}
+const rembDansPeriode = (l, debut, fin) => l.filter(x => (!debut || x.date >= debut) && (!fin || x.date <= fin) && filtreMarcheRetour(x));
 // Bénéfice « provisoire » : la période va plus loin que le dernier remboursement client connu
 function mentionProvisoire(debut, fin) {
+    const imp = typeof recupImports !== 'undefined' && recupImports.find(i => i.source === 'remboursement_client');
+    if (imp && imp.dernier_succes && recupEvts.length) {
+        const d = new Date(imp.dernier_succes), n = rembDansPeriode(rembAmazon().hors, debut, fin).length;
+        if (!fin || fin.slice(0, 7) < dateLocaleISO(d).slice(0, 7)) return n ? `${n} remboursement(s) hors calcul` : '';
+        return `${Date.now() - d.getTime() > 48 * 36e5 ? 'Attention, remboursements plus à jour depuis le' : 'Remboursements importés le'} ${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${n ? ` · ${n} hors calcul` : ''}`;
+    }
     const dernier = retours.reduce((m, r) => { const d = String(r.date_retour || '').slice(0, 10); return d > m ? d : m; }, '');
     if (!dernier || !fin || fin <= dernier || fin.slice(0, 7) < dernier.slice(0, 7)) return '';
     return `Provisoire : remboursements comptés jusqu'au ${dernier.slice(8, 10)}/${dernier.slice(5, 7)}`;
 }
 function chiffresPeriode(debut, fin) {
     const vs = ventesEntre(debut, fin);
-    const rets = retoursEntre(debut, fin);
+    const rA = rembAmazon(), rets = retoursEntre(debut, fin).filter(r => !rA.remplaces.has(r.id)), ram = rembDansPeriode(rA.comptees, debut, fin);
     const avecTva = typeof tvaDansBenefice === 'function' && tvaDansBenefice();
-    const remb = rets.reduce((s, r) => s + (Number(r.total) || 0), 0);
+    const remb = rets.reduce((s, r) => s + (Number(r.total) || 0), 0) + ram.reduce((s, l) => s + l.total, 0);
     const tvaAch = avecTva && typeof tauxTvaAchat === 'function' ? tauxTvaAchat() / 100 : 0; // le coût récupéré est hors TVA : la TVA d'achat a déjà été déduite à la vente
     // Remboursement hors TVA (la TVA rendue au client baisse la TVA à reverser, comme pour les ventes)
     const rembNet = rets.reduce((s, r) => {
         const code = (typeof paysDeMarketplace === 'function' && paysDeMarketplace(r.marketplace)) || 'FR';
         const t = avecTva && !(typeof PAYS_SANS_TVA_VENDEUR !== 'undefined' && PAYS_SANS_TVA_VENDEUR.has(code)) && typeof tauxTva === 'function' ? tauxTva(code) / 100 : 0;
         return s + (Number(r.total) || 0) / (1 + t);
-    }, 0);
+    }, 0) + ram.reduce((s, l) => s + (avecTva ? -l.debite + l.commissions - l.gardes : l.total), 0);
     // Valeur récupérée : celle saisie, sinon le coût d'achat des articles remis en stock Amazon ou pas encore classés (la plupart des retours se revendent)
-    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (['stock_amazon', ''].includes(r.devenir || '') && typeof coutRetour === 'function' ? coutRetour(r) / (1 + tvaAch) : 0)), 0);
+    const recup = rets.reduce((s, r) => s + (Number(r.valeur_recuperee) > 0 ? Number(r.valeur_recuperee) : (['stock_amazon', ''].includes(r.devenir || '') && typeof coutRetour === 'function' ? coutRetour(r) / (1 + tvaAch) : 0)), 0) + ram.reduce((s, l) => s + l.indem + (avecTva ? l.cout : l.coutTtc), 0);
     const somme = (f) => vs.reduce((s, v) => s + (f(v) || 0), 0);
     const chiffrees = vs.filter(v => v.prix_achat_unitaire > 0 && v.prix_total > 0);
     const net = somme(v => typeof beneficeNet === 'function' ? beneficeNet(v) : v.benefice);
@@ -253,9 +271,16 @@ function ouvrirDetailEntre(debut, fin, titre) {
             <td class="c-prod"><div class="achat-nom">${escapeHtml(x.nom)}</div>${x.pid && asinDe.get(x.pid) ? `<div class="sous-prix">${escapeHtml(asinDe.get(x.pid))}</div>` : ''}${x.sansCout ? `<div class="sous-prix" style="color:var(--warning)">coût d'achat manquant</div>` : ''}</td>
             <td class="num" data-l="Unités">${x.unites}</td><td class="num" data-l="Ventes">${fmtEur(x.ca)}</td><td class="num" data-l="Frais">${fmtEur(-x.frais)}</td>
             <td class="num" data-l="Bénéfice" style="font-weight:700;color:${x.net >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(x.net)}</td></tr>`).join('') : '<tr><td colspan="5" class="kpi-sous">Aucune vente sur cette période.</td></tr>'}
-        ${c.remb || c.recup ? `<tr style="cursor:default"><td class="c-prod"><div class="achat-nom">Remboursements clients (retours)</div><div class="sous-prix">${retoursEntre(debut, fin).length} retour(s)${c.recup ? ' · dont ' + fmtEur(c.recup) + ' récupérés' : ''}</div></td><td class="num"></td><td class="num"></td><td class="num"></td>
+        ${c.remb || c.recup ? `<tr style="cursor:default"><td class="c-prod"><div class="achat-nom">Remboursements clients (retours)</div><div class="sous-prix">${retoursEntre(debut, fin).filter(r => !rembAmazon().remplaces.has(r.id)).length + rembDansPeriode(rembAmazon().comptees, debut, fin).length} retour(s)${c.recup ? ' · dont ' + fmtEur(c.recup) + ' récupérés' : ''}</div></td><td class="num"></td><td class="num"></td><td class="num"></td>
             <td class="num" style="font-weight:700;color:${c.rembNet + c.recup >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(c.rembNet + c.recup)}</td></tr>` : ''}
-        </tbody></table></div></div>`;
+        ${blocRembHors(debut, fin)}</tbody></table></div></div>`;
+}
+// Remboursements laissés hors du bénéfice : toujours visibles, avec leur nombre et la raison
+function blocRembHors(debut, fin) {
+    const l = rembDansPeriode(rembAmazon().hors, debut, fin);
+    if (!l.length) return '';
+    return Object.entries(REMB_STATUTS).map(([k, lib]) => { const x = l.filter(y => y.statut === k); return x.length ? `<tr style="cursor:default"><td class="c-prod" colspan="4"><div class="achat-nom">${lib} · ${x.length} remboursement(s) hors calcul</div>${x.map(y => `<div class="sous-prix">${y.date.split('-').reverse().join('/')} · <code>${escapeHtml(y.commande)}</code> · ${escapeHtml(y.marketplace)} · ${escapeHtml(y.nom || y.sku)}${y.raison ? ' · ' + escapeHtml(y.raison) : ''}</div>`).join('')}</td>
+        <td class="num" data-l="Montant HT">${k === 'sans_montant' ? 'montant manquant' : fmtEur(-x.reduce((s, y) => s + (y.debite || 0), 0)) + '<div class="sous-prix">HT, non compté</div>'}</td></tr>` : ''; }).join('');
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('detail-periode')?.remove(); });
 

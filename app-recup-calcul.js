@@ -192,4 +192,4 @@ function rapprocherPaiements(retoursSR, paiements) {
     });
     return maj;
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { paiementsRetours, rapprocherPaiements, calculerRecup, etatImportsRecup, indemnisationsNettes, reprisesReclamation, retoursMalMarques, RECUP_ETATS };
+if (typeof module !== 'undefined' && module.exports) module.exports = { recupSku, recupJour, recupEcart, recupArr, paiementsRetours, rapprocherPaiements, calculerRecup, etatImportsRecup, indemnisationsNettes, reprisesReclamation, retoursMalMarques, RECUP_ETATS };

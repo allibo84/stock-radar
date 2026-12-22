@@ -66,7 +66,8 @@ function bilanDevenir(list) {
 // Pour le bloc « Résultat » de l'accueil : ce qu'on récupère sur les retours de la période,
 // hors remboursements FBA (déjà comptés dans leur propre ligne).
 function recupereRetoursPeriode(debut, fin) {
-    return retours.filter(r => { const d = String(r.date_retour || ''); return (!debut || d >= debut) && (!fin || d <= fin); })
+    const rA = typeof rembAmazon === 'function' ? rembAmazon().remplaces : new Set(); // déjà comptés par l'import Amazon
+    return retours.filter(r => { const d = String(r.date_retour || ''); return (!debut || d >= debut) && (!fin || d <= fin) && !rA.has(r.id); })
         .filter(r => r.devenir === 'stock_amazon' || r.devenir === 'revendu' || r.devenir === 'remis_stock')
         .reduce((s, r) => s + (Number(r.valeur_recuperee) || 0), 0);
 }

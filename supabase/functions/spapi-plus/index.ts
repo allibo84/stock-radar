@@ -1129,6 +1129,7 @@ async function recupFinances(t: string, e: any, fin: number) {
       // Une ligne relue garde les informations de commande déjà trouvées
       const ids = [...new Set(lignes.map(x => x.amazon_order_id).filter(x => /^[\w-]+$/.test(x)))];
       if (ids.length) { const c = new Map((await sbTout(`recup_evenements?select=amazon_order_id,details&user_id=eq.${compte().user}&source=eq.${source}&amazon_order_id=in.(${ids.join(',')})`)).filter((x: any) => x.details?.commande).map((x: any) => [x.amazon_order_id, x.details.commande])); lignes.forEach(x => { if (c.has(x.amazon_order_id)) x.details.commande = c.get(x.amazon_order_id); }); }
+      const gardes = new Map((await sbTout(`recup_evenements?select=cle,details->retenue_client&user_id=eq.${compte().user}&source=eq.${source}&details->retenue_client=not.is.null`)).map((x: any) => [x.cle, x.retenue_client])); lignes.forEach(x => { if (gardes.has(x.cle)) x.details.retenue_client = gardes.get(x.cle); });
       n += await recupRanger(source, lignes);
       next = j.payload?.NextToken || '';
       await pause(2100);

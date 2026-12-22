@@ -52,6 +52,8 @@ async function loadRecupDonnees() {
     if (typeof chargerTauxBce === 'function' && recupEvts.some(e => e.devise && e.devise !== 'EUR')) await chargerTauxBce();
     recupCache = null;
     await solderReclamationsAuto();
+    // Le bénéfice compte les remboursements de cet import : l'accueil est redessiné s'il est déjà affiché
+    if (recupEvts.length && document.getElementById('dash-tuiles')?.children.length && typeof updateDashboard === 'function') updateDashboard();
 }
 function recupResultat() {
     // Recalcul au plus toutes les 30 s, ou dès que les données changent
