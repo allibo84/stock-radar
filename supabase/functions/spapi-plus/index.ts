@@ -1111,8 +1111,11 @@ function recupRemboursements(liste: any[]) {
       else if (/^Shipping/.test(c.ChargeType)) m.port -= v; else m.autre -= v;
     }
     const a = (x: number) => Math.round(x * 100) / 100;
+    // Commission rendue (positif), frais gardés par Amazon (négatif) : tels qu'Amazon les code
+    const frais: Record<string, number> = {}; for (const f of it.ItemFeeAdjustmentList || []) { const v = f.FeeAmount?.CurrencyAmount || 0; if (v) frais[f.FeeType] = a((frais[f.FeeType] || 0) + v); }
+    const promos = a((it.PromotionAdjustmentList || []).reduce((s: number, p: any) => s + (p.PromotionAmount?.CurrencyAmount || 0), 0)), retenues = a((it.ItemTaxWithheldList || []).flatMap((x: any) => x.TaxesWithheld || []).reduce((s: number, c: any) => s + (c.ChargeAmount?.CurrencyAmount || 0), 0));
     return { cle: [r.AmazonOrderId, it.SellerSKU || '', r.PostedDate, it.OrderAdjustmentItemId || it.OrderItemId || ''].join('|'), amazon_order_id: r.AmazonOrderId || '', sku: it.SellerSKU || '', marketplace: String(r.MarketplaceName || '').toLowerCase(),
-      date_evt: dateIso(r.PostedDate), quantite: Math.abs(it.QuantityShipped || 0), devise, montant_article: a(m.article), montant_port: a(m.port), type_operation: 'RefundEvent', details: { ht: a(ht), charges: types } };
+      date_evt: dateIso(r.PostedDate), quantite: Math.abs(it.QuantityShipped || 0), devise, montant_article: a(m.article), montant_port: a(m.port), type_operation: 'RefundEvent', details: { ht: a(ht), charges: types, frais, promos, retenues } };
   }));
 }
 async function recupFinances(t: string, e: any, fin: number) {
@@ -1122,7 +1125,11 @@ async function recupFinances(t: string, e: any, fin: number) {
     let next = '';
     do {
       const j = await sp(t, `/finances/v0/financialEvents?${next ? 'NextToken=' + encodeURIComponent(next) : `PostedAfter=${new Date(x).toISOString()}&PostedBefore=${new Date(y).toISOString()}&MaxResultsPerPage=100`}`);
-      n += await recupRanger(source, recupRemboursements(j.payload?.FinancialEvents?.RefundEventList));
+      const lignes: any[] = recupRemboursements(j.payload?.FinancialEvents?.RefundEventList);
+      // Une ligne relue garde les informations de commande déjà trouvées
+      const ids = [...new Set(lignes.map(x => x.amazon_order_id).filter(x => /^[\w-]+$/.test(x)))];
+      if (ids.length) { const c = new Map((await sbTout(`recup_evenements?select=amazon_order_id,details&user_id=eq.${compte().user}&source=eq.${source}&amazon_order_id=in.(${ids.join(',')})`)).filter((x: any) => x.details?.commande).map((x: any) => [x.amazon_order_id, x.details.commande])); lignes.forEach(x => { if (c.has(x.amazon_order_id)) x.details.commande = c.get(x.amazon_order_id); }); }
+      n += await recupRanger(source, lignes);
       next = j.payload?.NextToken || '';
       await pause(2100);
       if (next && Date.now() > fin + 25e3) throw new Error('période trop longue à lire');
@@ -1141,6 +1148,14 @@ async function recupFinances(t: string, e: any, fin: number) {
   while (de > plancher + 36e5 && Date.now() < fin) {
     const x = Math.max(de - 2 * 864e5, plancher); await lire(x, de); de = x;
     await recupEtat(source, { periode_de: new Date(de).toISOString() });
+  }
+  // Remboursements lus avant l'ajout des commissions : relus par petites périodes, les plus récents d'abord
+  while (Date.now() < fin) {
+    const l = await sbTout(`recup_evenements?select=date_evt&user_id=eq.${compte().user}&source=eq.${source}&details->frais=is.null&order=date_evt.desc`), d = l?.[0]?.date_evt ? new Date(l[0].date_evt).getTime() : 0;
+    if (!d) break;
+    const avant = d; await lire(d - 36 * 36e5, Math.min(d + 6e4, maintenant));
+    const apres = await sbTout(`recup_evenements?select=date_evt&user_id=eq.${compte().user}&source=eq.${source}&details->frais=is.null&order=date_evt.desc`);
+    if (apres?.[0] && new Date(apres[0].date_evt).getTime() >= avant) break; // Amazon ne renvoie plus cette ligne : on n'insiste pas
   }
   return { lignes: n, du: new Date(de).toISOString().slice(0, 10), au: new Date(a).toISOString() };
 }
