@@ -2670,7 +2670,7 @@
                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
                             <button class="scan-button" onclick="openScanRetour()">Réceptionner un retour</button>
                             <label class="scan-button export" style="cursor:pointer;" title="Seller Central > Rapports > Expédié par Amazon > Retours clients"><span>Rapport des retours Amazon</span><input type="file" id="retours-rapport-input" accept=".txt,.tsv,.csv" style="display:none;" onchange="previewRapportRetours(this)"></label>
-                            <button class="scan-button export" id="btn-rapprocher-fba" disabled style="opacity:.5;" onclick="appliquerRemboursementsFba()" title="En pause pendant la correction des retours">Rapprocher les remboursements FBA</button>
+                            <button class="scan-button export" id="btn-rapprocher-fba" onclick="appliquerRemboursementsFba()" title="Retours payés par Amazon : même commande et même SKU">Rapprocher les remboursements FBA</button>
                             <button class="scan-button export" onclick="exportRetours()">Exporter</button>
                         </div>
                     </div>

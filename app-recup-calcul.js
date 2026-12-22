@@ -160,4 +160,36 @@ function retoursMalMarques(retoursSR, indem, depuis) {
         return { r, unites: l.reduce((s, i) => s + i.unites - i.unitesReprises, 0), verse: l.reduce((s, i) => s + i.verse, 0), repris: l.reduce((s, i) => s + i.repris, 0), trouvee: l.length > 0 };
     }).filter(x => x.unites <= 0);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { calculerRecup, etatImportsRecup, indemnisationsNettes, reprisesReclamation, retoursMalMarques, RECUP_ETATS };
+// Paiements « retour client » par commande + SKU : transactions importées (euros réels), complétées par le relevé Amazon, reprises marquées
+function paiementsRetours(ops, evts, conv) {
+    const par = new Map(), jours = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5, ajouter = (k, p) => { if (!par.has(k)) par.set(k, []); par.get(k).push(p); };
+    ops.forEach(o => { const c = String(o.cle || '').split('|')[4] || ''; if (/^\d{3}-\d{7}-\d{7}$/.test(c) && Number(o.total) > 0) ajouter(c + '|' + recupSku(o.sku), { commande: c, sku: recupSku(o.sku), date: recupJour(o.date_op), montant: Number(o.total), repere: 'Remboursement FBA ' + o.cle, repris: false }); });
+    indemnisationsNettes(evts, conv).lignes.filter(l => l.commande).forEach(l => {
+        const k = l.commande + '|' + l.sku;
+        // La même indemnisation peut figurer dans les deux sources, avec un décalage de quelques semaines : une seule est gardée
+        let p = (par.get(k) || []).filter(x => !x.id && jours(x.date, l.date) < 40 && (l.verse <= 0 || Math.abs(x.montant - l.verse) / l.verse < 0.3)).sort((a, b) => jours(a.date, l.date) - jours(b.date, l.date))[0];
+        if (!p) { p = { commande: l.commande, sku: l.sku, date: l.date, montant: recupArr(l.verse), repere: 'Indemnisation ' + l.id + '|' + l.sku, repris: false }; ajouter(k, p); }
+        p.id = l.id; if (l.reprises.length) p.repris = true;
+    });
+    return par;
+}
+// Rattache chaque paiement net à UN retour de la même commande et du même SKU. Jamais par le SKU seul. Un choix fait à la main n'est pas touché.
+function rapprocherPaiements(retoursSR, paiements) {
+    const par = new Map(), maj = [];
+    retoursSR.forEach(r => { const k = (r.amazon_order_id || '') + '|' + recupSku(r.sku); if (r.amazon_order_id && r.sku) { if (!par.has(k)) par.set(k, []); par.get(k).push(r); } });
+    paiements.forEach((P, k) => {
+        const L = par.get(k); if (!L) return;
+        const net = P.filter(p => !p.repris), notes = L.map(r => String(r.note_devenir || '')).join(' ## ');
+        const dejaVal = L.filter(r => r.devenir === 'rembourse_amazon').reduce((s, r) => s + (Number(r.valeur_recuperee) || 0), 0), total = net.reduce((s, p) => s + p.montant, 0);
+        // Déjà compté : soit le repère est noté, soit le montant est déjà là (à 8 % près, taux de change)
+        if (!net.length || dejaVal >= total * 0.92 - 0.02) return;
+        const reste = net.filter(p => !notes.includes(p.repere));
+        const libres = L.filter(r => r.devenir_source !== 'manuel' && (!r.devenir || r.devenir === 'invendable_amazon' || r.devenir === 'non_revenu')).sort((a, b) => (Number(b.montant_produit) > 0) - (Number(a.montant_produit) > 0));
+        libres.forEach((r, i) => {
+            const pris = i === libres.length - 1 ? reste.splice(0) : reste.splice(0, 1); if (!pris.length) return;
+            maj.push([r.id, { devenir: 'rembourse_amazon', devenir_source: 'amazon_api', valeur_recuperee: recupArr(pris.reduce((s, p) => s + p.montant, 0)), date_devenir: pris.map(p => p.date).sort().pop() || null, note_devenir: pris.map(p => p.repere).join(' ## ') }]);
+        });
+    });
+    return maj;
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { paiementsRetours, rapprocherPaiements, calculerRecup, etatImportsRecup, indemnisationsNettes, reprisesReclamation, retoursMalMarques, RECUP_ETATS };

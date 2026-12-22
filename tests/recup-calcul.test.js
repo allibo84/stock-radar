@@ -49,3 +49,19 @@ test('Délais : la marge de 7 jours avance la limite, jamais l\'ouverture ; en c
     // Date comptable seule → limite avancée de 7 jours (17/03 → 10/03), ouverture inchangée
     const s = cas(calc({ ...le('2027-01-15'), retoursSR: [] }), HI); assert.equal(s.dateSure, false); assert.equal(s.debut, '2027-01-16'); assert.equal(s.fin, '2027-03-10'); assert.equal(s.etat, 'futur');
 });
+const { paiementsRetours, rapprocherPaiements } = require('../app-recup-calcul.js');
+const opR = (cmd, sku, total, date, h) => ({ cle: `${date} ${h || '10:00'}|Ajustement|Retour Client|${sku}|${cmd}|1|${total}`, sku, total, date_op: date }), retR = (id, cmd, sku, x = {}) => ({ id, amazon_order_id: cmd, sku, devenir: '', devenir_source: '', valeur_recuperee: 0, montant_produit: 20, note_devenir: '', ...x });
+const C1 = '111-1111111-1111111', C2 = '222-2222222-2222222';
+test('Bouton « Rapprocher » : même SKU mais autre commande → rien', () => assert.deepEqual(rapprocherPaiements([retR(1, C1, 'A')], paiementsRetours([opR(C2, 'A', 10, '2026-05-01')], [], conv)), []));
+test('Bouton « Rapprocher » : même commande mais autre SKU → rien', () => assert.deepEqual(rapprocherPaiements([retR(1, C1, 'A')], paiementsRetours([opR(C1, 'B', 10, '2026-05-01')], [], conv)), []));
+test('Bouton « Rapprocher » : bonne commande, un seul retour par paiement, et rien au 2e passage', () => {
+    const l = [retR(1, C1, 'A'), retR(2, C1, 'A'), retR(3, C2, 'A')], P = paiementsRetours([opR(C1, 'A', 10, '2026-05-01')], [], conv), m = rapprocherPaiements(l, P);
+    assert.equal(m.length, 1); assert.equal(m[0][1].valeur_recuperee, 10); Object.assign(l.find(r => r.id === m[0][0]), m[0][1]); assert.deepEqual(rapprocherPaiements(l, P), []);
+});
+test('Bouton « Rapprocher » : deux paiements sur un retour de 2 unités sont additionnés', () => { const m = rapprocherPaiements([retR(1, C1, 'A', { quantite: 2 })], paiementsRetours([opR(C1, 'A', 10, '2026-05-01', '10:00'), opR(C1, 'A', 10, '2026-05-01', '11:00')], [], conv)); assert.equal(m[0][1].valeur_recuperee, 20); });
+test('Bouton « Rapprocher » : même paiement vu dans les deux sources → compté une fois ; repris → ignoré ; choix manuel respecté', () => {
+    const e = { source: 'indemnisation', amazon_order_id: C1, sku: 'A', type_operation: 'CustomerReturn', quantite: 1, montant_article: 10, devise: 'EUR', date_evt: '2026-04-20', details: { id: '9' } }, o = [opR(C1, 'A', 10, '2026-05-01')];
+    assert.equal(rapprocherPaiements([retR(1, C1, 'A')], paiementsRetours(o, [e], conv))[0][1].valeur_recuperee, 10);
+    const rep = { ...e, amazon_order_id: '', type_operation: 'Reimbursement_Reversal', quantite: 0, montant_article: -10, details: { id: '10', origine_id: '9' } }; assert.deepEqual(rapprocherPaiements([retR(1, C1, 'A')], paiementsRetours(o, [e, rep], conv)), []);
+    assert.deepEqual(rapprocherPaiements([retR(1, C1, 'A', { devenir: 'revendu', devenir_source: 'manuel' })], paiementsRetours(o, [], conv)), []);
+});

@@ -321,25 +321,12 @@ async function confirmRapportRetours() {
 }
 
 // ─── Remboursements FBA « retour client non revenu » → devenir « Remboursé par Amazon » ───
-const RAPPROCHER_FBA_SUSPENDU = true;
+// Même numéro de commande ET même SKU, jamais le SKU seul (calcul testé : app-recup-calcul.js)
 function rapprocherRemboursementsFba() {
     if (typeof amazonOps === 'undefined') return [];
-    const ops = amazonOps.filter(o => o.categorie === 'remboursement_fba' && motifRemboursement(o.description) === 'Retour client non revenu' && (Number(o.total) || 0) > 0);
-    const dejaLies = new Set(retours.filter(r => r.devenir === 'rembourse_amazon' && r.note_devenir).map(r => r.note_devenir));
-    const candidats = retours.filter(r => devenirDe(r) === '' || (r.devenir === 'invendable_amazon' && r.devenir_source !== 'manuel'));
-    const pris = new Set(), maj = [];
-    ops.sort((a, b) => String(a.date_op || '').localeCompare(String(b.date_op || ''))).forEach(o => {
-        const repere = 'Remboursement FBA ' + o.cle;
-        if (dejaLies.has(repere)) return;
-        const sku = String(o.sku || '').toUpperCase();
-        if (!sku) return;
-        // Le remboursement arrive après le retour (en général 30 à 60 jours) : on prend le plus ancien retour du même SKU
-        const r = candidats.find(r => !pris.has(r.id) && String(r.sku || '').toUpperCase() === sku && String(r.date_retour || '') <= String(o.date_op || '') && String(r.date_retour || '') >= decalerJours(o.date_op, -150));
-        if (!r) return;
-        pris.add(r.id);
-        maj.push([r.id, { devenir: 'rembourse_amazon', devenir_source: 'auto', valeur_recuperee: +(Number(o.total) || 0).toFixed(2), date_devenir: o.date_op || null, note_devenir: repere }]);
-    });
-    return maj;
+    const ops = amazonOps.filter(o => o.categorie === 'remboursement_fba' || /zwrot kosztów zapasów|återdebitering av lager/i.test(o.description || ''));
+    const conv = (m, d, date) => (!d || d === 'EUR') ? m : (typeof versEur === 'function' ? versEur(m, d, date) : null);
+    return rapprocherPaiements(retours, paiementsRetours(ops, typeof recupEvts !== 'undefined' ? recupEvts : [], conv));
 }
 function decalerJours(iso, n) {
     const d = new Date(String(iso || '').slice(0, 10) + 'T12:00:00');
@@ -348,7 +335,6 @@ function decalerJours(iso, n) {
     return dateLocaleISO(d);
 }
 async function appliquerRemboursementsFba() {
-    if (RAPPROCHER_FBA_SUSPENDU) return toastInfo('Bouton en pause', 'Une correction des retours est en cours. Il reviendra une fois testé.');
     await verifierDevenirRetours();
     if (retoursDevenirOk === false) return toastWarning('Migration à exécuter', 'Exécutez migration-retours-devenir.sql dans Supabase, puis rechargez la page.');
     const maj = rapprocherRemboursementsFba();

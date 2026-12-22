@@ -274,15 +274,10 @@ async function appliquerRemboursementsAmazon(texte) {
     }
     const uid = getEffectiveUserId();
     let nRetours = 0, nRecla = 0, total = 0;
-    // 1. Retours sans devenir dont la commande a été remboursée par Amazon
-    for (const r of (typeof retours !== 'undefined' ? retours : [])) {
-        if (r.devenir || !r.amazon_order_id) continue;
-        const p = parCommande.get(r.amazon_order_id);
-        if (!p || p.montant <= 0) continue;
-        if (r.sku && p.sku.size && !p.sku.has(String(r.sku).toUpperCase())) continue;
-        const maj = { devenir: 'rembourse_amazon', devenir_source: 'amazon_api', valeur_recuperee: +p.montant.toFixed(2), date_devenir: p.date || dateLocaleISO(new Date()) };
-        const { error } = await sb.from('retours').update(maj).eq('id', r.id);
-        if (!error) { nRetours++; total += p.montant; }
+    // 1. Retours dont la commande + SKU a été payée par Amazon : même calcul que le bouton « Rapprocher », un paiement = un seul retour
+    for (const [id, maj] of (typeof rapprocherRemboursementsFba === 'function' ? rapprocherRemboursementsFba() : [])) {
+        const { error } = await sb.from('retours').update(maj).eq('id', id);
+        if (!error) { nRetours++; total += maj.valeur_recuperee; const r = retours.find(x => x.id === id); if (r) Object.assign(r, maj); }
     }
     // 2. Réclamations en cours : même commande (retour non reçu) ou même n° de dossier
     for (const c of reclamations) {
