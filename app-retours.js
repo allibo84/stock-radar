@@ -334,13 +334,23 @@ function decalerJours(iso, n) {
     d.setDate(d.getDate() + n);
     return dateLocaleISO(d);
 }
+// Le relevé Amazon dit quels paiements ont été repris : sans lui, ou s'il est trop vieux, on ne rapproche rien
+async function releveIndemnisationsPret() {
+    try { await loadRecupDonnees(); } catch (e) { return 'Relevé Amazon illisible : ' + e.message; }
+    const i = recupImports.find(x => x.source === 'indemnisation');
+    if (!i || !i.dernier_succes) return 'Le relevé des indemnisations Amazon n\'est pas encore importé pour ce compte.';
+    if (Date.now() - new Date(i.dernier_succes).getTime() > 48 * 36e5) return 'Le relevé des indemnisations Amazon date de plus de 48 h.';
+    return '';
+}
 async function appliquerRemboursementsFba() {
     await verifierDevenirRetours();
     if (retoursDevenirOk === false) return toastWarning('Migration à exécuter', 'Exécutez migration-retours-devenir.sql dans Supabase, puis rechargez la page.');
+    const souci = await releveIndemnisationsPret();
+    if (souci) return toastWarning('Rapprochement impossible', souci + ' Rien n\'a été modifié.');
     const maj = rapprocherRemboursementsFba();
     if (!maj.length) return toastInfo('Rien à rapprocher', 'Aucun remboursement FBA « retour client » ne correspond à un retour encore à traiter.');
     const total = maj.reduce((s, [, x]) => s + x.valeur_recuperee, 0);
-    if (!await srConfirm(`${maj.length} retour(s) n'est (ne sont) jamais revenu(s) et Amazon vous l'a payé : ${fmtEur(total)} au total.\n\nLes marquer « Remboursé par Amazon » ?`, 'Rapprocher les remboursements FBA')) return;
+    if (!await srConfirm(`${maj.length} retour(s) correspond(ent) à un paiement Amazon (même commande, même produit) : ${fmtEur(total)} au total.\n\nLes marquer « Remboursé par Amazon » ?`, 'Rapprocher les remboursements FBA')) return;
     let ok = 0;
     for (let k = 0; k < maj.length; k += 8) {
         const res = await Promise.all(maj.slice(k, k + 8).map(([id, x]) => sb.from('retours').update(x).eq('id', id)));

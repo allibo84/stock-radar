@@ -275,7 +275,7 @@ async function appliquerRemboursementsAmazon(texte) {
     const uid = getEffectiveUserId();
     let nRetours = 0, nRecla = 0, total = 0;
     // 1. Retours dont la commande + SKU a été payée par Amazon : même calcul que le bouton « Rapprocher », un paiement = un seul retour
-    for (const [id, maj] of (typeof rapprocherRemboursementsFba === 'function' ? rapprocherRemboursementsFba() : [])) {
+    for (const [id, maj] of (typeof releveIndemnisationsPret === 'function' && !await releveIndemnisationsPret() ? rapprocherRemboursementsFba() : [])) {
         const { error } = await sb.from('retours').update(maj).eq('id', id);
         if (!error) { nRetours++; total += maj.valeur_recuperee; const r = retours.find(x => x.id === id); if (r) Object.assign(r, maj); }
     }
