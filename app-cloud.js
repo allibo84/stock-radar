@@ -1510,6 +1510,7 @@ function stopAllScanners(sauf) {
     if (sauf !== 'quick') stopQuickScanner();
     if (sauf !== 'rangement' && typeof arreterCameraRangement === 'function') arreterCameraRangement();
     if (sauf !== 'scan-achat' && typeof arreterCameraScanAchat === 'function') arreterCameraScanAchat();
+    if (sauf !== 'reception' && typeof fermerReceptionScan === 'function') fermerReceptionScan();
 }
 
 async function startScanner() {
