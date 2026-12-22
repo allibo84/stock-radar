@@ -1,0 +1,44 @@
+// Lancer : node --test tests/*.test.js — vraies données Amazon, numéros de commande masqués (dépôt public)
+const test = require('node:test'), assert = require('node:assert');
+const { calculerRecup, reprisesReclamation } = require('../app-recup-calcul.js');
+const D = require('./recup-donnees.json');
+const TAUX = { EUR: 1, PLN: 4.3, GBP: 0.85 }, conv = (m, d) => TAUX[d] ? m / TAUX[d] : null;
+const LE_22 = Date.parse('2026-12-22T11:00:00Z');
+const frais = (quand) => D.imports.map(i => ({ ...i, etat: 'ok', dernier_succes: new Date(quand).toISOString(), periode_a: new Date(quand).toISOString() }));
+const calc = (o = {}) => calculerRecup({ evts: D.evts, imports: frais(o.maintenant || LE_22), retoursSR: D.retoursSR, ventesSR: D.ventesSR, maintenant: LE_22, conv, ...o });
+const cas = (r, ref) => r.cas.find(c => c.ref === ref);
+const plus = (e, x) => ({ ...e, ...x, details: { ...e.details, ...(x.details || {}) } });
+const HI = '404-2010545-5989000', le10 = Date.parse('2027-01-10T09:00:00Z');
+
+test('1. Aston Martin : port seul remboursé → absente', () => { const c = cas(calc(), '403-3379793-9315000'); assert.equal(c.etat, 'article_non_rembourse'); assert.equal(c.port, 3.99); assert.equal(c.article, 0); });
+test('2. COSRX : retournée abîmée → absente, dans les retours à contrôler', () => { const r = calc(); assert.equal(cas(r, '403-2383212-7846000').etat, 'retourne'); assert.ok(r.controle.some(x => x.ref === '403-2383212-7846000' && x.etat === 'CUSTOMER_DAMAGED')); });
+test('3. He-Man : indemnisée n° 9048589952 → absente, indiquée indemnisée', () => { const r = calc(), c = cas(r, '404-1048203-7787000'); assert.equal(c.etat, 'indemnise'); assert.equal(c.indemnisations[0].id, '9048589952'); assert.ok(!r.controle.some(x => x.ref === c.ref)); });
+test('4. Tefal : 1 unité sur 2 remboursée, retournée AVANT le remboursement → absente', () => { const c = cas(calc(), '402-9543366-1169000'); assert.equal(c.etat, 'retourne'); assert.equal(c.unites, 1); assert.equal(c.retournees, 1); });
+test('5. Dr.Reju-All : 10 unités, réclamable à partir du 10/01/2027', () => { const c = cas(calc(), HI); assert.equal(c.etat, 'futur'); assert.equal(c.debut, '2027-01-10'); assert.equal(c.restantes, 10); assert.equal(c.article, 569.3); assert.equal(c.montant, 474.42); });
+test('5b. Dr.Reju-All : pas la veille, mais réclamable le 10/01/2027 si rien n\'a changé', () => { assert.equal(cas(calc({ maintenant: Date.parse('2027-01-09T09:00:00Z') }), HI).etat, 'futur'); assert.equal(cas(calc({ maintenant: le10 }), HI).etat, 'reclamable'); });
+test('5c. Dr.Reju-All : 4 unités revenues et 1 indemnisée → 5 à réclamer', () => {
+    const m = D.evts.find(e => e.amazon_order_id === HI), base = { amazon_order_id: HI, sku: m.sku, date_evt: '2026-12-28T10:00:00Z' };
+    const c = cas(calc({ maintenant: le10, evts: [...D.evts, { ...base, source: 'retour_fba', cle: 'x', quantite: 4, type_operation: 'SELLABLE', details: {} }, { ...base, source: 'indemnisation', cle: 'y', quantite: 1, devise: 'EUR', montant_article: 36, type_operation: 'CustomerReturn', details: { id: '1' } }] }), HI);
+    assert.equal(c.etat, 'reclamable'); assert.equal(c.restantes, 5); assert.equal(c.montant, 237.21);
+});
+test('Indemnisation reprise sans retour de l\'unité → de nouveau réclamable', () => {
+    const m = D.evts.find(e => e.amazon_order_id === HI), ind = { source: 'indemnisation', sku: m.sku, devise: 'EUR', date_evt: '2026-12-28T10:00:00Z' };
+    const paye = { ...ind, cle: 'p', amazon_order_id: HI, quantite: 10, montant_article: 360, type_operation: 'CustomerReturn', details: { id: '77' } }, repris = { ...ind, cle: 'r', amazon_order_id: '', quantite: -10, montant_article: -360, type_operation: 'Reimbursement_Reversal', details: { id: '78', origine_id: '77' } };
+    assert.equal(cas(calc({ maintenant: le10, evts: [...D.evts, paye] }), HI).etat, 'indemnise');
+    const r = calc({ maintenant: le10, evts: [...D.evts, paye, repris] }); assert.equal(cas(r, HI).etat, 'reclamable');
+    assert.deepEqual(reprisesReclamation({ cle: 'retour_non_recu|' + HI + '|' + m.sku, type: 'retour_non_recu', reference: HI }, r.indemnisations).repris, 360);
+});
+test('Rowenta : commande introuvable chez Amazon → à vérifier, jamais réclamable', () => { const c = cas(calc(), '405-0836722-9537000'); assert.equal(c.etat, 'a_verifier'); assert.ok(c.raisons.length); });
+test('Import en échec, trop vieux (> 48 h) ou absent → tout est bloqué', () => {
+    const f = frais(le10), a = (imports) => { const r = calc({ maintenant: le10, imports }); assert.equal(r.imports.ok, false); assert.equal(cas(r, HI).etat, 'a_verifier'); };
+    f.forEach((x, n) => { a(f.map((i, k) => k === n ? { ...i, etat: 'erreur', erreur: 'test' } : i)); a(f.map((i, k) => k === n ? { ...i, dernier_succes: '2027-01-08T08:00:00Z' } : i)); a(f.filter((_, k) => k !== n)); });
+});
+test('Commande FBM, Émirats, geste commercial → jamais réclamables', () => {
+    const change = (x) => cas(calc({ maintenant: le10, ventesSR: x.v || D.ventesSR, evts: D.evts.map(e => e.amazon_order_id === HI ? plus(e, x) : e) }), HI).etat, cmd = D.evts.find(e => e.amazon_order_id === HI).details.commande;
+    assert.equal(change({ details: { commande: { ...cmd, canal: 'MFN' } } }), 'fbm'); assert.equal(change({ marketplace: 'amazon.ae' }), 'hors_zone');
+    assert.equal(change({ montant_article: 5, v: [{ id: 1, amazon_order_id: HI + '|1', quantite: 10, prix_unitaire: 56.93, canal: 'Amazon FBA' }] }), 'geste');
+});
+test('Montant absent ou taux de change manquant → montant à vérifier', () => {
+    for (const x of [{ montant_article: 0, montant_port: 0, details: { ht: 0 } }, { devise: 'XXX' }]) { const c = cas(calc({ maintenant: le10, evts: D.evts.map(e => e.amazon_order_id === HI ? plus(e, x) : e) }), HI); assert.equal(c.etat, 'a_verifier'); assert.ok(c.raisons.some(t => /Montant à vérifier/.test(t))); }
+});
+test('Après 105 jours → délai dépassé', () => assert.equal(cas(calc({ maintenant: Date.parse('2027-03-13T09:00:00Z') }), HI).etat, 'expire'));

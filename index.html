@@ -1255,6 +1255,17 @@
         .vente-emp { margin-top: 8px; font-size: 13.5px; }
         @media (max-width: 768px) { .emp-form > div { flex: 1 1 100%; max-width: none !important; } .emp-form input, .emp-form select { min-height: 48px; font-size: 17px; } }
         /* Retours */
+        .recup-imports { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+        .recup-imports > div { display: flex; flex-direction: column; gap: 1px; padding: 9px 12px; border: 1px solid var(--border); border-left: 3px solid var(--success); border-radius: 8px; font-size: 12.5px; color: var(--text-2); }
+        .recup-imports > div.ko { border-left-color: var(--danger); } .recup-imports strong { color: var(--text-1); font-size: 13px; }
+        .recup-alerte { border: 1px solid var(--danger); border-radius: 8px; padding: 11px 14px; margin-bottom: 12px; font-size: 13.5px; color: var(--text-1); background: rgba(192,57,43,.08); }
+        .recup-titre { font-size: 15px; margin: 18px 0 8px; color: var(--text-1); }
+        .recup-plus { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; } .recup-plus > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 6px 0; color: var(--text-1); }
+        .recup-pourquoi { margin-top: 5px; font-size: 12.5px; text-align: left; } .recup-pourquoi summary { cursor: pointer; color: var(--brand); font-weight: 600; padding: 3px 0; }
+        .recup-pourquoi > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px dotted var(--border); } .recup-pourquoi > div span { color: var(--text-2); } .recup-pourquoi > div strong { text-align: right; font-weight: 600; color: var(--text-1); }
+        .recup-pourquoi p { margin: 4px 0; color: var(--text-1); }
+        #recuperer-container .empty-state { padding: 22px 12px; }
+        @media (max-width: 760px) { .recup-imports { grid-template-columns: 1fr; } #recuperer-container td.recup-prod { display: block !important; text-align: left !important; } #recuperer-container td.recup-prod::before { display: none !important; } #recuperer-container td.recup-prod .sous-prix { text-align: left; } }
         .retours-aide { background: var(--info-bg); border: 1px solid rgba(52,152,219,.3); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 15px; font-size: 13.5px; color: var(--text-1); }
         .retours-import { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 15px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); font-size: 13.5px; }
         .retours-top-ligne { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
@@ -3220,7 +3231,8 @@
     <script src="app-stockage.js?v=20261208-11"></script>
     <script src="app-synchro.js?v=20261214-1"></script>
     <script src="app-pilotage.js?v=20261208-11"></script>
-    <script src="app-recuperer.js?v=20261208-11"></script>
+    <script src="app-recup-calcul.js?v=20261222-1"></script>
+    <script src="app-recuperer.js?v=20261222-1"></script>
     <script src="app-analyses-fichiers.js?v=20261212-3"></script>
     <script src="app-rentabilite.js?v=20261212-1"></script>
     <script src="app-offres.js?v=20261212-1"></script>

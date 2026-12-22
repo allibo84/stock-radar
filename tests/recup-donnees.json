@@ -1,0 +1,561 @@
+{
+ "evts": [
+  {
+   "cle": "407-6408545-4573000|64-T1VF-RI9E|2026-10-24T14:44:03+00:00|LPNWE459901612",
+   "sku": "64-T1VF-RI9E",
+   "asin": "B01MTLRX9D",
+   "devise": "",
+   "source": "retour_fba",
+   "details": {
+    "centre": "MAD4",
+    "raison": "NOT_COMPATIBLE",
+    "statut": "Unit returned to inventory"
+   },
+   "date_evt": "2026-10-24T14:44:03+00:00",
+   "quantite": 1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "SELLABLE",
+   "amazon_order_id": "407-6408545-4573000",
+   "montant_article": null
+  },
+  {
+   "cle": "404-1048203-7787000|OW-BDBP-T03Z|2026-09-21T08:56:24+00:00|LPNHK495109701",
+   "sku": "OW-BDBP-T03Z",
+   "asin": "B0CLWGSZ3Z",
+   "devise": "",
+   "source": "retour_fba",
+   "details": {
+    "centre": "KTW1",
+    "raison": "UNDELIVERABLE_REFUSED",
+    "statut": "Reimbursed"
+   },
+   "date_evt": "2026-09-21T08:56:24+00:00",
+   "quantite": 1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "CARRIER_DAMAGED",
+   "amazon_order_id": "404-1048203-7787000",
+   "montant_article": null
+  },
+  {
+   "cle": "403-2383212-7846000|H5-D3V8-5165|2026-09-17T18:52:03+00:00|LPNRP100810851",
+   "sku": "H5-D3V8-5165",
+   "asin": "B091SMLYX9",
+   "devise": "",
+   "source": "retour_fba",
+   "details": {
+    "centre": "KTW1",
+    "raison": "NO_REASON_GIVEN",
+    "statut": "Unit returned to inventory"
+   },
+   "date_evt": "2026-09-17T18:52:03+00:00",
+   "quantite": 1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "CUSTOMER_DAMAGED",
+   "amazon_order_id": "403-2383212-7846000",
+   "montant_article": null
+  },
+  {
+   "cle": "402-9543366-1169000|19-PZ5J-C2ET|2026-09-02T11:00:21+00:00|LPNHK568056554",
+   "sku": "19-PZ5J-C2ET",
+   "asin": "B07GLF1P6T",
+   "devise": "",
+   "source": "retour_fba",
+   "details": {
+    "centre": "WRO1",
+    "raison": "DEFECTIVE",
+    "statut": "Unit returned to inventory"
+   },
+   "date_evt": "2026-09-02T11:00:21+00:00",
+   "quantite": 1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "DEFECTIVE",
+   "amazon_order_id": "402-9543366-1169000",
+   "montant_article": null
+  },
+  {
+   "cle": "9193264842|64-T1VF-RI9E|X002F3CGHD|407-6408545-4573000|CustomerReturn",
+   "sku": "64-T1VF-RI9E",
+   "asin": "B01MTLRX9D",
+   "devise": "EUR",
+   "source": "indemnisation",
+   "details": {
+    "id": "9193264842",
+    "cas": "",
+    "stock": 0,
+    "especes": 1,
+    "unitaire": 12.03,
+    "origine_id": "",
+    "origine_type": ""
+   },
+   "date_evt": "2026-10-16T10:16:46+00:00",
+   "quantite": 1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "CustomerReturn",
+   "amazon_order_id": "407-6408545-4573000",
+   "montant_article": 12.03
+  },
+  {
+   "cle": "9048589952|OW-BDBP-T03Z|X002IULHRN|404-1048203-7787000|CustomerReturn",
+   "sku": "OW-BDBP-T03Z",
+   "asin": "B0CLWGSZ3Z",
+   "devise": "PLN",
+   "source": "indemnisation",
+   "details": {
+    "id": "9048589952",
+    "cas": "",
+    "stock": 0,
+    "especes": 1,
+    "unitaire": 27.86,
+    "origine_id": "",
+    "origine_type": ""
+   },
+   "date_evt": "2026-09-24T01:27:36+00:00",
+   "quantite": 1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "CustomerReturn",
+   "amazon_order_id": "404-1048203-7787000",
+   "montant_article": 27.86
+  },
+  {
+   "cle": "402-9543366-1169000|19-PZ5J-C2ET|2026-09-08T09:45:23Z|49569455961642",
+   "sku": "19-PZ5J-C2ET",
+   "asin": "",
+   "devise": "PLN",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 226.89,
+    "charges": {
+     "Principal": -226.89
+    },
+    "commande": {
+     "site": "amazon.pl",
+     "achat": "2025-05-15T13:34:32Z",
+     "canal": "AFN",
+     "total": 453.78,
+     "devise": "PLN",
+     "unites": 2
+    }
+   },
+   "date_evt": "2026-09-08T09:45:23+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.pl",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "402-9543366-1169000",
+   "montant_article": 226.89
+  },
+  {
+   "cle": "404-2010545-5989000|HI-02N5-RSJT|2026-11-26T14:43:40Z|70538170472122",
+   "sku": "HI-02N5-RSJT",
+   "asin": "",
+   "devise": "EUR",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 426.97,
+    "charges": {
+     "Tax": -85.4,
+     "Principal": -426.97
+    },
+    "commande": {
+     "site": "amazon.fr",
+     "achat": "2026-11-10T13:13:32Z",
+     "canal": "AFN",
+     "total": 569.3,
+     "devise": "EUR",
+     "unites": 10
+    }
+   },
+   "date_evt": "2026-11-26T14:43:40+00:00",
+   "quantite": 9,
+   "marketplace": "amazon.fr",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "404-2010545-5989000",
+   "montant_article": 512.37
+  },
+  {
+   "cle": "404-2010545-5989000|HI-02N5-RSJT|2026-11-26T14:43:40Z|70538170472122#2",
+   "sku": "HI-02N5-RSJT",
+   "asin": "",
+   "devise": "EUR",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 47.45,
+    "charges": {
+     "Tax": -9.48,
+     "Principal": -47.45
+    },
+    "commande": {
+     "site": "amazon.fr",
+     "achat": "2026-11-10T13:13:32Z",
+     "canal": "AFN",
+     "total": 569.3,
+     "devise": "EUR",
+     "unites": 10
+    }
+   },
+   "date_evt": "2026-11-26T14:43:40+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.fr",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "404-2010545-5989000",
+   "montant_article": 56.93
+  },
+  {
+   "cle": "405-0836722-9537000|SK-BUJU-D1MM|2026-09-30T14:27:51Z|42224408205362",
+   "sku": "SK-BUJU-D1MM",
+   "asin": "",
+   "devise": "EUR",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 62.42,
+    "charges": {
+     "Tax": -12.48,
+     "Principal": -62.42
+    },
+    "commande": {
+     "absente": true
+    }
+   },
+   "date_evt": "2026-09-30T14:27:51+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.fr",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "405-0836722-9537000",
+   "montant_article": 74.9
+  },
+  {
+   "cle": "404-1048203-7787000|OW-BDBP-T03Z|2026-09-23T08:13:24Z|66810906404002",
+   "sku": "OW-BDBP-T03Z",
+   "asin": "",
+   "devise": "PLN",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 35.35,
+    "charges": {
+     "Tax": -8.13,
+     "Principal": -35.35
+    },
+    "commande": {
+     "site": "amazon.pl",
+     "achat": "2026-08-22T05:20:15Z",
+     "canal": "AFN",
+     "total": 43.48,
+     "devise": "PLN",
+     "unites": 1
+    }
+   },
+   "date_evt": "2026-09-23T08:13:24+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.pl",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "404-1048203-7787000",
+   "montant_article": 43.48
+  },
+  {
+   "cle": "403-2383212-7846000|H5-D3V8-5165|2026-09-22T11:38:05Z|67492040353962",
+   "sku": "H5-D3V8-5165",
+   "asin": "",
+   "devise": "PLN",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 39.64,
+    "charges": {
+     "Tax": -9.12,
+     "Principal": -39.64
+    },
+    "commande": {
+     "site": "amazon.pl",
+     "achat": "2026-09-09T09:06:46Z",
+     "canal": "AFN",
+     "total": 48.76,
+     "devise": "PLN",
+     "unites": 1
+    }
+   },
+   "date_evt": "2026-09-22T11:38:05+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.pl",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "403-2383212-7846000",
+   "montant_article": 48.76
+  },
+  {
+   "cle": "403-3379793-9315000|81-RS3I-LGZV|2026-09-17T23:16:06Z|67365628068362",
+   "sku": "81-RS3I-LGZV",
+   "asin": "",
+   "devise": "EUR",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 0,
+    "charges": {
+     "ShippingTax": -0.7,
+     "ShippingCharge": -3.29
+    },
+    "commande": {
+     "site": "amazon.es",
+     "achat": "2026-09-05T08:43:32Z",
+     "canal": "AFN",
+     "total": 35.99,
+     "devise": "EUR",
+     "unites": 1
+    }
+   },
+   "date_evt": "2026-09-17T23:16:06+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.es",
+   "montant_port": 3.99,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "403-3379793-9315000",
+   "montant_article": 0
+  },
+  {
+   "cle": "407-6408545-4573000|64-T1VF-RI9E|2026-09-05T12:07:06Z|66842734570802",
+   "sku": "64-T1VF-RI9E",
+   "asin": "",
+   "devise": "EUR",
+   "source": "remboursement_client",
+   "details": {
+    "ht": 16.52,
+    "charges": {
+     "Tax": -3.47,
+     "Principal": -16.52
+    },
+    "commande": {
+     "site": "amazon.es",
+     "achat": "2026-08-23T07:26:27Z",
+     "canal": "AFN",
+     "total": 19.99,
+     "devise": "EUR",
+     "unites": 1
+    }
+   },
+   "date_evt": "2026-09-05T12:07:06+00:00",
+   "quantite": 1,
+   "marketplace": "amazon.es",
+   "montant_port": 0,
+   "type_operation": "RefundEvent",
+   "amazon_order_id": "407-6408545-4573000",
+   "montant_article": 19.99
+  },
+  {
+   "cle": "9250624502|64-T1VF-RI9E|X002F3CGHD||Reimbursement_Reversal",
+   "sku": "64-T1VF-RI9E",
+   "asin": "B01MTLRX9D",
+   "devise": "EUR",
+   "source": "indemnisation",
+   "details": {
+    "id": "9250624502",
+    "cas": "",
+    "stock": 0,
+    "especes": -1,
+    "unitaire": -12.03,
+    "origine_id": "9193264842",
+    "origine_type": "CustomerReturn"
+   },
+   "date_evt": "2026-10-25T08:23:09+00:00",
+   "quantite": -1,
+   "marketplace": "",
+   "montant_port": null,
+   "type_operation": "Reimbursement_Reversal",
+   "amazon_order_id": "",
+   "montant_article": -12.03
+  }
+ ],
+ "imports": [
+  {
+   "etat": "ok",
+   "erreur": "",
+   "source": "remboursement_client",
+   "demande_a": null,
+   "periode_a": "2026-12-22T09:44:29.068+00:00",
+   "demande_de": null,
+   "periode_de": "2026-07-02T09:44:29.068+00:00",
+   "rapport_id": "",
+   "dernier_essai": "2026-12-22T09:58:42.832+00:00",
+   "dernier_succes": "2026-12-22T09:49:40.248+00:00"
+  },
+  {
+   "etat": "ok",
+   "erreur": "",
+   "source": "retour_fba",
+   "demande_a": "2026-12-22T09:44:28.259+00:00",
+   "periode_a": "2026-12-22T09:44:28.259+00:00",
+   "demande_de": "2026-06-05T09:49:28.258+00:00",
+   "periode_de": "2026-06-05T09:49:28.258+00:00",
+   "rapport_id": "",
+   "dernier_essai": "2026-12-22T09:49:28.68+00:00",
+   "dernier_succes": "2026-12-22T09:52:12.958+00:00"
+  },
+  {
+   "etat": "ok",
+   "erreur": "",
+   "source": "indemnisation",
+   "demande_a": "2026-12-22T09:44:28.722+00:00",
+   "periode_a": "2026-12-22T09:44:28.722+00:00",
+   "demande_de": "2026-06-05T09:49:28.722+00:00",
+   "periode_de": "2026-06-05T09:49:28.722+00:00",
+   "rapport_id": "",
+   "dernier_essai": "2026-12-22T09:49:29.037+00:00",
+   "dernier_succes": "2026-12-22T09:52:13.357+00:00"
+  }
+ ],
+ "retoursSR": [
+  {
+   "id": 377,
+   "amazon_order_id": "403-3379793-9315000",
+   "sku": "81-RS3I-LGZV",
+   "vente_id": 4179,
+   "marketplace": "amazon.es",
+   "date_retour": "2026-09-12",
+   "quantite": 1,
+   "montant_produit": 0,
+   "total": 0.12,
+   "devenir": "",
+   "devenir_source": ""
+  },
+  {
+   "id": 776,
+   "amazon_order_id": "405-0836722-9537000",
+   "sku": "SK-BUJU-D1MM",
+   "vente_id": null,
+   "marketplace": "amazon.fr",
+   "date_retour": "2026-09-30",
+   "quantite": 1,
+   "montant_produit": 62.42,
+   "total": -63.79,
+   "devenir": "",
+   "devenir_source": ""
+  },
+  {
+   "id": 965,
+   "amazon_order_id": "404-1048203-7787000",
+   "sku": "OW-BDBP-T03Z",
+   "vente_id": 14228,
+   "marketplace": "amazon.pl",
+   "date_retour": "2026-09-23",
+   "quantite": 1,
+   "montant_produit": 8.08,
+   "total": -8.95,
+   "devenir": "",
+   "devenir_source": ""
+  },
+  {
+   "id": 964,
+   "amazon_order_id": "403-2383212-7846000",
+   "sku": "H5-D3V8-5165",
+   "vente_id": 14489,
+   "marketplace": "amazon.pl",
+   "date_retour": "2026-09-17",
+   "quantite": 1,
+   "montant_produit": 9.1,
+   "total": -10.52,
+   "devenir": "",
+   "devenir_source": ""
+  },
+  {
+   "id": 962,
+   "amazon_order_id": "402-9543366-1169000",
+   "sku": "19-PZ5J-C2ET",
+   "vente_id": null,
+   "marketplace": "amazon.pl",
+   "date_retour": "2026-09-08",
+   "quantite": 1,
+   "montant_produit": 52.55,
+   "total": -46.11,
+   "devenir": "",
+   "devenir_source": ""
+  },
+  {
+   "id": 373,
+   "amazon_order_id": "407-6408545-4573000",
+   "sku": "64-T1VF-RI9E",
+   "vente_id": 3185,
+   "marketplace": "amazon.es",
+   "date_retour": "2026-09-05",
+   "quantite": 1,
+   "montant_produit": 16.52,
+   "total": -18.6,
+   "devenir": "stock_amazon",
+   "devenir_source": "amazon"
+  },
+  {
+   "id": 997,
+   "amazon_order_id": "404-2010545-5989000",
+   "sku": "HI-02N5-RSJT",
+   "vente_id": 12930,
+   "marketplace": "amazon.fr",
+   "date_retour": "2026-11-26",
+   "quantite": 9,
+   "montant_produit": 426.97,
+   "total": -412.82,
+   "devenir": "",
+   "devenir_source": ""
+  },
+  {
+   "id": 998,
+   "amazon_order_id": "404-2010545-5989000",
+   "sku": "HI-02N5-RSJT",
+   "vente_id": 12930,
+   "marketplace": "amazon.fr",
+   "date_retour": "2026-11-26",
+   "quantite": 1,
+   "montant_produit": 47.45,
+   "total": -56.93,
+   "devenir": "",
+   "devenir_source": ""
+  }
+ ],
+ "ventesSR": [
+  {
+   "id": 3185,
+   "amazon_order_id": "407-6408545-4573000|66842734570802",
+   "quantite": 1,
+   "prix_unitaire": 19.99,
+   "canal": "Amazon FBA",
+   "date_vente": "2026-08-23"
+  },
+  {
+   "id": 4179,
+   "amazon_order_id": "403-3379793-9315000|67365628068362",
+   "quantite": 1,
+   "prix_unitaire": 35.99,
+   "canal": "Amazon FBA",
+   "date_vente": "2026-09-05"
+  },
+  {
+   "id": 14489,
+   "amazon_order_id": "403-2383212-7846000|67492040353962",
+   "quantite": 1,
+   "prix_unitaire": 11.3,
+   "canal": "Amazon FBA",
+   "date_vente": "2026-09-09"
+  },
+  {
+   "id": 12930,
+   "amazon_order_id": "404-2010545-5989000|70538170472122",
+   "quantite": 10,
+   "prix_unitaire": 56.93,
+   "canal": "Amazon FBA",
+   "date_vente": "2026-11-10"
+  },
+  {
+   "id": 14228,
+   "amazon_order_id": "404-1048203-7787000|66810906404002",
+   "quantite": 1,
+   "prix_unitaire": 10.09,
+   "canal": "Amazon FBA",
+   "date_vente": "2026-08-22"
+  }
+ ]
+}
