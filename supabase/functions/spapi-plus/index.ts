@@ -3,6 +3,7 @@
 //   ?action=demander     rapports de la nuit : retours clients, grand livre FBA, frais de stockage, TVA
 //   ?action=collecter    récupère les rapports prêts → table rapports_plus
 //   ?action=argent       virements Amazon (groupes financiers), frais de services, coupons, promotions
+//   ?action=recup        argent à récupérer : remboursements clients, retours FBA, indemnisations → recup_evenements
 //   ?action=bsr          classement des ventes des produits en stock → bsr_historique
 //   ?action=offres_pays  Buy Box en Allemagne, Italie, Espagne (à tour de rôle) → offres_amazon
 //   ?action=repricer     repricer automatique France (si activé dans Stock Radar) ; &essai=1 : simulation sans rien changer
@@ -1052,6 +1053,114 @@ async function autorise(req: Request) {
 const CORS = { 'Access-Control-Allow-Origin': 'https://allibo84.github.io', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
 
+// ───────── Argent à récupérer : remboursements clients, retours FBA, indemnisations ─────────
+// Un seul appel (?action=recup) à relancer régulièrement : il demande les rapports, ramasse ceux qui sont prêts,
+// lit les remboursements clients et remonte l'historique petit à petit. Tout est reconnu par les codes Amazon, jamais par un libellé traduit.
+const RECUP_JOURS = 200, RECUP_REPRISE = 60, RECUP_RAPPORTS: Record<string, string> = { retour_fba: 'GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA', indemnisation: 'GET_FBA_REIMBURSEMENTS_DATA' };
+const recupEtat = (source: string, champs: any) => sbEcrire('POST', 'recup_imports?on_conflict=user_id,source', [{ user_id: compte().user, source, ...champs }], 'resolution=merge-duplicates,return=minimal');
+async function recupRanger(source: string, lignes: any[]) {
+  // Deux lignes identiques dans un même rapport = deux unités : numérotées, pour ne pas en perdre ni en doubler
+  const vus = new Map<string, number>();
+  const l = lignes.map(x => { const n = (vus.get(x.cle) || 0) + 1; vus.set(x.cle, n); return { ...x, cle: n > 1 ? x.cle + '#' + n : x.cle, user_id: compte().user, source, maj: new Date().toISOString() }; });
+  for (let i = 0; i < l.length; i += 400) await sbEcrire('POST', 'recup_evenements?on_conflict=user_id,source,cle', l.slice(i, i + 400), 'resolution=merge-duplicates,return=minimal');
+  return l.length;
+}
+const nombre = (x: any) => { const v = parseFloat(String(x ?? '').replace(',', '.')); return isNaN(v) ? 0 : v; };
+const dateIso = (x: string) => { const d = new Date(x); return isNaN(d.getTime()) ? null : d.toISOString(); };
+function recupLignes(source: string, texte: string) {
+  const { entetes, lignes } = tableau(texte);
+  const requis = source === 'retour_fba' ? ['return-date', 'order-id', 'sku', 'quantity', 'detailed-disposition'] : ['reimbursement-id', 'amazon-order-id', 'reason', 'sku', 'quantity-reimbursed-total'];
+  const manque = requis.filter(k => !entetes.includes(k));
+  if (manque.length) throw new Error('rapport illisible, colonnes absentes : ' + manque.join(', '));
+  if (source === 'retour_fba') return lignes.map(o => ({ cle: [o['order-id'], o['sku'], o['return-date'], o['license-plate-number'] || ''].join('|'), amazon_order_id: o['order-id'], sku: o['sku'], asin: o['asin'] || '', nom: (o['product-name'] || '').slice(0, 200),
+    date_evt: dateIso(o['return-date']), quantite: parseInt(o['quantity']) || 0, type_operation: o['detailed-disposition'] || '', details: { raison: o['reason'] || '', statut: o['status'] || '', centre: o['fulfillment-center-id'] || '', lpn: o['license-plate-number'] || '' } }));
+  return lignes.map(o => ({ cle: [o['reimbursement-id'], o['sku'], o['fnsku'] || '', o['amazon-order-id'] || '', o['reason'] || ''].join('|'), amazon_order_id: o['amazon-order-id'] || '', sku: o['sku'], asin: o['asin'] || '', nom: (o['product-name'] || '').slice(0, 200),
+    date_evt: dateIso(o['approval-date']), quantite: parseInt(o['quantity-reimbursed-total']) || 0, devise: o['currency-unit'] || '', montant_article: nombre(o['amount-total']), type_operation: o['reason'] || '',
+    details: { id: o['reimbursement-id'], cas: o['case-id'] || '', unitaire: nombre(o['amount-per-unit']), especes: parseInt(o['quantity-reimbursed-cash']) || 0, stock: parseInt(o['quantity-reimbursed-inventory']) || 0, origine_id: o['original-reimbursement-id'] || '', origine_type: o['original-reimbursement-type'] || '' } }));
+}
+async function recupRapport(t: string, source: string, e: any) {
+  if (e?.etat === 'demande' && e.rapport_id) {
+    const r = await lireRapport(t, e.rapport_id);
+    if (r.etat === 'IN_QUEUE' || r.etat === 'IN_PROGRESS') {
+      if (Date.now() - new Date(e.dernier_essai).getTime() < 8 * 36e5) return 'en cours';
+      await recupEtat(source, { etat: 'erreur', erreur: 'rapport jamais prêt', rapport_id: '' }); return 'abandonné';
+    }
+    // CANCELLED : Amazon n'a aucune ligne sur la période. Une période vide n'est pas une erreur, mais un premier import vide n'est pas crédible.
+    if (r.etat !== 'DONE' && !(r.etat === 'CANCELLED' && e.dernier_succes)) { await recupEtat(source, { etat: 'erreur', erreur: r.etat === 'FATAL' ? 'refusé par Amazon' : r.etat, rapport_id: '' }); return r.etat; }
+    const n = r.etat === 'DONE' ? await recupRanger(source, recupLignes(source, r.texte!)) : 0;
+    const de = e.periode_de && e.periode_de < e.demande_de && e.periode_a >= e.demande_de ? e.periode_de : e.demande_de;
+    await recupEtat(source, { etat: 'ok', erreur: '', rapport_id: '', dernier_succes: new Date().toISOString(), periode_de: de, periode_a: e.demande_a });
+    return n + ' lignes';
+  }
+  // Après une erreur : nouvel essai au bout de 2 h ; sinon deux fois par jour
+  if (e && Date.now() - new Date(e.dernier_essai).getTime() < (e.etat === 'erreur' ? 2 : 11) * 36e5) return 'à jour';
+  // Premier import : tout l'historique. Ensuite, les 60 derniers jours (ou plus s'il y a un trou), car une ligne ancienne peut encore changer
+  const jours = !e?.periode_a ? RECUP_JOURS : Math.max(RECUP_REPRISE, Math.ceil((Date.now() - new Date(e.periode_a).getTime()) / 864e5) + 5);
+  const de = jour(jours), a = new Date(Date.now() - 5 * 6e4).toISOString();
+  const j = await sp(t, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify({ reportType: RECUP_RAPPORTS[source], marketplaceIds: [FR], dataStartTime: de, dataEndTime: a }) });
+  await recupEtat(source, { etat: 'demande', rapport_id: j.reportId, dernier_essai: new Date().toISOString(), demande_de: de, demande_a: a });
+  return 'demandé';
+}
+function recupRemboursements(liste: any[]) {
+  return (liste || []).flatMap((r: any) => (r.ShipmentItemAdjustmentList || []).map((it: any) => {
+    const m = { article: 0, port: 0, autre: 0 }; let devise = '', ht = 0; const types: Record<string, number> = {};
+    for (const c of it.ItemChargeAdjustmentList || []) {
+      const v = c.ChargeAmount?.CurrencyAmount || 0; devise = devise || c.ChargeAmount?.CurrencyCode || '';
+      if (v) types[c.ChargeType] = Math.round(((types[c.ChargeType] || 0) + v) * 100) / 100;
+      if (c.ChargeType === 'Principal') { m.article -= v; ht -= v; } else if (c.ChargeType === 'Tax') m.article -= v;
+      else if (/^Shipping/.test(c.ChargeType)) m.port -= v; else m.autre -= v;
+    }
+    const a = (x: number) => Math.round(x * 100) / 100;
+    return { cle: [r.AmazonOrderId, it.SellerSKU || '', r.PostedDate, it.OrderAdjustmentItemId || it.OrderItemId || ''].join('|'), amazon_order_id: r.AmazonOrderId || '', sku: it.SellerSKU || '', marketplace: String(r.MarketplaceName || '').toLowerCase(),
+      date_evt: dateIso(r.PostedDate), quantite: Math.abs(it.QuantityShipped || 0), devise, montant_article: a(m.article), montant_port: a(m.port), type_operation: 'RefundEvent', details: { ht: a(ht), charges: types } };
+  }));
+}
+async function recupFinances(t: string, e: any, fin: number) {
+  const source = 'remboursement_client', maintenant = Date.now() - 5 * 6e4, plancher = Date.now() - RECUP_JOURS * 864e5;
+  let de = e?.periode_de ? new Date(e.periode_de).getTime() : 0, a = e?.periode_a ? new Date(e.periode_a).getTime() : 0, n = 0;
+  const lire = async (x: number, y: number) => {
+    let next = '';
+    do {
+      const j = await sp(t, `/finances/v0/financialEvents?${next ? 'NextToken=' + encodeURIComponent(next) : `PostedAfter=${new Date(x).toISOString()}&PostedBefore=${new Date(y).toISOString()}&MaxResultsPerPage=100`}`);
+      n += await recupRanger(source, recupRemboursements(j.payload?.FinancialEvents?.RefundEventList));
+      next = j.payload?.NextToken || '';
+      await pause(2100);
+      if (next && Date.now() > fin + 25e3) throw new Error('période trop longue à lire');
+    } while (next);
+  };
+  await recupEtat(source, { dernier_essai: new Date().toISOString() });
+  if (!a) { a = maintenant; de = maintenant; }
+  // Le récent d'abord (avec 3 jours de recouvrement), puis l'historique en remontant
+  if (maintenant - a > 5 * 36e5 || de === a || e?.etat === 'erreur') {
+    let x = Math.max(a - 3 * 864e5, plancher);
+    while (x < maintenant && Date.now() < fin) {
+      const y = Math.min(x + 2 * 864e5, maintenant); await lire(x, y); if (de === a && x < de) de = x; a = Math.max(a, y); x = y;
+      await recupEtat(source, { etat: 'ok', erreur: '', periode_de: new Date(de).toISOString(), periode_a: new Date(a).toISOString(), ...(x >= maintenant ? { dernier_succes: new Date().toISOString() } : {}) });
+    }
+  }
+  while (de > plancher + 36e5 && Date.now() < fin) {
+    const x = Math.max(de - 2 * 864e5, plancher); await lire(x, de); de = x;
+    await recupEtat(source, { periode_de: new Date(de).toISOString() });
+  }
+  return { lignes: n, du: new Date(de).toISOString().slice(0, 10), au: new Date(a).toISOString() };
+}
+async function recup(t: string) {
+  const fin = Date.now() + 85e3, res: any = {};
+  const etats = Object.fromEntries((await sbTout(`recup_imports?select=*&user_id=eq.${compte().user}`)).map((x: any) => [x.source, x]));
+  const essayer = async (source: string, f: () => Promise<any>) => { try { res[source] = await f(); } catch (e) { const m = (e as Error).message.slice(0, 300); res[source] = { erreur: m }; await recupEtat(source, { etat: 'erreur', erreur: m, dernier_essai: new Date().toISOString() }).catch(() => null); } };
+  for (const s of Object.keys(RECUP_RAPPORTS)) await essayer(s, () => recupRapport(t, s, etats[s]));
+  await essayer('remboursement_client', () => recupFinances(t, etats.remboursement_client, fin));
+  return res;
+}
+// Tout ce qu'Amazon connaît d'une commande côté argent (sans aucune donnée d'acheteur)
+async function recupCommande(t: string, id: string) {
+  const j = await sp(t, `/finances/v0/orders/${id}/financialEvents?MaxResultsPerPage=100`), ev = j.payload?.FinancialEvents || {};
+  const it = (l: any[], cle: string, ch: string) => (l || []).flatMap((s: any) => (s[cle] || []).map((x: any) => ({ date: s.PostedDate, marketplace: s.MarketplaceName, sku: x.SellerSKU, qte: x.QuantityShipped,
+    montants: Object.fromEntries((x[ch] || []).filter((c: any) => c.ChargeAmount?.CurrencyAmount).map((c: any) => [c.ChargeType, c.ChargeAmount.CurrencyAmount + ' ' + c.ChargeAmount.CurrencyCode])), frais: Object.fromEntries([...(x.ItemFeeList || []), ...(x.ItemFeeAdjustmentList || [])].filter((f: any) => f.FeeAmount?.CurrencyAmount).map((f: any) => [f.FeeType, f.FeeAmount.CurrencyAmount])) })));
+  const commande = await sp(t, `/orders/v0/orders/${id}`).then(o => ({ achat: o.payload?.PurchaseDate, statut: o.payload?.OrderStatus, canal: o.payload?.FulfillmentChannel, vente_sur: o.payload?.SalesChannel })).catch(e => ({ erreur: (e as Error).message }));
+  return { id, commande, types: Object.keys(ev).filter(k => Array.isArray(ev[k]) && ev[k].length), expeditions: it(ev.ShipmentEventList, 'ShipmentItemList', 'ItemChargeList'), remboursements: it(ev.RefundEventList, 'ShipmentItemAdjustmentList', 'ItemChargeAdjustmentList') };
+}
+
 Deno.serve((req) => {
   const nom = new URL(req.url).searchParams.get('compte') || 'ab84';
   const c = COMPTES[nom];
@@ -1067,6 +1176,8 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'demander') return json(await demander(t, u.searchParams.get('types')?.split(',').filter(x => RAPPORTS[x])));
     if (action === 'collecter') return json(await collecter(t));
     if (action === 'argent') return json(await argent(t));
+    if (action === 'recup') return json(await recup(t));
+    if (action === 'recup_commande') { const id = u.searchParams.get('id') || ''; if (!/^\d{3}-\d{7}-\d{7}$/.test(id)) return json({ erreur: 'numéro de commande invalide' }, 400); return json(await recupCommande(t, id)); }
     if (action === 'bsr') return json(await bsr(t, Math.min(250, parseInt(u.searchParams.get('n') || '180') || 180)));
     if (action === 'offres_pays') return json(await offresPays(t));
     if (action === 'keepa_stock') return json(await keepaStock());
