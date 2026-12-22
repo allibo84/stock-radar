@@ -28,7 +28,7 @@ test('Indemnisation reprise sans retour de l\'unité → de nouveau réclamable'
     const r = calc({ maintenant: le10, evts: [...D.evts, paye, repris] }); assert.equal(cas(r, HI).etat, 'reclamable');
     assert.deepEqual(reprisesReclamation({ cle: 'retour_non_recu|' + HI + '|' + m.sku, type: 'retour_non_recu', reference: HI }, r.indemnisations).repris, 360);
 });
-test('Rowenta : commande introuvable chez Amazon → à vérifier, jamais réclamable', () => { const c = cas(calc(), '405-0836722-9537000'); assert.equal(c.etat, 'a_verifier'); assert.ok(c.raisons.length); });
+test('Rowenta : commande introuvable chez Amazon → à vérifier, jamais réclamable', () => { const c = cas(calc(), '405-0836722-9537000'); assert.equal(c.etat, 'a_verifier'); assert.equal(c.fin, '2027-01-13'); assert.equal(c.canal, ''); });
 test('Import en échec, trop vieux (> 48 h) ou absent → tout est bloqué', () => {
     const f = frais(le10), a = (imports) => { const r = calc({ maintenant: le10, imports }); assert.equal(r.imports.ok, false); assert.equal(cas(r, HI).etat, 'a_verifier'); };
     f.forEach((x, n) => { a(f.map((i, k) => k === n ? { ...i, etat: 'erreur', erreur: 'test' } : i)); a(f.map((i, k) => k === n ? { ...i, dernier_succes: '2027-01-08T08:00:00Z' } : i)); a(f.filter((_, k) => k !== n)); });
@@ -42,3 +42,10 @@ test('Montant absent ou taux de change manquant → montant à vérifier', () =>
     for (const x of [{ montant_article: 0, montant_port: 0, details: { ht: 0 } }, { devise: 'XXX' }]) { const c = cas(calc({ maintenant: le10, evts: D.evts.map(e => e.amazon_order_id === HI ? plus(e, x) : e) }), HI); assert.equal(c.etat, 'a_verifier'); assert.ok(c.raisons.some(t => /Montant à vérifier/.test(t))); }
 });
 test('Après 105 jours → délai dépassé', () => assert.equal(cas(calc({ maintenant: Date.parse('2027-03-13T09:00:00Z') }), HI).etat, 'expire'));
+test('Délais : la marge de 7 jours avance la limite, jamais l\'ouverture ; en cas de doute, la date la plus tardive ouvre', () => {
+    const decale = D.evts.map(e => e.amazon_order_id === HI && e.source === 'remboursement_client' ? { ...e, date_evt: '2026-12-02T10:00:00Z' } : e), le = (j) => ({ maintenant: Date.parse(j + 'T09:00:00Z'), evts: decale });
+    // Fichier : 26/11 ; relevé Amazon : 02/12 → ouverture le 16/01 (02/12 + 45), limite le 11/03 (26/11 + 105)
+    const c = cas(calc(le('2027-01-15')), HI); assert.equal(c.debut, '2027-01-16'); assert.equal(c.fin, '2027-03-11'); assert.equal(c.etat, 'futur'); assert.equal(cas(calc(le('2027-01-16')), HI).etat, 'reclamable');
+    // Date comptable seule → limite avancée de 7 jours (17/03 → 10/03), ouverture inchangée
+    const s = cas(calc({ ...le('2027-01-15'), retoursSR: [] }), HI); assert.equal(s.dateSure, false); assert.equal(s.debut, '2027-01-16'); assert.equal(s.fin, '2027-03-10'); assert.equal(s.etat, 'futur');
+});

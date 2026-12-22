@@ -74,8 +74,10 @@ function calculerRecup({ evts = [], imports = [], retoursSR = [], ventesSR = [],
         const canal = c0?.canal ? (c0.canal === 'AFN' ? 'FBA' : 'FBM') : v && /FB[AM]/.test(v.canal || '') ? (/FBA/.test(v.canal) ? 'FBA' : 'FBM') : '';
         const devise = R[0]?.devise || 'EUR', article = recupArr(R.reduce((s, e) => s + (Number(e.montant_article) || 0), 0)), port = recupArr(R.reduce((s, e) => s + (Number(e.montant_port) || 0), 0)), ht = recupArr(R.reduce((s, e) => s + (Number(e.details?.ht) || 0), 0));
         // Date du remboursement : la plus ancienne connue. Le relevé Amazon donne parfois une date comptable plus tardive de quelques jours.
-        const dR = R.map(e => recupJour(e.date_evt)).filter(Boolean).sort(), dS = S.filter(r => Number(r.montant_produit) || Number(r.total)).map(r => recupJour(r.date_retour)).filter(Boolean).sort();
-        const date = [dR[0], dS[0]].filter(Boolean).sort()[0] || '', derniere = dS.length ? [...dS].pop() : [...dR].pop() || date, dateSure = dS.length > 0;
+        // Ouverture : 45 jours après la date la plus TARDIVE connue. Limite : 105 jours après la plus ANCIENNE, moins 7 jours si seule la date comptable est connue.
+        const utiles = R.filter(e => Number(e.montant_article) > 0), dR = (utiles.length ? utiles : R).map(e => recupJour(e.date_evt)).filter(Boolean).sort();
+        const srUtiles = S.filter(r => Number(r.montant_produit)), dS = (srUtiles.length ? srUtiles : S.filter(r => Number(r.total))).map(r => recupJour(r.date_retour)).filter(Boolean).sort();
+        const dates = [...dR, ...dS].sort(), date = dates[0] || '', derniere = dates[dates.length - 1] || '', dateSure = dS.length > 0;
         const x = { type: 'retour_non_recu', cle: 'retour_non_recu|' + commande + '|' + sku, ref: commande, sku, marketplace: site, canal, devise, article, port, ht, date, dateSure, jours: recupEcart(date, auj),
             debut: recupPlus(derniere, RECUP_MIN), fin: recupPlus(date, RECUP_MAX - (dateSure ? 0 : RECUP_MARGE_DATE)), raisons: [], cmdAbsente: !!c0?.absente };
         x.reste = recupEcart(auj, x.fin);
