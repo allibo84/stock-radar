@@ -431,7 +431,7 @@ function setupRealtimeSync() {
 const GROUPES_MENU = {
     'achats': [['achats', 'Achats'], ['scan-achat', 'Scan avant achat'], ['analyses-fichiers', 'Analyse de fichiers'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']],
     'stock': [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['decisions', 'Décisions'], ['sante', 'Santé des données'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Stockage FBA'], ['offres', 'Offres & Buy Box'], ['repricer', 'Repricer'], ['nouveau-produit', 'Nouveau produit'], ['mouvements', 'Journal des mouvements'], ['inventaire', 'Inventaire']],
-    'ventes': [['ventes', 'Mes ventes'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
+    'ventes': [['ventes', 'Mes ventes'], ['a-completer', 'Ventes à compléter'], ['classement', 'Meilleurs produits'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin'], ['remboursements-fba', 'Remboursements FBA'], ['recuperer', 'Argent à récupérer'], ['tva', 'TVA'], ['tresorerie', 'Trésorerie'], ['import-amazon', 'Import Amazon']],
     'outils-export': [['outils-export', 'Export & sauvegarde'], ['aide', 'Aide & raccourcis']],
 };
 
@@ -481,6 +481,7 @@ function switchTab(tabName) {
     if (tabName === 'dashboard') updateDashboard();
     if (tabName === 'ventes') displayVentes();
     if (tabName === 'retours') displayRetours();
+    if (tabName === 'a-completer' && typeof displayACompleter === 'function') displayACompleter();
     if (tabName === 'vinted-lbc' && typeof displayVinted === 'function') displayVinted();
     if (tabName === 'tva' && typeof displayTva === 'function') displayTva();
     if (tabName === 'tva' && typeof displayReglagesRenta === 'function') displayReglagesRenta();
@@ -3248,9 +3249,11 @@ async function confirmAmazonImport() {
         return importerVentesPassees(passees, fraisPct);
     }
     let lignes = (amazonImportData || []).filter(l => l.etat === 'ok' && l.produit);
-    if (!lignes.length) return toastError('Rien à importer', 'Aucune ligne valide (vérifiez que vos produits ont bien leur ASIN renseigné).');
+    // Vente sans fiche : enregistrée dans « Ventes à compléter » au lieu d'être sautée
+    let sansFicheLignes = typeof venteSansFicheActive === 'function' && venteSansFicheActive() ? (amazonImportData || []).filter(l => l.etat === 'introuvable') : [];
+    if (!lignes.length && !sansFicheLignes.length) return toastError('Rien à importer', 'Aucune ligne valide (vérifiez que vos produits ont bien leur ASIN renseigné).');
     const nbManqueAvant = lignes.filter(l => l.manque > 0).length;
-    const msg = `Importer ${lignes.length} vente(s) Amazon ?\n\n- Le stock FBA/FBM sera décrémenté (fiche la plus ancienne d'abord)\n` + (nbManqueAvant ? `- ⚠️ ${nbManqueAvant} vente(s) dépassent le stock du canal : elles seront enregistrées, mais le stock manquant ne pourra pas être déduit\n` : '') + `- Les ventes seront ajoutées à l'historique\n- Frais estimés d'après les vrais frais Amazon de chaque produit (ou le barème Amazon), remplacés par les frais réels dès qu'Amazon les prélève\n\nL'import prend environ 1 seconde par vente — laissez la page ouverte jusqu'au message de fin.`;
+    const msg = `Importer ${lignes.length} vente(s) Amazon ?${sansFicheLignes.length ? `\n+ ${sansFicheLignes.length} sans fiche produit, à compléter` : ''}\n\n- Le stock FBA/FBM sera décrémenté (fiche la plus ancienne d'abord)\n` + (nbManqueAvant ? `- ⚠️ ${nbManqueAvant} vente(s) dépassent le stock du canal : elles seront enregistrées, mais le stock manquant ne pourra pas être déduit\n` : '') + `- Les ventes seront ajoutées à l'historique\n- Frais estimés d'après les vrais frais Amazon de chaque produit (ou le barème Amazon), remplacés par les frais réels dès qu'Amazon les prélève\n\nL'import prend environ 1 seconde par vente — laissez la page ouverte jusqu'au message de fin.`;
     if (!await srConfirm(msg, 'Importer les ventes Amazon')) return;
 
     amazonImportEnCours = true;
@@ -3261,9 +3264,10 @@ async function confirmAmazonImport() {
     // Re-vérifier les commandes déjà en base juste avant d'écrire (anti double-clic / autre appareil)
     const dejaEnBase = await amzClesDejaImportees(getEffectiveUserId());
     lignes = lignes.filter(l => !dejaEnBase.has(l.cle));
-    if (!lignes.length) { toastInfo('Déjà importé', 'Toutes ces commandes sont déjà dans l\'historique.'); return; }
+    sansFicheLignes = sansFicheLignes.filter(l => !dejaEnBase.has(l.cle));
+    if (!lignes.length && !sansFicheLignes.length) { toastInfo('Déjà importé', 'Toutes ces commandes sont déjà dans l\'historique.'); return; }
 
-    await preparerEstimationsFrais(lignes);
+    await preparerEstimationsFrais([...lignes, ...sansFicheLignes]);
     // Stock frais avant d'écrire : l'aperçu a pu vieillir (vente manuelle, autre appareil)
     await loadProducts();
     const parId = new Map(products.map(x => [x.id, x]));
@@ -3325,7 +3329,9 @@ async function confirmAmazonImport() {
         ok++;
     }
 
-    toastSuccess('Import terminé', `${ok} vente(s) importée(s)` + (erreurs ? ` · ${erreurs} erreur(s)` : ''));
+    const sfRes = sansFicheLignes.length ? await insererVentesSansFiche(sansFicheLignes, fraisPct) : { ok: 0, erreur: '' };
+    if (sfRes.erreur) { erreurs++; console.warn('Ventes sans fiche:', sfRes.erreur); }
+    toastSuccess('Import terminé', `${ok} vente(s) importée(s)` + (sfRes.ok ? ` · ${sfRes.ok} à compléter (sans fiche)` : '') + (erreurs ? ` · ${erreurs} erreur(s)` : ''));
     if (nonDeduites > 0) showToast('warning', 'Stock à vérifier', `${nonDeduites} unité(s) vendue(s) n'ont pas pu être déduites du stock` + (ventesSansStock ? ` (${ventesSansStock} vente(s) au-delà du stock du canal)` : '') + `. Ces ventes portent la mention « non déduite » dans leurs notes.`, 12000);
     cancelAmazonImport();
     await Promise.all([loadProducts(), loadVentes(), loadMouvements()]);

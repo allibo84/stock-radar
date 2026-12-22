@@ -18,7 +18,7 @@ const ICONES_MENU = {
 };
 const MENU_SECTIONS = [
     { id: 'pilotage', titre: 'Pilotage', pages: [['dashboard', 'Tableau de bord'], ['decisions', 'Décisions'], ['sante', 'Santé des données']] },
-    { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['classement', 'Meilleurs produits'], ['reachat', 'Estimateur de réachat'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
+    { id: 'ventes', titre: 'Ventes', pages: [['ventes', 'Commandes'], ['a-completer', 'Ventes à compléter', 'menu-badge-a-completer'], ['classement', 'Meilleurs produits'], ['reachat', 'Estimateur de réachat'], ['retours', 'Retours'], ['vinted-lbc', 'Vinted / Leboncoin']] },
     { id: 'stock', titre: 'Stock', pages: [['stock', 'Mon stock'], ['entrepot', 'Entrepôt'], ['reassort', 'Réassort'], ['envois-fba', 'Envois FBA'], ['recalage', 'Recalage FBA'], ['stockage-fba', 'Ancienneté & stockage'], ['inventaire', 'Inventaire'], ['mouvements', 'Journal des mouvements']] },
     { id: 'achats', titre: 'Achats', pages: [['achats', 'Achats', 'menu-badge-achats'], ['scan-achat', 'Scan avant achat'], ['analyses-fichiers', 'Analyse de fichiers'], ['import-grossiste', 'Import grossiste'], ['fournisseurs', 'Fournisseurs'], ['fournitures', 'Fournitures & frais']] },
     { id: 'prix', titre: 'Prix', pages: [['offres', 'Offres & Buy Box', 'menu-badge-offres']] },

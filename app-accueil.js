@@ -165,6 +165,7 @@ function afficherTuiles() {
             <span class="tuile-lib">Bénéfice net</span>
             <span class="tuile-net ${c.net < 0 ? 'neg' : ''}">${approx}${fmtE0(c.net)}</span>
             ${['mois', 'prevision', 'mois_dernier'].includes(t.cle) && mentionProvisoire(t.debut, t.fin) ? `<span class="tuile-alerte"><strong>${mentionProvisoire(t.debut, t.fin)}</strong></span>` : ''}
+            ${mentionSansFiche(t.debut, t.fin) ? `<span class="tuile-alerte"><strong>${mentionSansFiche(t.debut, t.fin)}</strong></span>` : ''}
             ${evo}
             <dl>
                 ${L('Cmd · unités', approx + Math.round(c.commandes).toLocaleString('fr-FR') + ' · ' + Math.round(c.unites).toLocaleString('fr-FR'))}
@@ -264,7 +265,7 @@ function ouvrirDetailEntre(debut, fin, titre) {
     if (!o) { o = document.createElement('div'); o.id = 'detail-periode'; o.className = 'voile-detail'; o.onclick = (e) => { if (e.target === o) o.remove(); }; document.body.appendChild(o); }
     o.innerHTML = `<div class="boite-detail" role="dialog" aria-modal="true" aria-label="Détail ${escapeHtml(titre)}">
         <div class="boite-detail-tete"><div><h3>${escapeHtml(titre)}${dashMarche ? ' · ' + escapeHtml(dashMarche === 'hors-amazon' ? 'Hors Amazon' : NOMS_PAYS[dashMarche] || dashMarche) : ''}</h3>
-            <div class="kpi-sous">${c.ventes.length} vente(s) · ${fmtEur(c.ca)} · bénéfice net <strong style="color:${c.net >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(c.net)}</strong>${mentionProvisoire(debut, fin) ? ` · <span style="color:var(--warning)">${mentionProvisoire(debut, fin)}</span>` : ''}</div></div>
+            <div class="kpi-sous">${c.ventes.length} vente(s) · ${fmtEur(c.ca)} · bénéfice net <strong style="color:${c.net >= 0 ? 'var(--success)' : 'var(--danger)'}">${fmtEur(c.net)}</strong>${mentionProvisoire(debut, fin) ? ` · <span style="color:var(--warning)">${mentionProvisoire(debut, fin)}</span>` : ''}${mentionSansFiche(debut, fin) ? ` · <strong style="color:var(--warning)">${mentionSansFiche(debut, fin)}</strong>` : ''}</div></div>
             <button type="button" class="ico-btn" aria-label="Fermer" onclick="document.getElementById('detail-periode').remove()">✕</button></div>
         <div class="products-table" style="max-height:65vh;overflow:auto;"><table class="achats-table"><thead><tr><th>Produit</th><th class="num">Unités</th><th class="num">Ventes</th><th class="num">Frais</th><th class="num">Bénéfice net</th></tr></thead><tbody>
         ${lignes.length ? lignes.map(x => `<tr ${x.pid ? `onclick="document.getElementById('detail-periode').remove();openProductModal(${x.pid})"` : 'style="cursor:default"'}>

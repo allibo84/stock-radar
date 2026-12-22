@@ -60,13 +60,16 @@ async function syncCommandes(texte) {
     for (let i = 0; i < 240 && !Array.isArray(amazonImportData); i++) await attendreMs(250);
     if (!Array.isArray(amazonImportData)) return { erreur: 'aperçu des commandes non obtenu' };
     const L = amazonImportData;
+    if (typeof recupImports !== 'undefined' && !recupImports.length && typeof loadRecupDonnees === 'function') await loadRecupDonnees().catch(() => null);
+    const garde = typeof venteSansFicheActive === 'function' && venteSansFicheActive();
     const res = {
+        sansFiche: garde ? L.filter(l => l.etat === 'introuvable').length : 0,
         lignes: L.length,
         importees: L.filter(l => l.etat === 'ok' && l.produit).length,
         deja: L.filter(l => l.etat === 'deja').length,
         introuvables: L.filter(l => l.etat === 'introuvable').map(l => ({ asin: l.asin, sku: l.sku, nom: String(l.nom || '').slice(0, 120), qte: l.qte, date: l.date })),
     };
-    if (res.importees) await confirmAmazonImport();
+    if (res.importees || res.sansFiche) await confirmAmazonImport();
     else cancelAmazonImport();
     return res;
 }
@@ -221,7 +224,7 @@ async function lancerSynchroAuto(d) {
         }
         // Tout recharger (16 000 ventes, 1 000 fiches) fige l'écran plusieurs secondes : seulement si la synchro a changé quelque chose
         const n = (x, k) => (x && !x.erreur && Number(x[k])) || 0;
-        const change = details.plantage || n(details.commandes, 'importees') || n(details.annulations, 'annulees') || details.envois || n(details.inventaire, 'corriges')
+        const change = details.plantage || n(details.commandes, 'importees') || n(details.commandes, 'sansFiche') || n(details.annulations, 'annulees') || details.envois || n(details.inventaire, 'corriges')
             || n(details.frais, 'appliques') || n(details.remboursements, 'retours') || n(details.remboursements, 'reclamations') || details.stockage;
         if (change) {
             await Promise.all([loadSynchro(), loadProducts(), loadVentes(), (typeof loadRetours === 'function' ? loadRetours() : Promise.resolve()), (typeof loadReclamations === 'function' ? loadReclamations() : Promise.resolve())]);
@@ -242,7 +245,7 @@ async function lancerSynchroAuto(d) {
 
 function resumeSynchro(d) {
     const p = [];
-    if (d.commandes) p.push(d.commandes.erreur ? 'commandes : ' + d.commandes.erreur : `${d.commandes.importees} vente(s) importée(s)`);
+    if (d.commandes) p.push(d.commandes.erreur ? 'commandes : ' + d.commandes.erreur : `${d.commandes.importees} vente(s) importée(s)${d.commandes.sansFiche ? ` · ${d.commandes.sansFiche} à compléter` : ''}`);
     if (d.annulations && (d.annulations.erreur || d.annulations.annulees)) p.push(d.annulations.erreur ? 'annulations : ' + d.annulations.erreur : `${d.annulations.annulees} commande(s) annulée(s) retirée(s) (${fmtEur(d.annulations.montant || 0)})`);
     if (d.envois) p.push(d.envois.erreur ? 'envois : ' + d.envois.erreur : `${d.envois.envois} envois lus`);
     if (d.inventaire) p.push(d.inventaire.erreur ? 'inventaire : ' + d.inventaire.erreur : `stock FBA : ${d.inventaire.corriges} produit(s) recalé(s)` + (d.inventaire.aValider ? `, ${d.inventaire.aValider} écart(s) à valider` : ''));
@@ -343,7 +346,9 @@ function lignesAFaireSynchro(ligne) {
         const inv = synchroLog.find(s => s.details && s.details.inventaire && !s.details.inventaire.erreur);
         if (inv && inv.details.inventaire.aValider) ligne(inv.details.inventaire.aValider, 'warn', `Écart${inv.details.inventaire.aValider > 1 ? 's' : ''} de stock FBA trop important${inv.details.inventaire.aValider > 1 ? 's' : ''} pour être corrigé${inv.details.inventaire.aValider > 1 ? 's' : ''} seul${inv.details.inventaire.aValider > 1 ? 's' : ''}`, 'Plus de 10 unités d\'écart avec Amazon : à vérifier puis valider', 'Voir', "switchTab('recalage')");
         // Commandes Amazon écartées car le produit n'a pas de fiche : leurs ventes ne sont pas comptées
-        const logCmd = synchroLog.find(x => x.details && x.details.commandes && Array.isArray(x.details.commandes.introuvables));
+        const actif = typeof venteSansFicheActive === 'function' && venteSansFicheActive(), nbAC = actif ? ventes.filter(estVenteACompleter).length : 0;
+        if (nbAC) ligne(nbAC, 'warn', `Vente${nbAC > 1 ? 's' : ''} à compléter`, 'Produit sans fiche : le montant est compté, il manque le coût d\'achat pour le bénéfice', 'Compléter', "switchTab('a-completer')");
+        const logCmd = !actif && synchroLog.find(x => x.details && x.details.commandes && Array.isArray(x.details.commandes.introuvables));
         if (logCmd) {
             const limite = dateLocaleISO(new Date(Date.now() - 4 * 86400000));
             const par = {};

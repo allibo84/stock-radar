@@ -35,10 +35,11 @@ function perteReelle(r) { return (Number(r.total) || 0) + (Number(r.valeur_recup
 // Coût d'achat d'un retour : celui de la vente d'origine, sinon celui de la fiche produit
 function coutRetour(r) {
     const q = Math.abs(r.quantite || 1);
-    const v = r.vente_id ? ventes.find(x => x.id === r.vente_id) : null;
+    const v = (r.vente_id ? ventes.find(x => x.id === r.vente_id) : null) || (typeof venteDuRetour === 'function' ? venteDuRetour(r) : null);
     if (v && v.prix_achat_unitaire > 0) return +(v.prix_achat_unitaire * q).toFixed(2);
     const p = r.produit_id ? products.find(x => x.id === r.produit_id) : null;
-    return p && p.prix_achat > 0 ? +(p.prix_achat * q).toFixed(2) : 0;
+    if (p && p.prix_achat > 0) return +(p.prix_achat * q).toFixed(2);
+    return !v && r.devenir === 'stock_amazon' && typeof venteAnterieure === 'function' && venteAnterieure(r) ? +((coutPropose(asinRetour(r), String(r.date_retour || '').slice(0, 10))?.cout || 0) * q).toFixed(2) : 0;
 }
 
 // Les colonnes « devenir » existent-elles ? (migration-retours-devenir.sql)
