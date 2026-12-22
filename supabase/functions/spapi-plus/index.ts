@@ -1144,12 +1144,28 @@ async function recupFinances(t: string, e: any, fin: number) {
   }
   return { lignes: n, du: new Date(de).toISOString().slice(0, 10), au: new Date(a).toISOString() };
 }
+// Canal (AFN = Expédié par Amazon), unités et prix de la commande, lus chez Amazon : une vente absente de Stock Radar ne bloque plus le calcul
+async function recupCommandes(t: string) {
+  const l = await sbTout(`recup_evenements?select=cle,amazon_order_id,details&user_id=eq.${compte().user}&source=eq.remboursement_client&details->commande=is.null&order=date_evt.desc`);
+  const ids = [...new Set(l.map((x: any) => x.amazon_order_id).filter((x: string) => /^\d{3}-\d{7}-\d{7}$/.test(x)))].slice(0, 300);
+  let n = 0;
+  for (let i = 0; i < ids.length; i += 50) {
+    const lot = ids.slice(i, i + 50);
+    const j = await sp(t, `/orders/v0/orders?MarketplaceIds=${[...Object.values(PAYS).map(p => p.m), 'A2VIGQ35RCS4UG', 'A17E79C6D8DWNP'].join(',')}&AmazonOrderIds=${lot.join(',')}`);
+    const c = new Map((j.payload?.Orders || []).map((o: any) => [o.AmazonOrderId, { canal: o.FulfillmentChannel || '', achat: o.PurchaseDate || '', unites: (o.NumberOfItemsShipped || 0) + (o.NumberOfItemsUnshipped || 0), total: nombre(o.OrderTotal?.Amount), devise: o.OrderTotal?.CurrencyCode || '', site: String(o.SalesChannel || '').toLowerCase() }]));
+    const maj = l.filter((x: any) => lot.includes(x.amazon_order_id)).map((x: any) => ({ user_id: compte().user, source: 'remboursement_client', cle: x.cle, details: { ...x.details, commande: c.get(x.amazon_order_id) || { absente: true } } }));
+    await sbEcrire('POST', 'recup_evenements?on_conflict=user_id,source,cle', maj, 'resolution=merge-duplicates,return=minimal');
+    n += c.size; await pause(1500);
+  }
+  return `${n} sur ${ids.length} commandes retrouvées`;
+}
 async function recup(t: string) {
   const fin = Date.now() + 85e3, res: any = {};
   const etats = Object.fromEntries((await sbTout(`recup_imports?select=*&user_id=eq.${compte().user}`)).map((x: any) => [x.source, x]));
   const essayer = async (source: string, f: () => Promise<any>) => { try { res[source] = await f(); } catch (e) { const m = (e as Error).message.slice(0, 300); res[source] = { erreur: m }; await recupEtat(source, { etat: 'erreur', erreur: m, dernier_essai: new Date().toISOString() }).catch(() => null); } };
   for (const s of Object.keys(RECUP_RAPPORTS)) await essayer(s, () => recupRapport(t, s, etats[s]));
   await essayer('remboursement_client', () => recupFinances(t, etats.remboursement_client, fin));
+  await recupCommandes(t).then(x => { res.commandes = x; }).catch(e => { res.commandes = { erreur: (e as Error).message.slice(0, 200) }; });
   return res;
 }
 // Tout ce qu'Amazon connaît d'une commande côté argent (sans aucune donnée d'acheteur)
