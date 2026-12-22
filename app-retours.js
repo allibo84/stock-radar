@@ -19,6 +19,7 @@ const DEVENIRS = {
     remis_stock:       { lib: 'Remis en stock',          cls: 'pill-ok',     aide: 'Remis dans votre stock (entrepôt ou Vinted) : il se revend comme les autres produits' },
     revendu:           { lib: 'Revendu',                 cls: 'pill-ok',     aide: 'Revendu sur Vinted, Leboncoin ou ailleurs' },
     rebut:             { lib: 'Au rebut',                cls: 'pill-danger', aide: 'Jeté ou détruit : perte totale' },
+    non_revenu:        { lib: 'Jamais revenu, non indemnisé', cls: 'pill-danger', aide: 'Ni retour ni paiement Amazon trouvés pour cette commande : rien de récupéré' },
 };
 const CANAUX_REVENTE = ['Vinted', 'Leboncoin', 'Amazon (reconditionné)', 'Autre'];
 
@@ -93,7 +94,7 @@ function majDevenirRetours(listeFiltree) {
         ['recu', 'Reçus chez nous', P.recu.n],
         ['remis_stock', 'Remis en stock', P.remis_stock.n],
         ['revendu', 'Revendus', P.revendu.n],
-        ['rebut', 'Au rebut', P.rebut.n],
+        ['rebut', 'Au rebut', P.rebut.n], ['non_revenu', 'Jamais revenu, non indemnisé', P.non_revenu.n],
     ].filter(([v, , n]) => v === '' || v === 'a_traiter' || n > 0), retoursFiltreDevenir, 'setRetoursDevenir');
     if (bilanZone) {
         const pctTraite = listeFiltree.length ? Math.round((1 - P[''].n / listeFiltree.length) * 100) : 0;
@@ -320,6 +321,7 @@ async function confirmRapportRetours() {
 }
 
 // ─── Remboursements FBA « retour client non revenu » → devenir « Remboursé par Amazon » ───
+const RAPPROCHER_FBA_SUSPENDU = true;
 function rapprocherRemboursementsFba() {
     if (typeof amazonOps === 'undefined') return [];
     const ops = amazonOps.filter(o => o.categorie === 'remboursement_fba' && motifRemboursement(o.description) === 'Retour client non revenu' && (Number(o.total) || 0) > 0);
@@ -346,6 +348,7 @@ function decalerJours(iso, n) {
     return dateLocaleISO(d);
 }
 async function appliquerRemboursementsFba() {
+    if (RAPPROCHER_FBA_SUSPENDU) return toastInfo('Bouton en pause', 'Une correction des retours est en cours. Il reviendra une fois testé.');
     await verifierDevenirRetours();
     if (retoursDevenirOk === false) return toastWarning('Migration à exécuter', 'Exécutez migration-retours-devenir.sql dans Supabase, puis rechargez la page.');
     const maj = rapprocherRemboursementsFba();

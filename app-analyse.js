@@ -857,7 +857,7 @@ function majTendancesEtResultat() {
     const T = (id, k, mode, inv) => afficherTendance(id, actu[k], prec ? prec[k] : null, mode, inv);
     T('dash-ca-realise', 'ca'); T('dash-benefice', 'benefice'); T('dash-marge-moyenne', 'marge', 'points'); T('dash-roi', 'roi', 'points');
     el('dash-ca-sous', `${actu.nb.toLocaleString('fr-FR')} ventes · ${actu.unites.toLocaleString('fr-FR')} unités`);
-    el('dash-benef-sous', `${actu.retours} unité(s) remboursée(s) aux clients`);
+    el('dash-benef-sous', `${actu.retours} unité(s) remboursée(s) aux clients${b && typeof mentionProvisoire === 'function' && mentionProvisoire(b.debut, b.fin) ? ' · ' + mentionProvisoire(b.debut, b.fin) : ''}`);
     majBlocsAccueil();
     if (typeof afficherBilan30 === 'function') afficherBilan30();
     if (typeof afficherBlocBuyBox === 'function') afficherBlocBuyBox();
