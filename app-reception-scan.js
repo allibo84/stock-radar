@@ -73,16 +73,23 @@ async function ouvrirReceptionScan() {
     recScanAfficherJournal();
     try {
         recScanLecteur = new ZXing.BrowserMultiFormatReader();
-        const devices = await recScanLecteur.listVideoInputDevices();
-        const back = devices.find(d => /back|arrière|arriere|environment/i.test(d.label)) || devices[devices.length - 1] || devices[0];
-        recScanLecteur.decodeFromVideoDevice(back && back.deviceId, 'rec-scan-video', (result) => {
+        recScanMessage('Démarrage de la caméra… autorisez-la si le navigateur le demande.', 'doublon');
+        const cb = (result) => {
             if (!result) return;
             const code = result.getText(), now = Date.now();
             // Le même code lu en continu ne compte qu'une fois par 2,5 s (il faut éloigner puis re-présenter le produit)
             if (code === recScanDernier.code && now - recScanDernier.t < 2500) { recScanDernier.t = now; return; }
             recScanDernier = { code, t: now };
             recScanTraiter(code);
-        });
+        };
+        // Caméra arrière demandée directement (sur téléphone, les noms des caméras sont vides avant l'autorisation)
+        recScanLecteur.decodeFromConstraints({ audio: false, video: { facingMode: { ideal: 'environment' } } }, 'rec-scan-video', cb)
+            .catch(e => recScanMessage('❌ Caméra indisponible : ' + (/Permission|NotAllowed/i.test(e.name + e.message) ? "autorisez l'accès à la caméra pour Stock Radar dans le navigateur" : e.message), 'ko'));
+        setTimeout(() => {
+            const v = document.getElementById('rec-scan-video');
+            if (v && !v.srcObject) recScanMessage('❌ Aucune image de la caméra : vérifiez l\'autorisation caméra du navigateur pour ce site (cadenas à côté de l\'adresse).', 'ko');
+            else if (v && document.getElementById('rec-scan-msg')?.textContent.startsWith('Démarrage')) recScanMessage('Visez un code-barres…', 'doublon');
+        }, 4000);
     } catch (e) {
         recScanMessage('❌ Caméra indisponible : ' + (/Permission|NotAllowed/i.test(e.name + e.message) ? "autorisez l'accès à la caméra pour Stock Radar dans le navigateur" : e.message), 'ko');
     }
