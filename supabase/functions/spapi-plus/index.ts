@@ -1214,7 +1214,7 @@ async function traiter(req: Request): Promise<Response> {
     if (action === 'absentes_demander') {
       const de = new Date((u.searchParams.get('de') || '') + 'T00:00:00Z').getTime(), fin = Math.min(Date.now() - 6e5, new Date((u.searchParams.get('a') || '2100-01-01') + 'T00:00:00Z').getTime()), ids: any[] = []; if (!de || fin - de > 300 * 864e5) return json({ erreur: 'date invalide' }, 400);
       for (let x = de; x < fin; x += 29 * 864e5) {
-        const y = Math.min(x + 29 * 864e5, fin), j = await sp(t, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify({ reportType: 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', marketplaceIds: [...Object.values(PAYS).map(p => p.m), 'A2VIGQ35RCS4UG', 'A17E79C6D8DWNP'], dataStartTime: new Date(x).toISOString(), dataEndTime: new Date(y).toISOString() }) });
+        const y = Math.min(x + 29 * 864e5, fin), j = await sp(t, '/reports/2021-06-30/reports', { method: 'POST', body: JSON.stringify({ reportType: 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', marketplaceIds: compte().user === COMPTES.ab84.user ? [...Object.values(PAYS).map(p => p.m), 'A2VIGQ35RCS4UG', 'A17E79C6D8DWNP'] : Object.values(PAYS).map(p => p.m), dataStartTime: new Date(x).toISOString(), dataEndTime: new Date(y).toISOString() }) });
         ids.push({ id: j.reportId, de: new Date(x).toISOString().slice(0, 10), a: new Date(y).toISOString().slice(0, 10) }); await pause(1500);
       }
       return json({ absentes_rapports: ids });
