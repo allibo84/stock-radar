@@ -114,6 +114,25 @@ function ecoulementProduit(produitIds, stockActuel) {
 }
 const fmtStr = (x) => isFinite(x) ? Math.round(x * 100) + ' %' : '–';
 
+// Frais Amazon non liés à une vente (transport vers les entrepôts, abonnement, stockage…), lus dans le relevé quotidien d'Amazon.
+// Seulement pour un compte sans fichier de transactions importé : sinon ces frais sont déjà dans amazonOps et compteraient deux fois.
+// Le relevé couvre 35 jours et ne donne pas de date par frais. Une devise sans taux connu est signalée, jamais comptée à 0.
+function fraisHorsVentesReleve() {
+    const vide = { total: 0, detail: [], sansTaux: [] };
+    if (typeof rapportPret !== 'function' || typeof amazonOps === 'undefined' || amazonOps.length || (typeof recupImports !== 'undefined' && recupImports.length)) return vide;
+    const r = rapportPret('frais_services'), par = new Map(), sansTaux = new Set();
+    (r?.donnees?.services || []).forEach(s => {
+        const m = Number(s.montant) || 0, dev = s.devise || 'EUR';
+        if (!m) return;
+        const e = dev === 'EUR' ? m : (typeof versEur === 'function' ? versEur(m, dev, s.date || String(r.maj || '').slice(0, 10)) : null);
+        if (e == null) { sansTaux.add(dev); return; }
+        const k = /^FBAInboundTransportation/.test(s.type) ? 'Transport vers Amazon' : ((typeof LIB_FRAIS_SERVICE !== 'undefined' && LIB_FRAIS_SERVICE[s.type]) || s.type);
+        par.set(k, (par.get(k) || 0) + e);
+    });
+    const detail = [...par.entries()].sort((a, b) => a[1] - b[1]);
+    return { total: detail.reduce((t, x) => t + x[1], 0), detail, sansTaux: [...sansTaux] };
+}
+
 // Bilan sur 30 jours (n°5), façon « Profit - 30 Days » de STK
 function bilan30Jours() {
     const debut = dateLocaleISO(new Date(Date.now() - 30 * 86400000));
@@ -125,12 +144,13 @@ function bilan30Jours() {
     const ventesTtc = somme(vs, v => v.prix_total), frais = somme(vs, v => v.frais), cout = somme(vs, v => (v.prix_achat_unitaire || 0) * (v.quantite || 1)), tva = somme(vs, tvaVente);
     const remb = somme(rs, r => Number(r.total) || 0);
     const rfba = somme(ops.filter(o => o.categorie === 'remboursement_fba'), o => Number(o.total));
-    const autresFrais = somme(ops.filter(o => o.categorie !== 'remboursement_fba'), o => Number(o.total));
+    const fhv = fraisHorsVentesReleve();
+    const autresFrais = somme(ops.filter(o => o.categorie !== 'remboursement_fba'), o => Number(o.total)) + fhv.total;
     const net = ventesTtc + remb - frais - cout - tva + rfba;
     const depenses = -autresFrais + (ch.ponctuel || 0) + (ch.abonnements || 0);
     const revendables = typeof retoursDevenirOk !== 'undefined' && retoursDevenirOk ? rs.filter(r => r.devenir === 'stock_amazon').length : null;
     return {
-        ventes: ventesTtc, unites: somme(vs, v => v.quantite || 1), commandes: new Set(vs.map(v => String(v.amazon_order_id || v.id).split('|')[0])).size,
+        fhv, ventes: ventesTtc, unites: somme(vs, v => v.quantite || 1), commandes: new Set(vs.map(v => String(v.amazon_order_id || v.id).split('|')[0])).size,
         rembNb: rs.length, remb, frais: -frais, cout: -cout, tva: -tva, rfba, net, depenses: -depenses, netApres: net - depenses,
         versement: ventesTtc - frais + remb + autresFrais + rfba,
         pctRemb: ventesTtc > 0 ? Math.abs(remb) / ventesTtc : NaN, pctRevendables: revendables !== null && rs.length ? revendables / rs.length : null,
@@ -151,7 +171,7 @@ function afficherBilan30() {
         ${tvaDansBenefice() ? L('TVA à reverser', b.tva, 'collectée moins récupérable sur les achats') : ''}
         ${L('Remboursements FBA', b.rfba, 'stock perdu ou abîmé payé par Amazon')}
         ${L('Bénéfice net', b.net, '', 'total')}
-        ${L('Dépenses', b.depenses, 'frais Amazon hors ventes, fournitures, abonnements')}
+        ${L('Dépenses', b.depenses, b.fhv.detail.length || b.fhv.sansTaux.length ? b.fhv.detail.map(([k, v]) => `${escapeHtml(k)} ${fmtEur(v)}`).join(' · ') + ' (relevé Amazon, 35 derniers jours)' + (b.fhv.sansTaux.length ? ` · frais en ${b.fhv.sansTaux.map(escapeHtml).join(', ')} non comptés, taux inconnu` : '') : 'frais Amazon hors ventes, fournitures, abonnements')}
         ${L('Bénéfice après dépenses', b.netApres, '', 'total')}
         ${L('Versement Amazon estimé', b.versement, 'ventes − frais − remboursements + indemnisations')}
         <div class="decomp-kpis"><span>Marge <b>${pc(b.marge)}</b></span><span>ROI <b>${pc(b.roi)}</b></span><span>Remboursés <b>${pc(b.pctRemb)}</b></span>${b.pctRevendables !== null ? `<span>Retours revendables <b>${pc(b.pctRevendables)}</b></span>` : ''}</div>`;
