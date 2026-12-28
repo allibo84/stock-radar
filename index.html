@@ -1512,6 +1512,24 @@
         .rep-forces input { width: 62px; text-align: right; border: 1px solid var(--border-color, #d1d5db); border-radius: 6px; padding: 3px 5px; margin-left: 3px; background: var(--card-bg); color: inherit; font-size: 13px; }
         .rep-mini-int { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
         tr.rep-coupe { opacity: .55; }
+        .rs-recherche { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; } .rs-recherche .search-input { flex: 1 1 260px; margin: 0; } .rs-recherche select { flex: 0 1 230px; }
+        .rs-barre select, .rs-carte select, .rs-pages select, .rs-saisie input { height: 36px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-elevated); color: var(--text-1); font: inherit; font-size: 13px; padding: 0 8px; max-width: 100%; }
+        #rs-plus { margin-top: 10px; } #rs-plus > summary, .rs-tous > summary { cursor: pointer; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+        .rs-pages { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: 10px 0; font-size: 13px; }
+        .rs-carte { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; margin-bottom: 14px; } .rs-carte.modifie { border-color: var(--brand); }
+        .rs-tete { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; } .rs-titre { flex: 1 1 260px; min-width: 0; } .rs-titre > strong { font-size: 15px; }
+        .rs-codes { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin-top: 4px; align-items: center; } .rs-codes span { white-space: nowrap; }
+        .rs-stock { display: flex; gap: 18px; } .rs-stock b, .rs-val b { display: block; font-size: 14px; }
+        .rs-lib { display: block; font-size: 11px; opacity: .65; white-space: nowrap; }
+        .rs-produit { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: flex-start; margin: 12px 0; padding: 10px 12px; background: var(--bg-subtle); border-radius: 10px; } .rs-produit .rep-lien { margin-left: 8px; } .rs-tous { flex: 1 1 320px; } .rs-produit .rep-mini-int { height: 36px; }
+        .rs-pays { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 8px; } .rs-pays.coupe .rs-vals { opacity: .5; }
+        .rs-pays-tete { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; } .rs-pays-tete small { opacity: .65; font-size: 12px; } .rs-pays-tete label { margin-left: auto; }
+        .rs-vals { display: grid; grid-template-columns: 1.1fr 1.4fr 1.2fr .8fr .7fr .7fr; gap: 8px 14px; margin: 8px 0; } .rs-val i { font-style: normal; font-size: 11px; font-weight: 600; } .rs-val small { font-weight: 400; } .rs-val.pos b { color: var(--success); } .rs-val.neg b { color: var(--danger); } .rs-val.fort b { font-size: 16px; }
+        .rs-puce { border: 1px solid var(--brand); color: var(--brand); border-radius: 5px; padding: 1px 5px; vertical-align: 2px; }
+        .rs-bornes { display: flex; flex-wrap: wrap; gap: 8px 24px; } .rs-borne small { font-size: 12px; opacity: .75; margin-left: 6px; } .rs-saisie { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; } .rs-saisie input { width: 82px; text-align: right; } .rs-saisie i { font-style: normal; font-size: 13px; }
+        .rs-alerte { margin-top: 8px; padding: 8px 10px; border-left: 3px solid #f59e0b; background: var(--bg-subtle); border-radius: 6px; font-size: 13px; } .rs-pays > .kpi-sous { margin-top: 6px; }
+        .rs-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; font-size: 13px; font-weight: 600; position: sticky; top: 64px; z-index: 5; background: var(--bg-elevated); padding: 8px 0; } .rs-actions > span { margin-right: auto; } .rs-err { color: var(--danger); } .rs-actions button:disabled { opacity: .45; }
+        @media (max-width: 700px) { .rs-vals { grid-template-columns: 1fr 1fr 1fr; } .rs-val:nth-child(-n+3) { min-width: 0; } .rs-stock { width: 100%; justify-content: space-between; } .rs-carte { padding: 12px; } .rs-barre select, .rs-carte select, .rs-saisie input { height: 42px; font-size: 16px; } .rs-pages { justify-content: space-between; } #rs-plus .rep-suivi-filtre > span { width: 100%; } }
         .reachat-pays { font-size: 12px; min-width: 170px; }
         .reachat-barre { display: flex; height: 6px; border-radius: 3px; overflow: hidden; gap: 1px; margin-top: 4px; background: var(--border-color, #e5e7eb); }
         .reachat-barre i { min-width: 2px; } .reachat-barre .c0 { background: #16a34a; } .reachat-barre .c1 { background: #2563eb; } .reachat-barre .c2 { background: #f59e0b; } .reachat-barre .c3 { background: #7c3aed; } .reachat-barre .c4 { background: #94a3b8; }
@@ -3246,7 +3264,8 @@
     <script src="app-amazon-plus.js?v=20261212-26"></script>
     <script src="app-mobile.js?v=20261208-1"></script>
     <script src="app-reachat.js?v=20261212-4"></script>
-    <script src="app-repricer.js?v=20261212-13"></script>
+    <script src="app-repricer.js?v=20261228-1"></script>
+    <script src="app-repricer-suivi.js?v=20261228-1"></script>
     <script src="auth.js?v=20261209-3"></script>
     <script>
         if ("serviceWorker" in navigator) {

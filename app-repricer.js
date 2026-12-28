@@ -262,6 +262,7 @@ function decisionRepricer(o, g) {
     if (!m) return { ...base, etat: 'sans-cout', raison: "pas de prix d'achat" };
     if (!(g.stock > 0)) return { ...base, etat: 'sans-stock', raison: 'plus de stock' };
     let { plancher, plafond, source, alerte } = bornesRegle(regle, m, o.asin);
+    base.regleMin = plancher; base.regleMax = plafond;   // bornes de la règle seule, sans les bornes forcées
     const aff = repProduits.get(o.asin + '|' + REP_FR);
     // Minimum forcé sur ce produit : il passe devant celui de la règle
     if (aff && Number(aff.prix_min) > 0) { plancher = Number(aff.prix_min); source = (source ? source + ' · ' : '') + 'minimum forcé'; if (plafond != null && plafond < plancher) plafond = plancher; }
@@ -755,12 +756,15 @@ async function sauverBornesRepricer(toutes) {
         const lignes = [];
         for (const d of toutes) {
             if (d.plancher == null || !(d.g.stock > 0)) continue;
+            // On range les bornes de la règle : le serveur ajoute lui-même le minimum et le maximum forcés, et il en déduit celles des
+            // autres pays. Ranger les bornes forcées de la France déplaçait aussi les prix à l'étranger.
+            const plancher = d.regleMin ?? d.plancher;
             const ex = repProduits.get(d.asin + '|' + REP_FR);
-            const plafond = d.plafond != null ? d.plafond : null;
+            const plafond = (d.regleMin != null ? d.regleMax : d.plafond) ?? null;
             const recent = ex && ex.bornes_maj && Date.now() - new Date(ex.bornes_maj).getTime() < 12 * 36e5;
             const autoId = d.auto ? d.auto.id : null;
-            if (ex && recent && Number(ex.plancher) === d.plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond && (ex.regle_auto_id ?? null) === autoId && !!ex.alerte_bornes === !!d.alerteBornes) continue;
-            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, actif: ex?.actif ?? true, plancher: d.plancher, plafond, regle_auto_id: autoId, raison_auto: d.raisonAuto || null, alerte_bornes: !!d.alerteBornes, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
+            if (ex && recent && Number(ex.plancher) === plancher && (ex.plafond == null ? null : Number(ex.plafond)) === plafond && (ex.regle_auto_id ?? null) === autoId && !!ex.alerte_bornes === !!d.alerteBornes) continue;
+            lignes.push({ user_id: uid, asin: d.asin, marketplace: REP_FR, regle_id: ex?.regle_id ?? null, prix_max: ex?.prix_max ?? null, actif: ex?.actif ?? true, plancher, plafond, regle_auto_id: autoId, raison_auto: d.raisonAuto || null, alerte_bornes: !!d.alerteBornes, bornes_maj: new Date().toISOString(), maj: new Date().toISOString() });
         }
         for (let i = 0; i < lignes.length; i += 200) {
             const { data, error } = await sb.from('repricer_produits').upsert(lignes.slice(i, i + 200), { onConflict: 'user_id,asin,marketplace' }).select();
