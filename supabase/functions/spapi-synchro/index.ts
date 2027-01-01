@@ -343,7 +343,7 @@ const montant = (v: string) => { const n = parseFloat(String(v || '').replace(/\
 let tauxBce: Record<string, [string, number][]> | null = null;
 async function chargerTaux() {
   if (tauxBce) return tauxBce;
-  const r = await fetch(`https://data-api.ecb.europa.eu/service/data/EXR/D.GBP+PLN+SEK+USD+TRY.EUR.SP00.A?startPeriod=${new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10)}&format=csvdata`);
+  const r = await fetch(`https://data-api.ecb.europa.eu/service/data/EXR/D.GBP+PLN+SEK+USD+TRY+CAD+JPY+AUD+SGD.EUR.SP00.A?startPeriod=${new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10)}&format=csvdata`);
   if (!r.ok) throw new Error('BCE ' + r.status);
   const L = (await r.text()).trim().split('\n'), h = L[0].split(',');
   const ic = h.indexOf('CURRENCY'), ip = h.indexOf('TIME_PERIOD'), iv = h.indexOf('OBS_VALUE');
@@ -352,14 +352,18 @@ async function chargerTaux() {
   Object.values(t).forEach(a => a.sort((x, y) => x[0].localeCompare(y[0])));
   return (tauxBce = t);
 }
-function unitesParEuro(devise: string, jour: string) {
+function unitesParEuro(devise: string, jour: string): number | null {
   if (!devise || devise === 'EUR') return 1;
+  // Dirham et riyal sont ancrés au dollar (même règle que l'application)
+  const ancre = ({ AED: 3.6725, SAR: 3.75 } as Record<string, number>)[devise];
+  if (ancre) { const usd: number | null = unitesParEuro('USD', jour); return usd ? usd * ancre : null; }
   const serie = tauxBce?.[devise]; if (!serie?.length) return null;
   let res: number | null = null;
   for (const [d, v] of serie) { if (d <= jour) res = v; else break; }
   return res ?? serie[0][1];
 }
-async function importBlanc(texte: string, retro = false): Promise<any> {
+// mode « reel » : renvoie les ventes à enregistrer, sans rien écrire ; les prévisions à blanc n'y réservent pas de stock
+async function importBlanc(texte: string, retro = false, reel = false): Promise<any> {
   const u = compte().user;
   const { entetes: cols, lignes: rows } = tableau(texte);
   if (!rows.length) return { lignes: 0 };
@@ -367,14 +371,14 @@ async function importBlanc(texte: string, retro = false): Promise<any> {
   const cOrder = trouver(['amazon-order-id', 'order-id']), cItem = trouver(['order-item-id']), cDate = trouver(['purchase-date', 'payments-date', 'date']);
   const cAsin = trouver(['asin']), cSku = cols.find(c => c === 'sku' || c.endsWith('-sku') || c === 'seller-sku');
   const cQty = trouver(['quantity-purchased', 'quantity-shipped', 'quantity']), cPrice = trouver(['item-price', 'price']);
-  const cShip = cols.find(c => c.includes('shipping-price')), cShipPromo = cols.find(c => c.includes('ship-promotion-discount')), cChannel = trouver(['fulfillment-channel']), cStatus = trouver(['item-status', 'order-status']), cCur = trouver(['currency']);
+  const cShip = cols.find(c => c.includes('shipping-price')), cShipPromo = cols.find(c => c.includes('ship-promotion-discount')), cChannel = trouver(['fulfillment-channel']), cStatus = trouver(['item-status', 'order-status']), cCur = trouver(['currency']), cNom = trouver(['product-name', 'title']), cMk = cols.find(c => c.includes('sales-channel'));
   if (!cOrder || !cQty || (!cAsin && !cSku)) return { erreur: 'colonnes non reconnues' };
   const [produits, achats, alias, ventes, prevus] = await Promise.all([
     sbTout(`produits?select=id,asin,ean,qte_fba,qte_fbm,date_ajout,invendable,vendu,prix_achat&user_id=eq.${u}`),
     sbTout(`achats?select=asin,ean&user_id=eq.${u}&asin=not.is.null`),
     sbTout(`alias_produits?select=code,ean&user_id=eq.${u}`).catch(() => []),
     sbTout(`ventes?select=amazon_order_id&user_id=eq.${u}&amazon_order_id=neq.&order=id.asc`),
-    sbTout(`import_blanc?select=cle,etat,parts,canal,resultat&user_id=eq.${u}&created_at=gte.${new Date(Date.now() - 20 * 864e5).toISOString()}`),
+    reel ? Promise.resolve([]) : sbTout(`import_blanc?select=cle,etat,parts,canal,resultat&user_id=eq.${u}&created_at=gte.${new Date(Date.now() - 20 * 864e5).toISOString()}`),
   ]);
   const deja = new Set(ventes.map((v: any) => v.amazon_order_id));
   const dejaPrevu = new Set(prevus.map((x: any) => x.cle));
@@ -422,10 +426,11 @@ async function importBlanc(texte: string, retro = false): Promise<any> {
     else if (!jour || qte <= 0 || prixBrut <= 0) continue;                          // en attente sans prix : reviendra complète
     else if (devise && devise !== 'EUR' && !unitesParEuro(devise, jour)) etat = 'devise';
     else if (!cands.length) etat = 'introuvable';
-    let produitId: number | null = null, parts: any[] = [], manque = 0;
+    let produitId: number | null = null, parts: any[] = [], manque = 0, fiches: number[] = [];
     if (etat === 'ok') {
       const avant = cands.filter((p: any) => !p.date_ajout || String(p.date_ajout).slice(0, 10) <= jour);
       const tries = trier(avant.length ? avant : cands, canal);
+      fiches = tries.map((p: any) => p.id);
       let aPlacer = qte;
       for (const p of tries) {
         if (aPlacer <= 0) break;
@@ -439,8 +444,11 @@ async function importBlanc(texte: string, retro = false): Promise<any> {
     const totalLigne = k ? brut / k : brut;
     const total = Math.round(parseFloat((qte > 0 ? totalLigne / qte : totalLigne).toFixed(2)) * qte * 100) / 100;
     aEcrire.push({ user_id: u, cle, date_vente: jour, asin, sku, canal, qte, total, produit_id: produitId, parts, manque, etat });
+    if (reel) Object.assign(aEcrire[aEcrire.length - 1], { fiches, prixUnit: parseFloat((qte > 0 ? totalLigne / qte : totalLigne).toFixed(2)), nom: cNom ? r[cNom] : '', marketplace: cMk ? String(r[cMk] || '').trim().toLowerCase() : '',
+      noteDevise: devise && devise !== 'EUR' && k ? ` · ${brut.toFixed(2)} ${devise} convertis au taux BCE du ${jour}` : '' });
     dejaPrevu.add(cle);
   }
+  if (reel) return { lignes: rows.length, aEcrire };
   // Essai rétroactif : on rejoue un ancien rapport et on compare tout de suite aux ventes déjà enregistrées (rien n'est écrit)
   if (retro) {
     const vs = new Map((await sbTout(`ventes?select=amazon_order_id,produit_id,quantite,prix_total&user_id=eq.${u}&amazon_order_id=neq.&date_vente=gte.${new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10)}`)).map((v: any) => [v.amazon_order_id, v]));
@@ -460,6 +468,118 @@ async function importBlanc(texte: string, retro = false): Promise<any> {
   if (aEcrire.length) await sbEcrire('POST', 'import_blanc?on_conflict=user_id,cle', aEcrire, 'resolution=ignore-duplicates,return=minimal');
   return { lignes: rows.length, prevues: aEcrire.length };
 }
+
+// ───────── Import réel des ventes, même application fermée ─────────
+// Actif seulement pour les comptes où import_serveur.actif est vrai. Chaque vente, son stock et son mouvement sont écrits
+// ensemble par la base (enregistrer_vente_amazon), qui refuse une commande déjà connue : aucun doublon possible avec l'application.
+const TAXE_NUMERIQUE: Record<string, number> = { 'amazon.fr': 1.03, 'amazon.it': 1.03, 'amazon.es': 1.03, 'amazon.co.uk': 1.02 };
+const MARCHE_DE: Record<string, string> = { 'amazon.fr': FR, 'amazon.de': 'A1PA6795UKMFR9', 'amazon.es': 'A1RKKUPIHCS9HS', 'amazon.it': 'APJ6JRA9NG5V4', 'amazon.nl': 'A1805IZSGTT6HS', 'amazon.com.be': 'AMEN7PMS3EDWL', 'amazon.ie': 'A28R8C7NBKEWEA', 'amazon.pl': 'A1C3SOZRARQ6R3', 'amazon.se': 'A2NODRKZP88ZB9', 'amazon.co.uk': 'A1F83G8C2ARO7P' };
+const DEVISE_DE: Record<string, string> = { 'amazon.pl': 'PLN', 'amazon.se': 'SEK', 'amazon.co.uk': 'GBP' };
+type Modele = { prix: number; frais: number; prixF: number; fraisF: number; fba: number; qteF: number };
+// Même ordre de sources que estimerFraisVente() dans l'application : barème du pays, historique du produit dans ce pays, barème demandé à Amazon, historique du produit, moyenne
+function estimerFraisServeur(x: any, bareme: Map<string, any>, histo: Map<string, Modele>, global: Modele | null) {
+  const { produit_id: pid, asin, marketplace: mk, qte } = x, total = Math.round(x.prixUnit * qte * 100) / 100, fba = x.canal === 'Amazon FBA';
+  const arr = (v: number) => Math.round(Math.max(0, v) * 100) / 100, ok = (f: number) => f <= total * 0.8;
+  const mod = (h: Modele) => h.qteF > 0 && h.prixF > 0 ? { comm: Math.max(0, (h.fraisF - h.fba) / h.prixF), fbaU: h.fba / h.qteF } : { comm: h.frais / h.prix, fbaU: 0 };
+  const duBareme = (b: any) => arr(total * Math.max(0, b.total - b.fba) / b.prix + (fba ? b.fba * qte : 0));
+  const b = MARCHE_DE[mk] && bareme.get(asin + '|' + mk);
+  if (b && b.recent && b.prix > 0) { const f = duBareme(b); if (ok(f)) return { frais: f, source: 'bareme' }; }
+  const hp = histo.get(pid + '|' + mk), h = histo.get(String(pid));
+  if (hp && hp.qteF > 0) { const m = mod(hp), f = arr(total * m.comm + (fba ? m.fbaU * qte : 0)); if (ok(f)) return { frais: f, source: 'produit-pays' }; }
+  const a = bareme.get(asin + '|' + (MARCHE_DE[mk] ? mk : 'amazon.fr'));
+  if (a && a.prix > 0 && MARCHE_DE[mk]) { const f = duBareme(a); if (ok(f)) return { frais: f, source: 'amazon' }; }
+  if (h && h.qteF > 0) { const m = mod(h), f = arr(total * m.comm + (fba ? m.fbaU * qte : 0)); if (ok(f)) return { frais: f, source: 'produit' }; }
+  if (a && a.prix > 0) { const f = duBareme(a); if (ok(f)) return { frais: f, source: 'amazon' }; }
+  if (h && h.prix > 0) { const f = arr(total * mod(h).comm); if (ok(f)) return { frais: f, source: 'produit' }; }
+  if (global) { const m = mod(global); return { frais: arr(total * m.comm + (fba ? m.fbaU * qte : 0)), source: 'moyenne' }; }
+  return { frais: arr(total * 0.15), source: 'pourcentage' };
+}
+async function preparerFrais(token: string, liste: any[]) {
+  const u = compte().user, bareme = new Map<string, any>(), histo = new Map<string, Modele>();
+  const domaine = Object.fromEntries(Object.entries(MARCHE_DE).map(([d, m]) => [m, d])), jour = dateParis(new Date());
+  const asins = [...new Set(liste.map(x => x.asin).filter((a: string) => /^[A-Z0-9]{10}$/.test(a)))];
+  await chargerTaux().catch(() => null);
+  const poser = (asin: string, d: string, prix: number, comm: number, fba: number, devise: string, recent: boolean) => {
+    const k = unitesParEuro(devise || 'EUR', jour); if (!k || !(prix > 0)) return;
+    const f = fba / k * 1.2, c = comm / k * 1.2 * (TAXE_NUMERIQUE[d] || 1);       // mis TTC, comme les frais réellement prélevés
+    bareme.set(asin + '|' + d, { prix: prix / k, total: c + f, fba: f, recent });
+  };
+  for (let i = 0; i < asins.length; i += 80) {
+    for (const x of await sbTout(`frais_bareme?select=asin,marketplace,prix,devise,fba,commission,maj&user_id=eq.${u}&asin=in.(${asins.slice(i, i + 80).join(',')})`)) {
+      const d = domaine[x.marketplace]; if (d) poser(String(x.asin).toUpperCase(), d, Number(x.prix), Number(x.commission || 0), Number(x.fba || 0), x.devise, Date.now() - new Date(x.maj).getTime() < 3 * 864e5);
+    }
+  }
+  const vide = (): Modele => ({ prix: 0, frais: 0, prixF: 0, fraisF: 0, fba: 0, qteF: 0 });
+  const ajouter = (cle: string, v: any) => {
+    const o = histo.get(cle) || vide(), pt = Number(v.prix_total), fr = Number(v.frais), ff = Number(v.frais_fba);
+    o.prix += pt; o.frais += fr; if (ff > 0) { o.prixF += pt; o.fraisF += fr; o.fba += ff; o.qteF += v.quantite || 1; }
+    histo.set(cle, o);
+  };
+  const depuis = dateParis(new Date(Date.now() - 180 * 864e5)), filtre = `&user_id=eq.${u}&date_vente=gte.${depuis}&prix_total=gt.0&frais=gt.0&notes=ilike.*frais%20r%C3%A9els*&order=id.asc`;
+  const lire = async (q: string) => (await sbTout(`ventes?select=id,produit_id,marketplace,prix_total,frais,frais_fba,quantite${filtre}${q}`)).filter((v: any) => Number(v.frais) <= Number(v.prix_total) * 0.9);
+  const ids = [...new Set(liste.map(x => x.produit_id).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 80) for (const v of await lire(`&produit_id=in.(${ids.slice(i, i + 80).join(',')})`)) { ajouter(String(v.produit_id), v); ajouter(v.produit_id + '|' + String(v.marketplace || '').toLowerCase(), v); }
+  // Barème jamais relevé pour ce produit dans ce pays : demandé à Amazon
+  const aDemander = new Map<string, any>();
+  for (const x of liste) {
+    const d = MARCHE_DE[x.marketplace] ? x.marketplace : 'amazon.fr', cle = x.asin + '|' + d;
+    if (bareme.has(cle) || aDemander.has(cle) || (histo.get(x.produit_id + '|' + x.marketplace)?.qteF || 0) > 0) continue;
+    const devise = DEVISE_DE[d] || 'EUR', k = unitesParEuro(devise, jour); if (!k) continue;
+    aDemander.set(cle, { asin: x.asin, marketplace: d, marketplaceId: MARCHE_DE[d], devise, prix: Math.round(x.prixUnit * k * 100) / 100 });
+  }
+  const dem = [...aDemander.values()];
+  for (let i = 0; i < dem.length; i += 60) {
+    try { for (const e of await estimerFrais(token, dem.slice(i, i + 60))) if (e.total > 0) poser(e.asin, e.marketplace, e.prix, Math.max(0, e.total - (e.fba || 0)), e.fba || 0, e.devise, false); }
+    catch (e) { console.warn('barème Amazon :', (e as Error).message); }
+  }
+  // Moyenne du compte : lue seulement si un produit n'a aucune autre source
+  let global: Modele | null = null;
+  if (liste.some(x => !bareme.has(x.asin + '|' + x.marketplace) && !bareme.has(x.asin + '|amazon.fr') && !histo.has(String(x.produit_id)))) {
+    for (const v of await lire('')) ajouter('*', v);
+    global = histo.get('*') || null;
+  }
+  return { bareme, histo, global };
+}
+// Commandes annulées du rapport : mêmes clés que l'application
+function clesAnnulees(texte: string) {
+  const { entetes: h, lignes } = tableau(texte), a = (n: string) => h.includes(n);
+  const st = a('item-status') ? 'item-status' : 'order-status';
+  if (!a('amazon-order-id') || !a(st)) return [];
+  return [...new Set(lignes.filter(r => /cancel|annul/i.test(r[st] || '')).map(r => r['amazon-order-id'] + '|' + (r['order-item-id'] || String(r['asin'] || '').toUpperCase() || r['sku'] || '')))];
+}
+async function importServeurActif() {
+  const [l] = await sbTout(`import_serveur?select=actif&user_id=eq.${compte().user}`).catch(() => []);
+  return !!(l && l.actif);
+}
+// essai = true : calcule tout et n'écrit rien
+async function importReel(token: string, texte: string, essai = false) {
+  const u = compte().user, calc = await importBlanc(texte, false, true);
+  if (calc.erreur) throw new Error(calc.erreur);
+  const liste = (calc.aEcrire || []).filter((x: any) => x.etat === 'ok'), sansFiche = (calc.aEcrire || []).filter((x: any) => x.etat === 'introuvable');
+  const res: any = { lignes: calc.lignes, importees: 0, deja: 0, annulees: 0, sansFiche: sansFiche.length, introuvables: sansFiche.map((x: any) => ({ asin: x.asin, sku: x.sku, nom: String(x.nom || '').slice(0, 120), qte: x.qte, date: x.date_vente })), devise: (calc.aEcrire || []).filter((x: any) => x.etat === 'devise').length, erreurs: [] as string[] };
+  const produits = new Set<number>(), retirees: number[] = [], detail: any[] = [];
+  if (liste.length) {
+    const f = await preparerFrais(token, liste);
+    for (const x of liste) {
+      const e = estimerFraisServeur(x, f.bareme, f.histo, f.global);
+      if (essai) { detail.push({ cle: x.cle, date: x.date_vente, produit: x.produit_id, qte: x.qte, prix: x.prixUnit, total: x.total, frais: e.frais, source: e.source, manque: x.manque, marketplace: x.marketplace }); continue; }
+      try {
+        const r = await sbEcrire('POST', 'rpc/enregistrer_vente_amazon', { p_user: u, p_fiches: x.fiches, p_vente: { amazon_order_id: x.cle, quantite: x.qte, canal: x.canal, prix_unitaire: x.prixUnit, frais: e.frais, date_vente: x.date_vente, nom: x.nom, marketplace: x.marketplace, note_devise: x.noteDevise } });
+        if (r?.etat === 'ok') { res.importees++; produits.add(x.produit_id); (r.parts || []).forEach((p: any) => produits.add(p.id)); } else if (r?.etat === 'deja') res.deja++; else res.erreurs.push(`${x.cle} : ${r?.etat}`);
+      } catch (err) { res.erreurs.push(`${x.cle} : ${(err as Error).message}`.slice(0, 200)); }
+    }
+  }
+  const cles = clesAnnulees(texte), connues: string[] = [];
+  for (let i = 0; i < cles.length; i += 60) for (const v of await sbTout(`ventes?select=amazon_order_id&user_id=eq.${u}&amazon_order_id=in.(${encodeURIComponent(cles.slice(i, i + 60).map(c => `"${c.replace(/"/g, '')}"`).join(','))})`)) connues.push(v.amazon_order_id);
+  if (essai) return { ...res, aEnregistrer: detail, aRetirer: connues };
+  for (const c of connues) {
+    try { const r = await sbEcrire('POST', 'rpc/annuler_vente_amazon', { p_user: u, p_cle: c }); if (r?.etat === 'ok') { res.annulees++; retirees.push(r.id); if (r.produit) produits.add(r.produit); } }
+    catch (err) { res.erreurs.push(`annulation ${c} : ${(err as Error).message}`.slice(0, 200)); }
+  }
+  if (res.importees || res.annulees || res.erreurs.length) await sbEcrire('POST', 'import_serveur_journal', [{ user_id: u, importees: res.importees, annulees: res.annulees, produits: [...produits], ventes_retirees: retirees, erreurs: res.erreurs }], 'return=minimal');
+  return { ...res, ok: !res.erreurs.length };
+}
+
 // Compare les prévisions à ce que l'application a enregistré
 async function comparerImportBlanc() {
   const u = compte().user;
@@ -528,7 +648,7 @@ async function enregistrerEtiquettes(texte: string) {
 async function collecter(token: string) {
   const depuis = new Date(Date.now() - 6 * 36e5).toISOString();
   const lignes = await sbTout(`synchro_attente?select=id,rapports,erreur,created_at&user_id=eq.${compte().user}&etat=eq.demande&order=created_at.asc`);
-  const res: any[] = [];
+  const res: any[] = [], serveurActif = await importServeurActif();
   for (const l of lignes) {
     if (l.created_at < depuis) { await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'abandonne', erreur: (l.erreur ? l.erreur + ' ; ' : '') + 'rapports jamais prêts' }); continue; }
     const donnees: any = {}, erreurs: string[] = l.erreur ? [l.erreur] : [];
@@ -539,6 +659,8 @@ async function collecter(token: string) {
       if (r.etat === 'DONE') {
         donnees[cle] = k === 'cmd' ? sansAdresses(r.texte!) : k === 'plan' ? planningCompact(r.texte!) : r.texte;
         if (k === 'cmd' && !l.rapports?.annul) { try { await importBlanc(r.texte!); } catch (e) { console.warn('import à blanc :', (e as Error).message); } }
+        // Le résultat est gardé avec la synchro : sans « ok », l'application enregistre elle-même ces ventes à sa prochaine ouverture
+        if (k === 'cmd' && !l.rapports?.annul && serveurActif) { try { donnees.serveur = await importReel(token, r.texte!); } catch (e) { donnees.serveur = { ok: false, erreurs: [(e as Error).message] }; } }
         if (k === 'inv') { try { await enregistrerEtiquettes(r.texte!); } catch (e) { erreurs.push('étiquettes : ' + (e as Error).message); } }
       }
       // Les rapports remboursements et planification sont parfois longs : passé 20 minutes, on ne les attend plus
@@ -549,8 +671,8 @@ async function collecter(token: string) {
     if (l.rapports?.leger) {            // synchro rapide : les commandes seulement
       if (l.rapports?.annul) donnees.annulSeule = true;   // rattrapage : seulement retirer les commandes annulées
       if (erreurs.length) donnees.erreurs = erreurs;
-      await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; ') });
-      res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, rapide: true, erreurs });
+      await sbEcrire('PATCH', `synchro_attente?id=eq.${l.id}`, { etat: 'pret', donnees, erreur: erreurs.join(' ; '), ...(donnees.serveur?.ok && !l.rapports?.plan ? { applique_at: new Date().toISOString() } : {}) });
+      res.push({ id: l.id, etat: 'pret', commandes: !!donnees.commandes, rapide: true, serveur: donnees.serveur, erreurs });
       continue;
     }
     // Un envoi déjà clôturé des deux côtés ne bouge plus : inutile de relire son contenu
@@ -761,6 +883,11 @@ async function traiter(req: Request): Promise<Response> {
       const l = (await sbTout(`synchro_attente?select=id,donnees&user_id=eq.${compte().user}&donnees->>commandes=not.is.null&order=id.desc&limit=4`)).sort((a: any, b: any) => (b.donnees?.commandes?.length || 0) - (a.donnees?.commandes?.length || 0))[0];
       if (!l) return json({ erreur: 'aucun rapport de commandes disponible' });
       return json({ synchro: l.id, ...(await importBlanc(l.donnees.commandes, true)) });
+    }
+    if (action === 'import_serveur_essai') {   // ce que le serveur enregistrerait maintenant, sans rien écrire
+      const l = (await sbTout(`synchro_attente?select=id,created_at,donnees&user_id=eq.${compte().user}&donnees->>commandes=not.is.null&donnees->>inventaire=not.is.null&order=id.desc&limit=1`))[0];
+      if (!l) return json({ erreur: 'aucun rapport de commandes disponible' });
+      return json({ synchro: l.id, du: l.created_at, ...(await importReel(token, l.donnees.commandes, true)) });
     }
     if (action === 'demander_auto') return json(await demanderAuto(token));
     if (action === 'demander_commandes') return json(await demanderAuto(token, false));

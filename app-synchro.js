@@ -196,6 +196,8 @@ async function lancerSynchroAuto(d) {
                 synchroEtape = nom;
                 try { details[nom] = await avecDelai(fn(), 4 * 60000, nom); } catch (e) { details[nom] = { erreur: e.message }; console.warn('Synchro', nom, e); }
             };
+            // Ventes déjà enregistrées par le serveur : on garde seulement ce qu'il a laissé de côté (produits sans fiche)
+            if (d.serveur) details.commandes = { importees: 0, parServeur: d.serveur.importees || 0, deja: d.serveur.deja || 0, introuvables: d.serveur.introuvables || [] };
             if (d.commandes && !d.annulSeule) await etape('commandes', () => syncCommandes(d.commandes));
             if (d.commandes) await etape('annulations', () => syncAnnulations(d.commandes));
             if (Array.isArray(d.envois) && d.envois.length) await etape('envois', () => syncEnvois(d.envois));
@@ -242,7 +244,7 @@ async function lancerSynchroAuto(d) {
 
 function resumeSynchro(d) {
     const p = [];
-    if (d.commandes) p.push(d.commandes.erreur ? 'commandes : ' + d.commandes.erreur : `${d.commandes.importees} vente(s) importée(s)`);
+    if (d.commandes) p.push(d.commandes.erreur ? 'commandes : ' + d.commandes.erreur : d.commandes.parServeur != null ? 'ventes enregistrées par le serveur' : `${d.commandes.importees} vente(s) importée(s)`);
     if (d.annulations && (d.annulations.erreur || d.annulations.annulees)) p.push(d.annulations.erreur ? 'annulations : ' + d.annulations.erreur : `${d.annulations.annulees} commande(s) annulée(s) retirée(s) (${fmtEur(d.annulations.montant || 0)})`);
     if (d.envois) p.push(d.envois.erreur ? 'envois : ' + d.envois.erreur : `${d.envois.envois} envois lus`);
     if (d.inventaire) p.push(d.inventaire.erreur ? 'inventaire : ' + d.inventaire.erreur : `stock FBA : ${d.inventaire.corriges} produit(s) recalé(s)` + (d.inventaire.aValider ? `, ${d.inventaire.aValider} écart(s) à valider` : ''));
@@ -315,6 +317,8 @@ async function appliquerSynchroServeur() {
                 .eq('id', r.id).is('applique_at', null).select('id,created_at,donnees');
             if (!pris || !pris.length) continue;
             const d = { ...(pris[0].donnees || {}) };
+            // Le serveur a enregistré ces ventes lui-même ; s'il a échoué, l'application le fait ici comme avant
+            if (d.serveur && d.serveur.ok) delete d.commandes; else delete d.serveur;
             // Un inventaire vieux de plus de 3 heures ne tient pas compte des ventes depuis : on ne recale pas avec
             if ((Date.now() - new Date(pris[0].created_at).getTime()) / 3600000 > 3) delete d.inventaire;
             const r2 = await lancerSynchroAuto({ ...d, version: 'API Amazon (serveur)' });
@@ -328,6 +332,41 @@ async function appliquerSynchroServeur() {
 // Les ventes arrivent du serveur toutes les 10 minutes : on regarde toutes les 2 minutes, et dès qu'on revient sur l'application
 setInterval(() => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); }, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') appliquerSynchroServeur(); });
+
+// ───────── Ventes enregistrées par le serveur pendant que l'application est ouverte ─────────
+// On ne relit que les nouvelles ventes et les fiches touchées : l'écran et le stock restent justes sans tout recharger.
+let serveurVuA = new Date().toISOString(), serveurAbsent = false, serveurLecture = false;
+async function suivreVentesServeur() {
+    if (serveurAbsent || serveurLecture || synchroEnCours || typeof sb === 'undefined' || !currentUser || !ventes.length || !products.length) return;
+    serveurLecture = true;
+    try {
+        const uid = getUserFilter(), filtrer = (q) => uid ? q.eq('user_id', uid) : q;
+        const { data, error } = await filtrer(sb.from('import_serveur_journal').select('id,created_at,importees,annulees,produits,ventes_retirees').gt('created_at', serveurVuA)).order('created_at', { ascending: true }).limit(200);
+        if (error) { if (/import_serveur_journal|does not exist|schema cache/i.test(error.message || '')) serveurAbsent = true; return; }
+        if (!data || !data.length) return;
+        const ids = [...new Set(data.flatMap(x => x.produits || []))], retirees = new Set(data.flatMap(x => x.ventes_retirees || []));
+        const dernier = ventes.reduce((m, v) => Math.max(m, v.id || 0), 0), nouvelles = [];
+        for (let de = 0; ; de += 1000) {
+            const r = await filtrer(sb.from('ventes').select('*').gt('id', dernier)).order('id', { ascending: true }).range(de, de + 999);
+            if (r.error) return;
+            nouvelles.push(...(r.data || [])); if (!r.data || r.data.length < 1000) break;
+        }
+        for (let i = 0; i < ids.length; i += 100) {
+            const r = await sb.from('produits').select('id,qte_fba,qte_fbm,qte_entrepot,quantite,vendu,prix_vente_reel,date_vente,plateforme_vente').in('id', ids.slice(i, i + 100));
+            if (r.error) return;
+            (r.data || []).forEach(x => { const p = products.find(y => y.id === x.id); if (p) Object.assign(p, x); });
+        }
+        const connues = new Set(ventes.map(v => v.id));
+        ventes = [...nouvelles.filter(v => !connues.has(v.id)).sort((a, b) => b.id - a.id), ...ventes].filter(v => !retirees.has(v.id));
+        serveurVuA = data[data.length - 1].created_at;
+        updateDashboard();
+        if (document.getElementById('ventes')?.classList.contains('active')) displayVentes();
+        if (document.getElementById('stock')?.classList.contains('active')) displayStock();
+    } catch (e) { console.warn('Ventes du serveur :', e.message || e); }
+    finally { serveurLecture = false; }
+}
+setInterval(() => { if (document.visibilityState === 'visible') suivreVentesServeur(); }, 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') suivreVentesServeur(); });
 
 // ───────── « À faire » ─────────
 function lignesAFaireSynchro(ligne) {
@@ -415,6 +454,19 @@ async function afficherImportBlanc(force) {
     if (!force && Date.now() - importBlancVu < 60000) return;
     importBlancVu = Date.now();
     const uid = typeof getEffectiveUserId === 'function' ? getEffectiveUserId() : null; if (!uid) return;
+    // Enregistrement par le serveur activé pour ce compte : on montre ce qu'il fait, plus la comparaison
+    const { data: act } = await sb.from('import_serveur').select('actif,depuis').eq('user_id', uid).limit(1);
+    if (act && act[0] && act[0].actif) {
+        const titre = document.getElementById('import-blanc-titre'), texte = document.getElementById('import-blanc-texte');
+        if (titre) titre.textContent = '✅ Ventes enregistrées par le serveur';
+        if (texte) texte.textContent = 'Les ventes Amazon, leur stock et leurs frais estimés s\'enregistrent toutes les 10 minutes, même quand Stock Radar est fermé. Les commandes annulées sont retirées de la même façon. Les produits sans fiche restent de côté.';
+        const { data: J } = await sb.from('import_serveur_journal').select('created_at,importees,annulees,erreurs').eq('user_id', uid).order('id', { ascending: false }).limit(300);
+        const jour = new Date(); jour.setHours(0, 0, 0, 0);
+        const auj = (J || []).filter(x => new Date(x.created_at) >= jour), som = (k) => auj.reduce((t, x) => t + (x[k] || 0), 0), pannes = auj.reduce((t, x) => t + (x.erreurs || []).length, 0);
+        z.innerHTML = `<div style="font-size:14px;"><strong>${som('importees')}</strong> vente(s) enregistrée(s) aujourd'hui${som('annulees') ? ` · <strong>${som('annulees')}</strong> annulée(s) retirée(s)` : ''}${pannes ? ` · <span style="color:var(--danger)"><strong>${pannes}</strong> erreur(s), reprises à l'ouverture de l'application</span>` : ''}</div>
+            ${J && J[0] ? `<div>Dernier enregistrement : ${new Date(J[0].created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<div>Aucune vente enregistrée par le serveur pour l\'instant.</div>'}`;
+        return;
+    }
     const { data, error } = await sb.from('import_blanc').select('cle,date_vente,asin,qte,total,etat,resultat,ecart,created_at').eq('user_id', uid).gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(2000);
     if (error) { z.textContent = 'Bilan indisponible : ' + error.message; return; }
     const L = data || [];
