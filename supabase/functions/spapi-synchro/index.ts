@@ -612,8 +612,8 @@ async function comparerImportBlanc() {
 }
 
 // complet = false : commandes seules (synchro rapide entre deux synchros complètes)
-async function demanderAuto(token: string, complet = true) {
-  const debut = new Date(Date.now() - (complet ? 3 : 1) * 864e5).toISOString();
+async function demanderAuto(token: string, complet = true, jours = complet ? 3 : 1) {
+  const debut = new Date(Date.now() - jours * 864e5).toISOString();
   const rapports: Record<string, string> = {}, erreurs: string[] = [];
   if (!complet) {
     try { rapports.cmd = await demanderRapport(token, 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL', MARCHES_EU, debut); } catch (e) { erreurs.push('commandes : ' + (e as Error).message); }
@@ -890,7 +890,7 @@ async function traiter(req: Request): Promise<Response> {
       return json({ synchro: l.id, du: l.created_at, ...(await importReel(token, l.donnees.commandes, true)) });
     }
     if (action === 'demander_auto') return json(await demanderAuto(token));
-    if (action === 'demander_commandes') return json(await demanderAuto(token, false));
+    if (action === 'demander_commandes') return json(await demanderAuto(token, false, Math.min(10, Math.max(1, parseInt(u.searchParams.get('jours') || '1') || 1))));
     if (action === 'suivi_offres') {
       const r: any = await suiviOffres(token, Math.min(60, parseInt(u.searchParams.get('n') || '60') || 60));
       try { r.images = await imagesManquantes(token, 25); } catch (e) { r.images = { erreur: (e as Error).message }; }
